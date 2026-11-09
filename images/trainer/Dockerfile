@@ -60,8 +60,14 @@ COPY images/trainer/app/ /workspace/images/trainer/app/
 #
 # COPY preserves mtimes and this runs immediately after, so the default
 # timestamp-based invalidation matches and Python does not re-parse.
+#
+# /scratch is created here for AZURE-HOST-001: an Azure Container Apps Job
+# has no tmpfs mount and a writable rootfs, and the trainer user cannot create
+# a directory at /. On Docker the runtime tmpfs still mounts over it, so this
+# changes nothing there.
 RUN python -m compileall -q /workspace/images/trainer/app \
-    && chown -R trainer:trainer /workspace
+    && mkdir -p /scratch \
+    && chown -R trainer:trainer /workspace /scratch
 
 ENV HOME=/scratch \
     MPLCONFIGDIR=/scratch/.mpl \

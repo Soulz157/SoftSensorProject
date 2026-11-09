@@ -74,13 +74,16 @@
       "description": "Recorded by user request 2026-11-09 and deferred. Storage work does not depend on it, but deploying the app does.",
       "dependencies": [],
       "status": "blocked",
-      "progress": 0,
-      "blocked_by": "The backend spawns train, score, batch and inference containers through /var/run/docker.sock (trainning-container.authorized.service.ts). TRAINING network monorepo_network is hard-coded there, and ContainerDispatchService counts capacity on one Docker host.",
+      "progress": 70,
+      "blocked_by": "Not deployable until people outside the repo act: (1) App Service quota: every SKU in CHEM-REPCO-SOFA Southeast Asia is at its limit (B2 6/6); request B2 limit 7. (2) SCG hub firewall rules for 10.43.121.0/25 egress (infra/README.md, Before the first deploy). (3) SCG DNS must resolve the privatelink zones for users. (4) Service connection and variable group (infra/README.md, Azure DevOps setup).",
       "investigated": [
         "Azure Container Apps and Container Apps Jobs do not allow privileged containers or expose a host container socket.",
         "Azure Container Instances gives no access to the container runtime.",
         "AKS nodes use containerd, so there is no Docker socket; this path needs spawn, listRunning, adopt, kill and the budget rewritten for Kubernetes Jobs.",
-        "A VM or VM Scale Set with Docker works with the current code, at the cost of operating the VM and a root-equivalent socket."
+        "A VM or VM Scale Set with Docker works with the current code, at the cost of operating the VM and a root-equivalent socket.",
+        "2026-11-09: what-if against CHEM-REPCO-AAS passes for every resource except the App Service plan (quota). Global names are free.",
+        "VNET-REPCO is 10.43.121.0/24, Azure-provided DNS, peered to SCG-HubNetworkPRD; route table VNET-REPCO-NETWORK-route-01 sends 0.0.0.0/0 to the hub firewall 10.43.3.238.",
+        "Azure Cache for Redis Basic/Standard is closed to new caches (dates differ by source); Azure Managed Redis Balanced B0 used instead."
       ],
       "information_required": [
         "Whether the organisation allows VMs or mandates AKS.",
@@ -92,38 +95,60 @@
         {
           "id": "AZURE-HOST-001-T01",
           "title": "Choose the container host",
-          "detail": "See decision_needed.",
-          "status": "blocked"
+          "detail": "Azure Container Apps Jobs. The backend keeps its spawn/watch/reconcile logic; a ContainerEngine seam (trainning-container/engine) runs it on Docker (default) or on ACA job executions (CONTAINER_RUNTIME=aca), through ARM with the App Service managed identity.",
+          "status": "completed"
         },
         {
           "id": "AZURE-HOST-001-T02",
           "title": "Dockerfiles for backend, client and python",
-          "detail": "None exist. The root Dockerfile targets apps/api, which does not exist.",
-          "status": "blocked"
+          "detail": "apps/{backend,client,python}/Dockerfile with per-Dockerfile .dockerignore. Built locally (linux/amd64). Backend: migrations run from the image and it boots with CONTAINER_RUNTIME=aca. Python boots as a non-root user. Trainer image gets a /scratch owned by the trainer user (no tmpfs on ACA).",
+          "status": "completed"
         },
         {
           "id": "AZURE-HOST-001-T03",
-          "title": "App deploy stage in Azure DevOps, staging and production",
-          "detail": "Keep the order migrate, deploy, smoke, rollback.",
-          "status": "blocked"
+          "title": "App deploy stage in Azure DevOps",
+          "detail": "azure-pipelines.yml: CI, Images, Infra, Release (migrate in the ops job, image switch through ARM, smoke from inside the VNet, image rollback). Dev only; staging and production not added. Not run yet.",
+          "status": "in_progress"
         },
         {
           "id": "AZURE-HOST-001-T04",
           "title": "Redis on Azure",
-          "detail": "Self-hosted on the VM or a managed Redis. BullMQ needs maxmemory-policy noeviction.",
-          "status": "blocked"
+          "detail": "Azure Managed Redis Balanced B0, NoEviction, EnterpriseCluster (non-clustered endpoint), TLS on 10000, private endpoint.",
+          "status": "completed"
         },
         {
           "id": "AZURE-HOST-001-T05",
           "title": "Browser access to private storage",
-          "detail": "Dataset Export opens a SAS URL directly from the browser (use-dataset-export.ts). If public network access is off and users are outside the VNet, the download fails and must be streamed through the backend.",
+          "detail": "Dataset Export opens a SAS URL directly from the browser. Works only if users resolve privatelink.blob.core.windows.net to the private endpoint (SCG DNS). Otherwise the download must be streamed through the backend.",
+          "status": "blocked"
+        },
+        {
+          "id": "AZURE-HOST-001-T06",
+          "title": "Private network, Key Vault, Teams Logic App",
+          "detail": "infra/main.bicep and modules: three subnets on VNET-REPCO, five private DNS zones, eight private endpoints, Key Vault references on every app, Logic App with Teams connector (connection authorized by hand after the first deploy).",
+          "status": "completed"
+        },
+        {
+          "id": "AZURE-HOST-001-T07",
+          "title": "First deploy and end-to-end check on Azure",
+          "detail": "After the quota, firewall and DNS items: run the pipeline, authorize the Teams connection, run one training end to end.",
           "status": "blocked"
         }
       ],
       "acceptance_criteria": [
-        "A training container runs on the chosen Azure host and reaches both the backend and Blob Storage"
+        "A training container runs on the chosen Azure host and reaches both the backend and Blob Storage",
+        "No resource has a public endpoint except the Logic App trigger",
+        "Every secret an app reads is a Key Vault reference",
+        "The pipeline releases with no stored credential (managed identity through workload identity federation)"
       ],
-      "known_gaps": []
+      "known_gaps": [
+        "ACA executions do not get Docker's CapDrop, PidsLimit or read-only rootfs; isolation is the Container Apps sandbox.",
+        "RUN_TOKEN travels as execution env, readable by anyone with read access to the job resource (resource group readers).",
+        "Container logs of a failed execution are in Log Analytics; the run's failureReason points there instead of quoting the tail.",
+        "Backend image is 2.46 GB because it ships dev dependencies (the Prisma CLI is one). Pruning is a follow-up.",
+        "ESLint does not start in apps/backend (@typescript-eslint/parser not resolvable); not caused by this change."
+      ],
+      "decision": "User decision 2026-11-09: four App Services (client, backend, python, serving) on one Linux B2 plan; train/score/batch/infer containers run as Azure Container Apps Job executions; everything private in VNET-REPCO (CHEM-REPCO-NETWORK); secrets in Key Vault; MS Teams through a Logic App; e-mail through SMTP; Azure DevOps deploys through a managed-identity service connection; budget under 6,000 THB per month (estimate ~4,600)."
     }
   ]
 }

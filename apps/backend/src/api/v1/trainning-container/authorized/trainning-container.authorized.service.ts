@@ -7,11 +7,17 @@ import {
   type RunningContainer,
 } from '@/lib/container-budget';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import Docker from 'dockerode';
 import { PrismaService } from '@softsensor/prisma';
+import {
+  createContainerEngine,
+  type ContainerEngine,
+  type EngineContainer,
+} from '../engine/container-engine';
 
 /**
- * Spawns training containers over the Docker socket.
+ * Spawns training containers over the Docker socket, or as Azure Container
+ * Apps Job executions when CONTAINER_RUNTIME=aca (AZURE-HOST-001, see
+ * engine/aca-jobs-engine.ts for what differs there).
  *
  * The socket is root-equivalent on the host, so everything here is written on
  * the assumption that the IMAGE is trusted but the CODE INSIDE IT may not
@@ -24,7 +30,7 @@ import { PrismaService } from '@softsensor/prisma';
 @Injectable()
 export class TrainningContainerAuthorizedService implements OnModuleInit {
   private readonly log = new Logger(TrainningContainerAuthorizedService.name);
-  private readonly docker = new Docker({ socketPath: '/var/run/docker.sock' });
+  private readonly docker: ContainerEngine = createContainerEngine();
 
   /** Digest, resolved once at boot. See resolveDigest. */
   imageDigest = '';
@@ -472,7 +478,7 @@ export class TrainningContainerAuthorizedService implements OnModuleInit {
    */
   async adopt(id: string, mode: ContainerMode): Promise<boolean> {
     const named = this.docker.getContainer(`${mode}-${id}`);
-    let state: Awaited<ReturnType<Docker.Container['inspect']>>;
+    let state: Awaited<ReturnType<EngineContainer['inspect']>>;
     try {
       state = await named.inspect();
     } catch {
@@ -540,7 +546,7 @@ export class TrainningContainerAuthorizedService implements OnModuleInit {
    */
   private async watch(
     id: string,
-    container: Docker.Container,
+    container: EngineContainer,
     mode: ContainerMode = 'train',
   ) {
     try {
@@ -653,7 +659,7 @@ export class TrainningContainerAuthorizedService implements OnModuleInit {
     }
   }
 
-  private async tailLogs(container: Docker.Container): Promise<string> {
+  private async tailLogs(container: EngineContainer): Promise<string> {
     try {
       const buf = await container.logs({
         stdout: true,
@@ -669,7 +675,7 @@ export class TrainningContainerAuthorizedService implements OnModuleInit {
     }
   }
 
-  private async reap(container: Docker.Container, failed: boolean) {
+  private async reap(container: EngineContainer, failed: boolean) {
     if (failed && process.env.TRAINING_KEEP_FAILED === '1') return;
     try {
       await container.remove({ force: true });

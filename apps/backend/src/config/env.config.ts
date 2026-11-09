@@ -13,6 +13,14 @@ function optionalNumber(raw: string | undefined): number | undefined {
   return raw === undefined || raw === '' ? undefined : Number(raw);
 }
 
+function containerRuntime(raw: string | undefined): 'docker' | 'aca' {
+  const value = raw?.trim() || 'docker';
+  if (value !== 'docker' && value !== 'aca') {
+    throw new Error(`CONTAINER_RUNTIME="${value}" must be "docker" or "aca".`);
+  }
+  return value;
+}
+
 /** Access-token lifetime from JWT_ACCESS_EXPIRES (e.g. "30m", "1h"),
  * defaulting to 30 minutes. A malformed value fails at boot rather than at
  * the first login, where jsonwebtoken would throw on every sign. */
@@ -227,6 +235,18 @@ export const env = {
   ),
   // CONTAINER-QUEUE-001. Server-only: the URL carries the Redis password.
   REDIS_URL: process.env.REDIS_URL ?? 'redis://localhost:6379',
+  // AZURE-HOST-001. Where train/score/batch/infer containers run: the local
+  // Docker socket, or Azure Container Apps Job executions.
+  CONTAINER_RUNTIME: containerRuntime(process.env.CONTAINER_RUNTIME),
+  // Full resource id of the trainer job. Required when CONTAINER_RUNTIME=aca.
+  ACA_JOB_RESOURCE_ID: process.env.ACA_JOB_RESOURCE_ID ?? '',
+  // The admission ceiling on ACA, where there is no host to measure. Keeps
+  // concurrent executions, and the bill, bounded.
+  ACA_MAX_CPUS: Number(process.env.ACA_MAX_CPUS ?? 8),
+  ACA_MAX_MEMORY_BYTES: Number(
+    process.env.ACA_MAX_MEMORY_BYTES ?? 16 * 1024 ** 3,
+  ),
+  ACA_POLL_INTERVAL_MS: Number(process.env.ACA_POLL_INTERVAL_MS ?? 15_000),
   // Set either to override what Docker reports for the host.
   CONTAINER_BUDGET_CPUS: optionalNumber(process.env.CONTAINER_BUDGET_CPUS),
   CONTAINER_BUDGET_MEMORY_BYTES: optionalNumber(

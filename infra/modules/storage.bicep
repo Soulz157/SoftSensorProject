@@ -7,6 +7,10 @@ param allowedIpRanges array
 param appPrincipalId string
 param developerPrincipalId string
 
+@description('AZURE-HOST-001. Blob private endpoint. Leave empty for none.')
+param privateEndpointSubnetId string = ''
+param blobZoneId string = ''
+
 // Holds tags and generates user delegation keys. Contributor cannot set blob
 // index tags, and a delegation key needs a role at account scope.
 var storageBlobDataOwner = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
@@ -120,4 +124,17 @@ resource developerRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if
   }
 }
 
+module blobPe 'private-endpoint.bicep' = if (!empty(privateEndpointSubnetId)) {
+  name: 'pe-${accountName}-blob'
+  params: {
+    name: 'pe-${accountName}-blob'
+    location: location
+    subnetId: privateEndpointSubnetId
+    targetId: account.id
+    groupId: 'blob'
+    privateDnsZoneId: blobZoneId
+  }
+}
+
+output id string = account.id
 output blobEndpoint string = account.properties.primaryEndpoints.blob
