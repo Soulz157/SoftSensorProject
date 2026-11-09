@@ -71,7 +71,7 @@ These need someone outside this repository.
    - `AcrPush` on CHEM-REPCO-AAS
    - `Network Contributor` on CHEM-REPCO-NETWORK
 
-   Then create an Azure Resource Manager service connection named `sc-softsensor`, identity type **Managed identity**, with the values the script prints. Run `bootstrap-deploy-identity.sh federate '<issuer>' '<subject>'` with the issuer and subject the form shows, then verify and save.
+   Then create an Azure Resource Manager service connection named `chem-repco-sc-aas`, identity type **Managed identity**, with the values the script prints. Run `bootstrap-deploy-identity.sh federate '<issuer>' '<subject>'` with the issuer and subject the form shows, then verify and save.
 
 2. **Variable group `softsensor`.**
 

@@ -21,6 +21,8 @@ param registryName = readEnvironmentVariable('ACR_NAME')
 param keyVaultName = readEnvironmentVariable('KEY_VAULT_NAME')
 
 param appServiceSku = 'B2'
+// false until the App Service quota (B2, Southeast Asia) is raised.
+param deployApps = bool(readEnvironmentVariable('DEPLOY_APPS', 'true'))
 param postgresSku = 'Standard_B1ms'
 
 // Set by the pipeline to what is live, so an infra run never changes images.

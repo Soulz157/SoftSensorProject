@@ -10,7 +10,7 @@
 #        form asks for.
 #   2. In Azure DevOps: Project settings → Service connections → New →
 #      Azure Resource Manager → Identity type "Managed identity" (workload
-#      identity federation, manual). Name it sc-softsensor and fill in
+#      identity federation, manual). Name it chem-repco-sc-aas and fill in
 #      the values from step 1. Copy the Issuer and Subject identifier it shows.
 #   3. ./bootstrap-deploy-identity.sh federate '<issuer>' '<subject>'
 #   4. Verify and save the service connection.
@@ -70,7 +70,7 @@ case "${1:-}" in
     issuer="${2:?issuer from the service connection form}"
     subject="${3:?subject identifier from the service connection form}"
     az identity federated-credential create -g "$APP_RG" --identity-name "$IDENTITY" \
-      -n azure-devops-sc-softsensor --issuer "$issuer" --subject "$subject" \
+      -n azure-devops-chem-repco-sc-aas --issuer "$issuer" --subject "$subject" \
       --audiences api://AzureADTokenExchange -o none
     echo "Federated credential added. Verify the service connection in Azure DevOps."
     ;;
