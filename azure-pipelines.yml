@@ -1,6 +1,12 @@
-# AZURE-BLOB-001. CI, infrastructure and images for the dev environment.
-# Setup steps: infra/README.md. App deployment, staging and production wait on
-# the hosting decision (AZURE-HOST-001).
+# AZURE-BLOB-001 + AZURE-HOST-001. CI, infrastructure, images and release for
+# the dev environment (subscription CHEM-REPCO-SOFA, resource group
+# CHEM-REPCO-AAS). Setup steps: infra/README.md.
+#
+#   PR:   CI → Images (build only) → Infra what-if
+#   Dev:  CI → Images (build + push) → Infra (what-if, deploy) → Release
+#
+# Azure sign-in is the service connection sc-softsensor: a user-assigned
+# managed identity through workload identity federation, no secret.
 
 trigger:
   branches:
@@ -14,41 +20,73 @@ pool:
   vmImage: ubuntu-24.04
 
 variables:
-  - group: softsensor-dev
+  - group: softsensor
   # Service connection names are resolved when the pipeline compiles, so this
   # cannot live in the variable group.
   - name: azureServiceConnection
-    value: sc-softsensor-dev
+    value: sc-softsensor
   - name: isPullRequest
     value: $[eq(variables['Build.Reason'], 'PullRequest')]
+  # Inlined into the browser bundle when the client image is built.
+  - name: backendUrl
+    value: https://app-softsensor-backend.azurewebsites.net
 
 stages:
   - stage: CI
     jobs:
       - template: .azure-pipelines/templates/ci.yml
 
-  - stage: Infra
-    dependsOn: CI
-    jobs:
-      - template: .azure-pipelines/templates/infra.yml
-        parameters:
-          environmentName: softsensor-dev
-          paramFile: infra/env/dev.bicepparam
-          serviceConnection: $(azureServiceConnection)
-
   - stage: Images
-    dependsOn: Infra
-    condition: in(dependencies.Infra.result, 'Succeeded', 'SucceededWithIssues')
+    dependsOn: CI
     jobs:
       - template: .azure-pipelines/templates/image.yml
         parameters:
-          name: trainer
-          repository: soft-sensor-trainer
-          dockerfile: images/trainer/Dockerfile
+          name: client
+          repository: soft-sensor-client
+          dockerfile: apps/client/Dockerfile
+          buildArgs: --build-arg NEXT_PUBLIC_API_URL=$(backendUrl)
+          serviceConnection: $(azureServiceConnection)
+      - template: .azure-pipelines/templates/image.yml
+        parameters:
+          name: backend
+          repository: soft-sensor-backend
+          dockerfile: apps/backend/Dockerfile
+          serviceConnection: $(azureServiceConnection)
+      - template: .azure-pipelines/templates/image.yml
+        parameters:
+          name: python
+          repository: soft-sensor-python
+          dockerfile: apps/python/Dockerfile
           serviceConnection: $(azureServiceConnection)
       - template: .azure-pipelines/templates/image.yml
         parameters:
           name: serving
           repository: soft-sensor-serving
           dockerfile: apps/serving/Dockerfile
+          serviceConnection: $(azureServiceConnection)
+      - template: .azure-pipelines/templates/image.yml
+        parameters:
+          name: trainer
+          repository: soft-sensor-trainer
+          dockerfile: images/trainer/Dockerfile
+          serviceConnection: $(azureServiceConnection)
+
+  # The registry is created here on the very first run, so on that run the
+  # Images stage push fails; re-run the pipeline once Infra has finished.
+  - stage: Infra
+    dependsOn: CI
+    jobs:
+      - template: .azure-pipelines/templates/infra.yml
+        parameters:
+          environmentName: softsensor
+          paramFile: infra/env/dev.bicepparam
+          serviceConnection: $(azureServiceConnection)
+
+  - stage: Release
+    dependsOn: [Images, Infra]
+    condition: and(succeeded(), eq(variables.isPullRequest, 'False'))
+    jobs:
+      - template: .azure-pipelines/templates/deploy.yml
+        parameters:
+          environmentName: softsensor
           serviceConnection: $(azureServiceConnection)
