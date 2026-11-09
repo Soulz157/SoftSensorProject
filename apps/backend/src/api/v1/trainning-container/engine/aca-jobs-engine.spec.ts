@@ -75,7 +75,7 @@ function build(pages: unknown[][]) {
     maxMemoryBytes: 16 * GIB,
     pollIntervalMs: 1,
     token,
-    fetchFn: fetchFn as unknown as typeof fetch,
+    fetchFn: fetchFn,
     sleep: () => Promise.resolve(),
   });
   return { engine, calls };
@@ -238,14 +238,15 @@ describe('appServiceManagedIdentity', () => {
     process.env.IDENTITY_HEADER = 'h';
     delete process.env.AZURE_CLIENT_ID;
     const expires = String(Math.floor(Date.now() / 1000) + 3600);
-    const fetchFn = jest.fn((_url: URL, _init?: RequestInit) =>
-      Promise.resolve(
-        new Response(JSON.stringify({ access_token: 'arm', expires_on: expires })),
-      ),
+    const fetchFn = jest.fn<Promise<Response>, [url: URL, init?: RequestInit]>(
+      () =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({ access_token: 'arm', expires_on: expires }),
+          ),
+        ),
     );
-    const source = appServiceManagedIdentity(
-      fetchFn as unknown as typeof fetch,
-    );
+    const source = appServiceManagedIdentity(fetchFn);
     await expect(source()).resolves.toBe('arm');
     await expect(source()).resolves.toBe('arm');
     expect(fetchFn).toHaveBeenCalledTimes(1);
@@ -258,7 +259,7 @@ describe('appServiceManagedIdentity', () => {
 
   it('fails clearly outside App Service', async () => {
     delete process.env.IDENTITY_ENDPOINT;
-    const source = appServiceManagedIdentity(jest.fn() as unknown as typeof fetch);
+    const source = appServiceManagedIdentity(jest.fn());
     await expect(source()).rejects.toThrow('IDENTITY_ENDPOINT');
   });
 });
