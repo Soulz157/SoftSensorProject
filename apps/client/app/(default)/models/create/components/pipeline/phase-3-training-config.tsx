@@ -218,8 +218,6 @@ export function Phase3TrainingConfig({ nav }: Props) {
             onLossChange={runConfigDraft.setLossFunction}
             trainTestSplit={draft.trainTestSplit}
             onSplitChange={runConfigDraft.setTrainTestSplit}
-            seed={draft.seed}
-            onSeedChange={runConfigDraft.setSeed}
             algorithms={draft.algorithms}
             nSplits={draft.nSplits}
             onNSplitsChange={runConfigDraft.setNSplits}

@@ -1609,6 +1609,55 @@ describe('ModelRetrainAuthorizedService — MODEL-SERVE-014 additions', () => {
       );
     });
 
+    it('accepts a shared-window figure against a typed number ("error SD < 2", "R² > 0.8", "SD of lab values > 1")', () => {
+      expect(
+        parse([
+          {
+            kind: 'retrain-threshold',
+            left: { ...shared('candidate'), metric: 'residual-sd' },
+            operator: 'lt',
+            value: 2,
+          },
+          {
+            kind: 'retrain-threshold',
+            left: { ...shared('candidate'), metric: 'r2' },
+            operator: 'gt',
+            value: 0.8,
+          },
+          {
+            kind: 'retrain-threshold',
+            left: {
+              metric: 'target-sd',
+              subject: 'window',
+              population: 'shared-window',
+            },
+            operator: 'gt',
+            value: 1,
+          },
+        ]).success,
+      ).toBe(true);
+    });
+
+    it.each([
+      ['an error at or below 0 (always one way)', shared('candidate'), 0],
+      ['a negative error threshold', shared('current'), -1],
+      [
+        'R² at or above 1 (always one way)',
+        { ...shared('candidate'), metric: 'r2' },
+        1,
+      ],
+      [
+        'a figure off the shared window',
+        { ...shared('candidate'), population: 'own-test' },
+        2,
+      ],
+    ])('refuses a threshold on %s', (_label, left, value) => {
+      expect(
+        parse([{ kind: 'retrain-threshold', left, operator: 'lt', value }])
+          .success,
+      ).toBe(false);
+    });
+
     it('stores the chosen criteria on the job, and nothing when none were chosen', async () => {
       const prisma = makePrisma({ runsById: { 'run-incumbent': RUN_BASE } });
       const candidateJobs = makeCandidateJobs(JOB_BASE);

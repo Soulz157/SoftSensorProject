@@ -14,17 +14,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { RetrainCriterion } from '@/lib/acceptance-criteria'
 import { RetrainCriteriaPicker } from './retrain-criteria'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { CvFoldsField } from '@/app/(default)/models/create/components/pipeline/training-config/cv-folds-field'
 import type { RetrainIncumbent } from '@/services/model-retrain'
 import type { CandidateInput } from '@/services/model-draft'
 import type { AIModel } from '@/types'
 import { CustomFinetuneForm } from './custom-finetune-form'
+import { AutoFinetunePlan } from './auto-finetune-plan'
 import { RetrainMonitoringContext } from './retrain-monitoring-context'
 import { cn } from '@/lib/utils'
 import { splitPercentFrom } from '@/lib/retrain-finetune'
@@ -35,6 +30,12 @@ import {
   retrainUsesNewData,
   type RetrainDataStrategy as RetrainDataStrategyValue,
 } from './retrain-data-strategy'
+
+// Same bounds as Step 3's Cross-Validation (3–10). The server accepts 2–10;
+// the real ceiling is data-dependent and checked when the retrain starts.
+const RETRAIN_CV_MIN = 3
+const RETRAIN_CV_MAX = 10
+const RETRAIN_CV_DEFAULT = 5
 
 export interface StartRetrainOptions {
   /** MODEL-SERVE-019. Always sent now — a retrain always ingests new data.
@@ -298,51 +299,81 @@ export function ModelRetrainDialog({
 
               {/* MODEL-SERVE-026-T05. Cross-validation of the GAP: each
                   candidate also refits on k expanding folds and is scored
-                  beside the current version per fold. New data only — under
-                  Existing + new most training rows are the current version's
-                  own, so it cannot be scored fairly on those folds. */}
-              {dataStrategy === 'NEW_DATA_ONLY' && (
-                <div className="space-y-1.5">
-                  <p className="text-sm font-medium text-foreground">
-                    Cross-validation
-                  </p>
-                  <Select
-                    value={cvFolds === null ? 'off' : String(cvFolds)}
-                    onValueChange={value =>
-                      setCvFolds(value === 'off' ? null : Number(value))
-                    }
-                    disabled={disabled}
-                  >
-                    <SelectTrigger className="h-9 w-full text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="off">Off</SelectItem>
-                      {[2, 3, 4, 5].map(k => (
-                        <SelectItem key={k} value={String(k)}>
-                          {k} folds
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-xs text-muted-foreground">
-                    {cvFolds === null
-                      ? 'Shows whether the new version’s lead holds across time, fold by fold. Off: no extra training.'
-                      : `Each candidate trains ${cvFolds} more times, so the retrain takes roughly ${cvFolds + 1}× as long. Refused before it starts if the new data has too few distinct target values (10 per fold) for ${cvFolds} folds.`}
-                  </p>
-                </div>
-              )}
+                  beside the current version per fold. Same control as Step 3
+                  (`CvFoldsField`), shown under both strategies so the dialog
+                  reads the same; New data only is the only one it can run
+                  under — the server refuses cvFolds anywhere else. */}
+              <CvFoldsField
+                idPrefix="retrain-cv"
+                nSplits={
+                  dataStrategy === 'NEW_DATA_ONLY'
+                    ? (cvFolds ?? undefined)
+                    : undefined
+                }
+                onNSplitsChange={k => setCvFolds(k ?? null)}
+                min={RETRAIN_CV_MIN}
+                max={RETRAIN_CV_MAX}
+                defaultK={RETRAIN_CV_DEFAULT}
+                disabledReason={
+                  dataStrategy !== 'NEW_DATA_ONLY'
+                    ? 'Off for Existing + new data — it cannot give a fair comparison here.'
+                    : disabled
+                      ? 'Unavailable while the current version loads or a retrain is running.'
+                      : null
+                }
+                description="Each candidate also trains on k time-ordered folds and is scored beside the current version per fold, so you can see whether the new version’s lead holds across time."
+                disabledDetail={
+                  dataStrategy !== 'NEW_DATA_ONLY' ? (
+                    <details className="rounded-md bg-muted/60 px-2.5 py-2 text-[11px] text-muted-foreground">
+                      <summary className="cursor-pointer font-medium text-foreground">
+                        Why is this off for Existing + new data?
+                      </summary>
+                      <ol className="mt-1.5 list-decimal space-y-0.5 pl-4">
+                        <li>
+                          The current version was trained on the existing rows.
+                        </li>
+                        <li>
+                          With Existing + new data, those same rows make up most
+                          of every fold.
+                        </li>
+                        <li>
+                          Scored on rows it already learned, the current
+                          version’s error looks smaller than it really is.
+                        </li>
+                        <li>
+                          The fold-by-fold gap would then compare a fair score
+                          with an inflated one, so it could not tell you which
+                          version is better.
+                        </li>
+                      </ol>
+                      <p className="mt-1.5">
+                        Choose New data only to cross-validate: neither version
+                        has seen those rows.
+                      </p>
+                    </details>
+                  ) : undefined
+                }
+                costNote={k =>
+                  `Each candidate trains ${k} more times, so the retrain takes roughly ${k + 1}× as long. Refused before it starts if the new data has too few distinct target values (10 per fold) for ${k} folds.`
+                }
+              />
 
               {/* MODEL-SERVE-026-T07. Chosen BEFORE the retrain; the tab
                   states each verdict with both readings. Offered set comes
                   from the engine, never a list written here. */}
-              {dataStrategy === 'NEW_DATA_ONLY' && (
-                <RetrainCriteriaPicker
-                  value={criteria}
-                  onChange={setCriteria}
-                  disabled={disabled}
-                />
-              )}
+              {/* Shown under both strategies, like CV above; only New data
+                  only has the shared window a criterion is judged on, so it
+                  is disabled — not hidden — under Existing + new. */}
+              <RetrainCriteriaPicker
+                value={criteria}
+                onChange={setCriteria}
+                disabled={disabled || dataStrategy !== 'NEW_DATA_ONLY'}
+                disabledReason={
+                  dataStrategy !== 'NEW_DATA_ONLY'
+                    ? 'Off for Existing + new data: a criterion is judged on the validation window both versions are scored on, and only New data only has one.'
+                    : null
+                }
+              />
 
               <Tabs defaultValue="auto" className="flex w-full flex-col">
                 <TabsList className="flex h-10 w-full flex-row items-center rounded-md bg-muted p-1">
@@ -363,6 +394,15 @@ export function ModelRetrainDialog({
                     can show what the data changed and what the settings
                     changed.
                   </p>
+                  <AutoFinetunePlan
+                    modelId={model.id}
+                    algorithm={incumbent?.algorithm ?? null}
+                    incumbentHyperparameters={
+                      incumbent?.hyperparameters ?? null
+                    }
+                    strategy={dataStrategy}
+                    cvFolds={dataStrategy === 'NEW_DATA_ONLY' ? cvFolds : null}
+                  />
                   <Button
                     className="w-full gap-2"
                     onClick={() => {

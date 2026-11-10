@@ -1,11 +1,9 @@
 'use client'
 
 import { Fragment, useEffect, useState } from 'react'
-import { Plus, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { Label } from '@/components/ui/label'
-import { Input } from '@/components/ui/input'
 import { Slider } from '@/components/ui/slider'
-import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
   Select,
@@ -14,38 +12,41 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { LOSS_OPTIONS } from '@/lib/training-config'
 import {
   canonicalise,
+  criterionEqual,
   criterionLabel,
   evaluateCriterion,
   isLegacyCriterion,
   lossAlignedMetric,
   NO_RESIDUAL_SD,
-  offerablePairs,
   operandLabel,
   operatorSymbol,
   pairLabel,
   pairsEqual,
+  runBuilderOperands,
+  runPartnersOf,
+  runThresholdRefusal,
   type AcceptanceCriterion,
   type ComparisonCriterion,
+  type ComparisonOperand,
   type ComparisonOperator,
   type ComparisonPair,
   type LegacyAcceptanceCriterion,
+  type ThresholdCriterion,
 } from '@/lib/acceptance-criteria'
+import { CriteriaBuilder, type BuilderRight } from './criteria-builder'
+
+/** Stable key for a run operand — the builder's select values. */
+function operandKeyOf(o: ComparisonOperand): string {
+  return `${o.metric}:${o.source ?? '*'}`
+}
 import type { SourcedMetrics } from '@/lib/metric-source'
-import { seedConsumedBy } from '@/lib/run-params'
 import { useArtifactHoldout } from '@/hooks/dataset/artifact/use-artifact-holdout'
-import { ALGORITHM_LABELS, type Algorithm } from '@/store/model-pipeline'
+import type { Algorithm } from '@/store/model-pipeline'
 import { TargetVariableSelector } from './tag-variable-select'
+import { CvFoldsField } from './cv-folds-field'
 import { Button } from '@/components/ui/button'
 
 interface Props {
@@ -56,8 +57,6 @@ interface Props {
   onLossChange: (loss: string) => void
   trainTestSplit: number
   onSplitChange: (split: number) => void
-  seed: number | undefined
-  onSeedChange: (seed: number | undefined) => void
   algorithms: Algorithm[]
   nSplits: number | undefined
   onNSplitsChange: (nSplits: number | undefined) => void
@@ -79,8 +78,6 @@ export function CoreConfig({
   onLossChange,
   trainTestSplit,
   onSplitChange,
-  seed,
-  onSeedChange,
   algorithms,
   nSplits,
   onNSplitsChange,
@@ -138,8 +135,8 @@ export function CoreConfig({
       <div className="space-y-3 grid grid-cols-1 gap-3 ">
         <div className="space-y-1.5">
           {/* MODEL-FLOW-019-T37. The Label carried no `htmlFor`, so it named
-              this control visually while being attached to nothing — the Seed
-              input beside it has always been properly associated, and this
+              this control visually while being attached to nothing — the
+              other inputs here have always been properly associated, and this
               one simply was not. Fixed rather than worked around in the test:
               a label-based query is the one that keeps working when these
               controls are reordered.
@@ -174,9 +171,8 @@ export function CoreConfig({
             </SelectContent>
           </Select>
           <p className="text-[11px] text-muted-foreground">
-            Ranks and displays runs by this metric (R² is shown beside it).
-            Not sent to the trainer — the estimator&apos;s own objective is
-            used.
+            Ranks and displays runs by this metric (R² is shown beside it). Not
+            sent to the trainer — the estimator&apos;s own objective is used.
           </p>
         </div>
 
@@ -199,70 +195,6 @@ export function CoreConfig({
           splitStatsLoading={splitStatsLoading}
         />
       </div>
-    </div>
-  )
-}
-
-// Bounds mirror CreateTrainingRunSchema.seed — the backend refuses anything
-// outside them, so clamping here turns a 400 into a value the user can see.
-const SEED_MIN = 1
-const SEED_MAX = 2147483646
-
-function SeedControl({
-  seed,
-  onSeedChange,
-  algorithms,
-}: {
-  seed: number | undefined
-  onSeedChange: (seed: number | undefined) => void
-  algorithms: Algorithm[]
-}) {
-  const ignoring = algorithms.filter(a => !seedConsumedBy(a))
-
-  return (
-    <div className="space-y-1.5">
-      <Label className="text-xs font-medium" htmlFor="model-seed">
-        Seed{' '}
-        <span className="font-normal text-muted-foreground">(optional)</span>
-      </Label>
-      <Input
-        id="model-seed"
-        type="number"
-        inputMode="numeric"
-        min={SEED_MIN}
-        max={SEED_MAX}
-        step={1}
-        placeholder="auto — server generates one per run"
-        value={seed ?? ''}
-        onChange={e => {
-          const raw = e.target.value
-          if (raw === '') {
-            onSeedChange(undefined)
-            return
-          }
-          const parsed = Number(raw)
-          if (!Number.isFinite(parsed)) return
-          const clamped = Math.min(
-            SEED_MAX,
-            Math.max(SEED_MIN, Math.round(parsed)),
-          )
-          onSeedChange(clamped)
-        }}
-        className="h-9 text-sm"
-      />
-      <p className="text-[11px] text-muted-foreground">
-        Controls the estimator&apos;s own randomness — bootstrap sampling,
-        weight initialization, feature subsampling. Does{' '}
-        <span className="font-medium text-foreground">not</span> control the
-        train/test boundary: the split is always chronological, so the last rows
-        by time are the test set regardless of this value.
-      </p>
-      {ignoring.length > 0 && (
-        <p className="text-[11px] text-muted-foreground">
-          Ignored by {ignoring.map(a => ALGORITHM_LABELS[a]).join(', ')} — this
-          estimator has no source of randomness a seed could fix.
-        </p>
-      )}
     </div>
   )
 }
@@ -371,33 +303,6 @@ function CvControl({
     N_SPLITS_MIN,
     Math.min(N_SPLITS_MAX, maxAdmissibleK ?? N_SPLITS_MAX),
   )
-  const [kText, setKText] = useState(String(nSplits ?? N_SPLITS_DEFAULT))
-
-  // Re-sync from the committed value during render, not in an effect.
-  const [syncedNSplits, setSyncedNSplits] = useState(nSplits)
-  if (syncedNSplits !== nSplits) {
-    setSyncedNSplits(nSplits)
-    if (nSplits !== undefined) setKText(String(nSplits))
-  }
-
-  const commitK = (raw: string) => {
-    const n = Number(raw)
-    if (raw.trim() === '' || !Number.isInteger(n)) return
-    if (n < N_SPLITS_MIN || n > effectiveMax) return
-    if (n !== nSplits) onNSplitsChange(n)
-  }
-
-  const normalizeK = () => {
-    const n = Number(kText)
-    const fallback = nSplits ?? N_SPLITS_DEFAULT
-    const next =
-      kText.trim() === '' || !Number.isInteger(n)
-        ? fallback
-        : Math.min(effectiveMax, Math.max(N_SPLITS_MIN, n))
-    setKText(String(next))
-    if (next !== nSplits) onNSplitsChange(next)
-  }
-
   const checked = nSplits !== undefined
 
   let disabledReason: string | null = null
@@ -442,65 +347,28 @@ function CvControl({
   }, [checked, nSplits, maxAdmissibleK, onNSplitsChange])
 
   return (
-    <div className="space-y-3 rounded-lg border border-border p-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <Label htmlFor="cv-toggle" className="text-xs font-medium">
-            Cross-Validation
-          </Label>
-          <p className="text-[11px] text-muted-foreground">
-            {disabled
-              ? disabledReason
-              : 'k expanding time-ordered folds plus a refit, instead of ' +
-                'one train/test cut — costs k+1 fits (a k=5 run fits 6 ' +
-                'models) in exchange for a spread instead of a single ' +
-                'number. Writes no predictions itself; score the saved ' +
-                'model against the holdout afterward.'}
-          </p>
-        </div>
-        <Switch
-          id="cv-toggle"
-          checked={checked}
-          disabled={disabled}
-          onCheckedChange={on =>
-            onNSplitsChange(on ? N_SPLITS_DEFAULT : undefined)
-          }
-        />
-      </div>
-
-      {checked && (
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-3">
-            <Label htmlFor="cv-folds" className="text-xs font-medium">
-              Folds (k)
-            </Label>
-            <Input
-              id="cv-folds"
-              type="number"
-              inputMode="numeric"
-              min={N_SPLITS_MIN}
-              max={effectiveMax}
-              step={1}
-              value={kText}
-              onChange={e => {
-                setKText(e.target.value)
-                commitK(e.target.value)
-              }}
-              onBlur={normalizeK}
-              className="h-7 w-20 text-right font-mono text-xs tabular-nums"
-            />
-          </div>
-          <p className="text-[11px] text-muted-foreground">
-            {N_SPLITS_MIN}–{effectiveMax} folds
-            {maxAdmissibleK !== null &&
-              maxAdmissibleK < N_SPLITS_MAX &&
-              ` — capped at ${maxAdmissibleK} by the distinct labelled values in this dataset`}
-            . A k={kText || N_SPLITS_DEFAULT} run fits{' '}
-            {(Number(kText) || N_SPLITS_DEFAULT) + 1} models.
-          </p>
-        </div>
-      )}
-    </div>
+    <CvFoldsField
+      idPrefix="cv"
+      nSplits={nSplits}
+      onNSplitsChange={onNSplitsChange}
+      min={N_SPLITS_MIN}
+      max={effectiveMax}
+      defaultK={N_SPLITS_DEFAULT}
+      disabledReason={disabledReason}
+      description={
+        'k expanding time-ordered folds plus a refit, instead of ' +
+        'one train/test cut — costs k+1 fits (a k=5 run fits 6 ' +
+        'models) in exchange for a spread instead of a single ' +
+        'number. Writes no predictions itself; score the saved ' +
+        'model against the holdout afterward.'
+      }
+      rangeNote={
+        maxAdmissibleK !== null && maxAdmissibleK < N_SPLITS_MAX
+          ? ` — capped at ${maxAdmissibleK} by the distinct labelled values in this dataset`
+          : undefined
+      }
+      costNote={k => `A k=${k} run fits ${k + 1} models.`}
+    />
   )
 }
 
@@ -545,16 +413,44 @@ function AcceptanceCriteriaControl({
   )
   const r2Floor = current.find(c => c.kind === 'r2-floor')
 
-  const allPairs = offerablePairs()
-  const aligned = lossAlignedMetric(lossFunction)
-  const sortedPairs = [...allPairs].sort((a, b) => {
-    const rank = (p: ComparisonPair) =>
-      aligned && p.left.metric === aligned ? 0 : 1
-    return rank(a) - rank(b)
-  })
-  const addable = sortedPairs.filter(
-    p => !comparisons.some(c => pairsEqual(c, p)),
+  const thresholds = current.filter(
+    (c): c is ThresholdCriterion => c.kind === 'threshold',
   )
+
+  // The builder's left list, loss-aligned metric first — the figure a reader
+  // most likely wants to judge against.
+  const aligned = lossAlignedMetric(lossFunction)
+  const operands = [...runBuilderOperands()].sort(
+    (a, b) =>
+      (aligned && a.metric === aligned ? 0 : 1) -
+      (aligned && b.metric === aligned ? 0 : 1),
+  )
+  const byKey = (key: string) =>
+    operands.find(o => operandKeyOf(o) === key) ?? null
+  const toOption = (o: ComparisonOperand) => ({
+    key: operandKeyOf(o),
+    label: operandLabel(o),
+  })
+  const build = (
+    leftKey: string,
+    operator: ComparisonOperator,
+    right: BuilderRight,
+  ): AcceptanceCriterion | null => {
+    const left = byKey(leftKey)
+    if (!left) return null
+    if (right.kind === 'number') {
+      return { kind: 'threshold', left, operator, value: right.value }
+    }
+    const other = byKey(right.key)
+    return other
+      ? canonicalise({ kind: 'comparison', left, operator, right: other })
+      : null
+  }
+  const has = (c: AcceptanceCriterion) =>
+    current.some(existing => criterionEqual(existing, c))
+
+  const removeThreshold = (c: ThresholdCriterion) =>
+    onChange(current.filter(existing => !criterionEqual(existing, c)))
 
   const setComparison = (
     pair: ComparisonPair,
@@ -597,9 +493,11 @@ function AcceptanceCriteriaControl({
           </span>
         </Label>
         <p className="text-[11px] text-muted-foreground">
-          A comparison between two figures of the same run — no threshold to
-          type, just which is bigger. Step 4 marks each candidate against these,
-          but never hides, filters, or blocks on them.
+          Compare a metric with another figure of the same run or with a number
+          you type (read in the metric’s own scale, no unit). Comparisons that
+          always come out one way — MAE vs RMSE, an error below 0, R² above 1 —
+          cannot be added. Step 4 marks each candidate against these, but never
+          hides, filters, or blocks on them.
           {noHoldout &&
             ' This dataset has no validation holdout, so a holdout-sourced comparison has no figure to judge a candidate against yet.'}
         </p>
@@ -682,35 +580,63 @@ function AcceptanceCriteriaControl({
         </div>
       )}
 
-      {addable.length > 0 && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 cursor-pointer gap-1 text-xs"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add criteria
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-full">
-            <DropdownMenuLabel>Also judge against</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {addable.map((pair, i) => (
-              <DropdownMenuCheckboxItem
-                key={`${pairLabel(pair)}-${i}`}
-                checked={false}
-                onCheckedChange={() => setComparison(pair, 'lt')}
-                className="cursor-pointer"
+      {thresholds.map(criterion => {
+        const involvesSd = criterion.left.metric === 'sd'
+        const evaluation =
+          !involvesSd && currentRunMetrics
+            ? evaluateCriterion(criterion, {
+                sourcedMetrics: currentRunMetrics,
+                residualSd: NO_RESIDUAL_SD,
+                holdoutAbsence: null,
+              })
+            : null
+        const preview = involvesSd
+          ? "Current value shown per run in Step 4 — residual SD isn't fetched here."
+          : !evaluation || evaluation.left.value === null
+            ? 'No run yet to compute a value from.'
+            : `${operandLabel(criterion.left)} ${evaluation.left.value.toFixed(2)} — ${evaluation.verdict === 'pass' ? 'holds today' : 'does not hold today'}`
+        const label = criterionLabel(criterion)
+        return (
+          <div key={label} className="space-y-0.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-medium text-foreground">
+              <span className="min-w-0 break-words">{label}</span>
+              <button
+                type="button"
+                onClick={() => removeThreshold(criterion)}
+                aria-label={`Remove ${label} criteria`}
+                className="cursor-pointer rounded-full p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
-                {pairLabel(pair)}
-              </DropdownMenuCheckboxItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="text-[10px] text-muted-foreground">{preview}</p>
+          </div>
+        )
+      })}
+
+      <div className="space-y-1">
+        <p className="text-[11px] font-medium text-foreground">Add criteria</p>
+        <CriteriaBuilder
+          idPrefix="run-criteria"
+          leftOptions={operands.map(toOption)}
+          partnersOf={key => {
+            const left = byKey(key)
+            return left ? runPartnersOf(left).map(toOption) : []
+          }}
+          numberRefusal={(key, n) => {
+            const left = byKey(key)
+            return left ? runThresholdRefusal(left, n) : 'Pick a metric.'
+          }}
+          isDuplicate={(key, operator, right) => {
+            const c = build(key, operator, right)
+            return c !== null && has(c)
+          }}
+          onAdd={(key, operator, right) => {
+            const c = build(key, operator, right)
+            if (c && !has(c)) onChange([...current, c])
+          }}
+        />
+      </div>
 
       {legacy.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/60 px-2 py-1.5">
