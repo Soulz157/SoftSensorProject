@@ -254,6 +254,8 @@ resource jobAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPull)
   }
+  // An `existing` reference does not wait for the module that creates it.
+  dependsOn: [registry]
 }
 
 resource jobSecrets 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
@@ -264,6 +266,7 @@ resource jobSecrets 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.keyVaultSecretsUser)
   }
+  dependsOn: [keyVault]
 }
 
 module jobs 'modules/container-jobs.bicep' = {
@@ -451,6 +454,7 @@ resource backendRunsJobs 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.contributor)
   }
+  dependsOn: [jobs]
 }
 
 // ── External notification: MS Teams ───────────────────────────────────────
