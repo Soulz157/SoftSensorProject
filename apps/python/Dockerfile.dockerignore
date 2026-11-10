@@ -10,7 +10,6 @@ apps/python/.venv/
 apps/python/**/__pycache__/
 apps/python/.pytest_cache/
 apps/python/tests/
-apps/python/dev/
 apps/python/test_results.log
 apps/python/.env
 apps/python/.env.*
