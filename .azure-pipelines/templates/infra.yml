@@ -38,7 +38,7 @@ jobs:
             az extension add --name containerapp --upgrade --only-show-errors
             az bicep build --file infra/main.bicep --stdout > /dev/null
             # Exports the live images so the what-if shows no image change.
-            source <(infra/scripts/current-images.sh "$(RESOURCE_GROUP)" | sed -n 's/^\([A-Z_]*\)=\(.*\)$/export \1="\2"/p')
+            eval "$(infra/scripts/current-images.sh "$(RESOURCE_GROUP)" | grep -E '^[A-Z_]+=' | sed 's/^/export /')"
             az deployment group what-if \
               --resource-group "$(RESOURCE_GROUP)" \
               --parameters ${{ parameters.paramFile }}
@@ -75,7 +75,7 @@ jobs:
                   # A variable missing from the group arrives as the literal "$(NAME)".
                   for v in SMTP_PASSWORD SMTP_USER; do [[ "${!v:-}" == '$('* ]] && unset "$v"; done
                   az extension add --name containerapp --upgrade --only-show-errors
-                  source <(infra/scripts/current-images.sh "$(RESOURCE_GROUP)" | sed -n 's/^\([A-Z_]*\)=\(.*\)$/export \1="\2"/p')
+                  eval "$(infra/scripts/current-images.sh "$(RESOURCE_GROUP)" | grep -E '^[A-Z_]+=' | sed 's/^/export /')"
                   az deployment group create \
                     --resource-group "$(RESOURCE_GROUP)" \
                     --name "softsensor-$(Build.BuildId)" \
