@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { NotificationEventItem } from '@/types'
+import type { UserNotificationItem } from '@/services/user-notification'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
 const hook = {
@@ -16,6 +17,15 @@ const hook = {
 }
 vi.mock('@/hooks/notifications/use-notifications', () => ({
   useNotifications: () => hook,
+}))
+
+const accountHook = {
+  items: [] as UserNotificationItem[],
+  unreadCount: 0,
+  markAllRead: vi.fn(),
+}
+vi.mock('@/hooks/notifications/use-user-notifications', () => ({
+  useUserNotifications: () => accountHook,
 }))
 vi.mock('next/link', () => ({
   default: ({
@@ -77,8 +87,117 @@ async function open() {
   return user
 }
 
+const expiring: UserNotificationItem = {
+  id: 'un-1',
+  kind: 'SUBSCRIPTION_EXPIRING',
+  severity: 'WARNING',
+  payload: {
+    subscriptionId: 'sub-1',
+    planName: 'PRO',
+    endDate: '2026-11-17T00:00:00.000Z',
+    daysLeft: 7,
+  },
+  read: false,
+  createdAt: '2026-11-10T00:00:00.000Z',
+}
+
+describe('NavbarNotifications — account notices', () => {
+  beforeEach(() => {
+    hook.unreadCount = 1
+    hook.items = [item]
+    hook.loadItems = vi.fn().mockResolvedValue([item])
+    hook.markAllRead = vi.fn()
+    accountHook.items = [expiring]
+    accountHook.unreadCount = 1
+    accountHook.markAllRead = vi.fn()
+  })
+
+  it('shows the plan notice above the model alerts, linking to Plans & Billing', async () => {
+    await open()
+    const link = screen.getByRole('menuitem', {
+      name: /Your PRO plan ends in 7 days/,
+    })
+    expect(link).toHaveAttribute('href', '/settings?tab=plans')
+    expect(link).toHaveTextContent('Ends 2026-11-17')
+    const rows = screen.getAllByRole('menuitem')
+    expect(rows.indexOf(link)).toBeLessThan(
+      rows.findIndex(r => /Mock TM2/.test(r.textContent ?? '')),
+    )
+  })
+
+  it('counts both sources in the badge', () => {
+    render(
+      <TooltipProvider>
+        <NavbarNotifications />
+      </TooltipProvider>,
+    )
+    // 1 model event + 1 account notice.
+    expect(screen.getByText('2')).toBeInTheDocument()
+  })
+
+  it('marks account notices read when the bell opens', async () => {
+    await open()
+    expect(accountHook.markAllRead).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not call mark-read when there is nothing unread', async () => {
+    accountHook.unreadCount = 0
+    await open()
+    expect(accountHook.markAllRead).not.toHaveBeenCalled()
+  })
+
+  it('words an expired plan and shows only the newest three notices', async () => {
+    const expired: UserNotificationItem = {
+      ...expiring,
+      id: 'un-x',
+      kind: 'SUBSCRIPTION_EXPIRED',
+      severity: 'CRITICAL',
+      payload: {
+        planName: 'PRO',
+        endDate: '2026-11-10T00:00:00.000Z',
+        daysLeft: 0,
+      },
+    }
+    accountHook.items = [
+      expired,
+      { ...expiring, id: 'a' },
+      { ...expiring, id: 'b' },
+      { ...expiring, id: 'c' },
+    ]
+    await open()
+    expect(
+      screen.getByRole('menuitem', { name: /Your PRO plan has expired/ }),
+    ).toHaveTextContent('Free plan limits')
+    expect(
+      screen.getAllByRole('menuitem', { name: /Your PRO plan/ }),
+    ).toHaveLength(3)
+  })
+
+  it('says "Nothing new." only when both sources are empty', async () => {
+    hook.items = []
+    hook.loadItems = vi.fn().mockResolvedValue([])
+    accountHook.items = []
+    accountHook.unreadCount = 0
+    await open()
+    expect(screen.getByText('Nothing new.')).toBeInTheDocument()
+  })
+
+  it('does not say "Nothing new." when only an account notice is present', async () => {
+    hook.items = []
+    hook.loadItems = vi.fn().mockResolvedValue([])
+    await open()
+    expect(screen.queryByText('Nothing new.')).toBeNull()
+    expect(
+      screen.getByRole('menuitem', { name: /Your PRO plan ends in 7 days/ }),
+    ).toBeInTheDocument()
+  })
+})
+
 describe('NavbarNotifications', () => {
   beforeEach(() => {
+    accountHook.items = []
+    accountHook.unreadCount = 0
+    accountHook.markAllRead = vi.fn()
     hook.items = [item]
     hook.loadItems = vi.fn().mockResolvedValue([item])
     for (const k of [

@@ -128,6 +128,11 @@ model User {
   notificationReadMarker NotificationReadMarker?
   notificationUserMutes  NotificationUserMute[]
   notificationDismissals NotificationDismissal[]
+
+  /// Subscription-expiry notices. Email is on by default; the user opts out
+  /// in Settings. Governs email only — the in-app notice is always created.
+  subscriptionEmailOptIn Boolean              @default(true)
+  userNotifications      UserNotification[]
 }
 
 model Account {
@@ -2541,6 +2546,41 @@ model NotificationDismissal {
 
   @@id([userId, eventId])
   @@index([eventId])
+}
+
+/// An account-level notice for ONE user, not tied to a workspace or model —
+/// today only subscription expiry. Separate from `NotificationEvent`, which
+/// requires a workspace and a model and is filtered by model mutes.
+model UserNotification {
+  id String @id @default(uuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// 'SUBSCRIPTION_EXPIRING' | 'SUBSCRIPTION_EXPIRED'.
+  kind     String
+  severity NotificationSeverity
+
+  /// { subscriptionId, planName, endDate, daysLeft }.
+  payload Json
+
+  /// `sub:<subscriptionId>:T-<days>` or `sub:<subscriptionId>:EXPIRED`. The
+  /// unique key is what makes a sweep idempotent, including when several
+  /// backend instances run it at once.
+  dedupeKey String @unique
+
+  readAt DateTime?
+
+  /// Null = no email for this notice (the user opted out). PENDING → SENDING
+  /// is a compare-and-swap so only one instance sends a given row.
+  emailStatus    NotificationDeliveryStatus?
+  emailAttempts  Int                         @default(0)
+  emailLastError String?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([emailStatus])
 }
 
 /// MODEL-SERVE-022-T07. Per-user, per-model mute for the IN-APP feed only —

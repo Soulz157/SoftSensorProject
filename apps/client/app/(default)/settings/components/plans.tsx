@@ -17,6 +17,8 @@ import {
 import { Check, X, CreditCard, AlertTriangle } from 'lucide-react'
 
 import { usePlans } from '@/hooks/user/use-plan'
+import { SubscriptionEmailToggle } from './subscription-email-toggle'
+import { EXPIRY_BANNER_DAYS, daysUntil } from '@/lib/user-notification'
 import {
   FEATURES,
   PLAN_META,
@@ -70,6 +72,7 @@ function PlansSkeleton() {
 export default function PlansPage() {
   const {
     plans,
+    subscription,
     loading,
     isDowngrading,
     currentPlanName,
@@ -79,6 +82,17 @@ export default function PlansPage() {
   } = usePlans()
 
   if (loading) return <PlansSkeleton />
+
+  // A live paid plan within a week of its end. FREE never ends, and an
+  // already-expired plan has its own banner below.
+  const isLive =
+    subscription?.status === 'ACTIVE' || subscription?.status === 'TRIALING'
+  const daysLeft =
+    isLive && currentPlanName !== 'FREE' && subscription
+      ? daysUntil(subscription.endDate)
+      : null
+  const endingSoon =
+    daysLeft !== null && daysLeft > 0 && daysLeft <= EXPIRY_BANNER_DAYS
 
   return (
     <div className="flex flex-col gap-8 p-6 max-w-5xl mx-auto w-full">
@@ -111,6 +125,18 @@ export default function PlansPage() {
           <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
           <p className="text-sm font-medium text-amber-400">
             Your plan has expired — upgrade to continue using premium features.
+          </p>
+        </div>
+      )}
+
+      {/* Ending-soon banner */}
+      {endingSoon && subscription && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 flex items-center gap-3">
+          <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+          <p className="text-sm font-medium text-amber-400">
+            Your {currentPlanName} plan ends in {daysLeft} day
+            {daysLeft === 1 ? '' : 's'} ({subscription.endDate.slice(0, 10)}).
+            After that your account moves to the Free plan limits.
           </p>
         </div>
       )}
@@ -244,6 +270,10 @@ export default function PlansPage() {
           </div>
         ))}
       </div>
+
+      {currentPlanName && currentPlanName !== 'FREE' && (
+        <SubscriptionEmailToggle />
+      )}
 
       {/* Downgrade link */}
       {currentPlanName && currentPlanName !== 'FREE' && !isExpired && (

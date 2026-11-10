@@ -367,4 +367,11 @@ export const env = {
   NOTIFY_RETENTION_SWEEP_INTERVAL_MS: Number(
     process.env.NOTIFY_RETENTION_SWEEP_INTERVAL_MS ?? 6 * 60 * 60 * 1000,
   ),
+
+  // Subscription expiry: how often the sweep looks for plans that are close
+  // to, or past, their endDate. Hourly is plenty — thresholds are in days.
+  // `<= 0` disables the sweep (nothing is notified or expired).
+  SUBSCRIPTION_SWEEP_INTERVAL_MS: Number(
+    process.env.SUBSCRIPTION_SWEEP_INTERVAL_MS ?? 60 * 60 * 1000,
+  ),
 };

@@ -17,7 +17,13 @@ import {
 } from '@/components/ui/tooltip'
 import { Badge } from '@/components/ui/badge'
 import { useNotifications } from '@/hooks/notifications/use-notifications'
+import { useUserNotifications } from '@/hooks/notifications/use-user-notifications'
 import { NotificationRow } from './notification-row'
+import { AccountNotificationRow } from './account-notification-row'
+
+/** Account notices pinned at the top of the bell; older ones stay in the
+ *  data but would only crowd the model alerts below. */
+const ACCOUNT_NOTICES_SHOWN = 3
 
 /**
  * MODEL-SERVE-022-D10/D11/T08. Replaces the mock notifications this
@@ -38,11 +44,16 @@ export function NavbarNotifications() {
     clearAll,
     muteModel,
   } = useNotifications()
+  const account = useUserNotifications()
+  const accountShown = account.items.slice(0, ACCOUNT_NOTICES_SHOWN)
+  // The badge counts both sources; the model feed's own count is untouched.
+  const totalUnread = unreadCount + account.unreadCount
 
   return (
     <DropdownMenu
       onOpenChange={open => {
         if (!open) return
+        if (account.unreadCount > 0) void account.markAllRead()
         // Load first, then mark read only up to the newest event shown.
         void loadItems().then(loaded => {
           const newest = loaded?.[0]
@@ -59,17 +70,17 @@ export function NavbarNotifications() {
               className="relative h-9 w-9 cursor-pointer text-muted-foreground transition-colors duration-150 hover:text-foreground"
             >
               <Bell className="h-5 w-5" />
-              {unreadCount > 0 && (
+              {totalUnread > 0 && (
                 <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-medium text-white">
-                  {unreadCount > 99 ? '99+' : unreadCount}
+                  {totalUnread > 99 ? '99+' : totalUnread}
                 </span>
               )}
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
         <TooltipContent side="bottom">
-          {unreadCount > 0
-            ? `${unreadCount} unread notification${unreadCount === 1 ? '' : 's'}`
+          {totalUnread > 0
+            ? `${totalUnread} unread notification${totalUnread === 1 ? '' : 's'}`
             : 'Notifications'}
         </TooltipContent>
       </Tooltip>
@@ -78,9 +89,9 @@ export function NavbarNotifications() {
         <div className="flex items-center justify-between gap-2 pr-1">
           <DropdownMenuLabel className="flex items-center gap-2">
             <span>Notifications</span>
-            {unreadCount > 0 && (
+            {totalUnread > 0 && (
               <Badge variant="secondary" className="text-xs">
-                {unreadCount} new
+                {totalUnread} new
               </Badge>
             )}
           </DropdownMenuLabel>
@@ -99,14 +110,19 @@ export function NavbarNotifications() {
         </div>
         <DropdownMenuSeparator />
         <div className="max-h-[28rem] overflow-y-auto">
+          {accountShown.map(notice => (
+            <AccountNotificationRow key={notice.id} item={notice} />
+          ))}
           {loading ? (
             <div className="flex items-center justify-center py-6">
               <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
             </div>
           ) : items.length === 0 ? (
-            <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-              Nothing new.
-            </p>
+            accountShown.length === 0 && (
+              <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+                Nothing new.
+              </p>
+            )
           ) : (
             items.map(item => (
               <NotificationRow
