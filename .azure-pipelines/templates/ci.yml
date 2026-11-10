@@ -11,6 +11,10 @@ jobs:
           version: 24.x
       - script: corepack enable && pnpm install --frozen-lockfile
         displayName: Install
+      # Lint and type-check resolve types through the generated Prisma client
+      # and the built shared packages; a fresh agent has neither.
+      - script: pnpm --filter @softsensor/prisma --filter @softsensor/common build
+        displayName: Build shared packages
       - script: pnpm lint
         displayName: Lint
       - script: pnpm check-types
