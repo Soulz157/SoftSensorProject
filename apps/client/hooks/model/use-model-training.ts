@@ -307,7 +307,13 @@ export function useModelTraining({
               : null
             setTrainState({
               status: 'training',
-              progress: 0,
+              // Same unit-based progress as the raw-data fetch (completed
+              // batches / total): candidates finished / candidates in the job.
+              // A single run has no unit to count, so it stays at 0.
+              progress:
+                job.totalRuns > 0
+                  ? Math.round((job.completedRuns / job.totalRuns) * 100)
+                  : 0,
               lastLog:
                 inFlight?.queuedAhead != null
                   ? waitingForComputeMessage(inFlight.queuedAhead)

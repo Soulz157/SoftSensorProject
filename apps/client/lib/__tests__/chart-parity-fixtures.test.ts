@@ -459,7 +459,7 @@ function buildFixtures(): Fixture[] {
       'boxplot_outlier_cap_truncates',
       grid(
         [tiTag],
-        (i, _tag) => {
+        i => {
           // 12 tightly-clustered Good values + 8 extreme outliers, so a
           // cap of 3 provably truncates (outlier_count stays the true 8).
           const outlierRows = [12, 13, 14, 15, 16, 17, 18, 19]
@@ -494,11 +494,7 @@ function buildFixtures(): Fixture[] {
     // every quartile collapses to the single value, IQR is 0, no outliers.
     buildBoxplotCase(
       'boxplot_single_good_value',
-      grid(
-        [tiTag],
-        (i, _tag) => ({ value: 42, status: i === 0 ? 'Good' : 'Bad' }),
-        3,
-      ),
+      grid([tiTag], i => ({ value: 42, status: i === 0 ? 'Good' : 'Bad' }), 3),
       [tiTag],
     ),
 

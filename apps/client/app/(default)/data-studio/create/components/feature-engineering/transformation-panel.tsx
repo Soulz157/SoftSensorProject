@@ -83,16 +83,14 @@ export function FeatureTransformDialog({
   const [activeMethod, setActiveMethod] = useState<ScalerMethod>('standard')
   const [tab, setTab] = useState('scaling')
 
-  const matchesSearch = (col: string) =>
-    col.toLowerCase().includes(search.toLowerCase())
-
+  const query = search.toLowerCase()
   const filteredNumeric = useMemo(
-    () => numericColumns.filter(matchesSearch),
-    [numericColumns, search],
+    () => numericColumns.filter(col => col.toLowerCase().includes(query)),
+    [numericColumns, query],
   )
   const filteredCategorical = useMemo(
-    () => categoricalColumns.filter(matchesSearch),
-    [categoricalColumns, search],
+    () => categoricalColumns.filter(col => col.toLowerCase().includes(query)),
+    [categoricalColumns, query],
   )
   const hasResults =
     filteredNumeric.length > 0 || filteredCategorical.length > 0
@@ -260,7 +258,9 @@ export function FeatureTransformDialog({
                     min-max scaled to a 0–1 range
                   </span>{' '}
                   by default, and the dataset stores those scaled values. Pick{' '}
-                  <span className="font-medium text-foreground">No Scaling</span>{' '}
+                  <span className="font-medium text-foreground">
+                    No Scaling
+                  </span>{' '}
                   to keep a column in its original units.
                 </p>
                 <RadioGroup

@@ -8,7 +8,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import { tagMeta, type SensorQuality } from '@/lib/mock-readings'
 import type { Dataset } from '@/lib/preprocessing'

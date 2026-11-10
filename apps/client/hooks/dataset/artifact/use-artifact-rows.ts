@@ -5,7 +5,6 @@ import { datasetArtifactService } from '@/services/dataset-version'
 import type { Dataset } from '@/lib/preprocessing'
 import { previewRowLimit } from '@/lib/downsample'
 import type { ExcludeWindow, TimeWindow } from '@/lib/time-window'
-import { set } from 'zod'
 
 /** Bounded preview window, not the artifact. 200 rows is what the Data
  * preview table shows before it scrolls — pulling more would be paid for
@@ -121,9 +120,9 @@ export function useArtifactRows(
         })
       }
     })()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `boundedTags`
-    // deliberately excluded (array reference changes every render);
-    // `boundedTagsKey` (inside `source`) is its stable stand-in.
+    // `boundedTags` deliberately excluded (array reference changes every
+    // render); `boundedTagsKey` (inside `source`) is its stable stand-in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     requestKey,
     datasetId,

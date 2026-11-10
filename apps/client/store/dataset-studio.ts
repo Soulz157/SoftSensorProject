@@ -38,7 +38,6 @@ import type {
   ParsedRange,
   PresetDocument,
   PresetSummary,
-  SdtaConfig,
 } from '@/lib/feature-preset'
 import {
   SdtaPreset,

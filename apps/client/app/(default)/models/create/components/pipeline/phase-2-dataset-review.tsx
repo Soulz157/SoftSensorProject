@@ -368,17 +368,17 @@ export function Phase2DatasetReview({ nav }: Props) {
                   metadataLoading={metadataLoading}
                   metadataError={metadataError}
                 />
-                {/* <section className="space-y-2">
-            <p className="text-sm font-semibold text-foreground">
-              Per-tag statistics
-            </p>
-            <PerTagStatsPanel
-              stats={perTagStats}
-              loading={statsLoading}
-              missing={statsMissing}
-              error={statsError}
-            />
-          </section> */}
+                <section className="space-y-2">
+                  <p className="text-sm font-semibold text-foreground">
+                    Per-tag statistics
+                  </p>
+                  <PerTagStatsPanel
+                    stats={perTagStats}
+                    loading={statsLoading}
+                    missing={statsMissing}
+                    error={statsError}
+                  />
+                </section>
 
                 {/* Same rule as Data Studio Step 2, over this step's own bounded
               read — the scope note says so rather than implying the whole

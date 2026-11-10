@@ -44,7 +44,6 @@ import type { FeatureConfig } from '@/lib/feature-engineering'
 import {
   canApply,
   compareTags,
-  requiredDatasetTags,
   TagComparison,
   toFeatureConfigs,
   type PresetDocument,

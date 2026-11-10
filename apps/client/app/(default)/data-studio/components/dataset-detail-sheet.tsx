@@ -145,7 +145,6 @@ export function DatasetDetailSheet({
   // one. Passing null (rather than skipping the hook call) keeps hook order
   // stable — each hook no-ops on a null id.
   const datasetId = open ? (dataset?.id ?? null) : null
-  const versionId = open ? (dataset?.currentVersionId ?? null) : null
   const artifactId = open ? (dataset?.currentArtifactId ?? null) : null
   const tags = useMemo(() => dataset?.tags ?? [], [dataset?.tags])
 

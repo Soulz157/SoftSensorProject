@@ -154,7 +154,7 @@ export function useDatasetTagTable(
         nav.removeTag(row.originalName)
       }
     },
-    [nav],
+    [nav, setCsvUploadTags],
   )
 
   const renameRow = useCallback(

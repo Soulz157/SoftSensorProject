@@ -362,7 +362,8 @@ export function UnifiedTagTable({ nav }: Props) {
       setTagUnitOverrides(prev => {
         if (unit === null) {
           if (!(tagName in prev)) return prev
-          const { [tagName]: _omit, ...rest } = prev
+          const rest = { ...prev }
+          delete rest[tagName]
           return rest
         }
         if (prev[tagName] === unit) return prev

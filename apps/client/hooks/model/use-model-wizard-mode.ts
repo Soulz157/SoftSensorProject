@@ -104,9 +104,7 @@ export function useModelWizardMode(): UseModelWizardModeResult {
     params.get('mode') === 'edit' &&
     !!params.get('modelId') &&
     !!params.get('workspaceId')
-  const [mode, setModeState] = useState<WizardMode>(() =>
-    isEditUrl ? 'edit' : 'create',
-  )
+  const [mode] = useState<WizardMode>(() => (isEditUrl ? 'edit' : 'create'))
   const [modelName, setModelName] = useState('')
   const [loading, setLoading] = useState(
     () => isEditUrl || !!params.get('draftId'),

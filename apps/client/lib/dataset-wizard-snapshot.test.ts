@@ -83,6 +83,7 @@ describe('dataset wizard snapshot (DS-LAKE-037)', () => {
   })
 
   it('refuses a snapshot with a missing field and a non-object payload', () => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- omit-by-destructure
     const { currentStep: _omit, ...rest } = buildWizardSnapshot(VALUES)
     expect(parseWizardSnapshot(rest, WIZARD_SNAPSHOT_VERSION)).toMatchObject({
       ok: false,
@@ -93,6 +94,7 @@ describe('dataset wizard snapshot (DS-LAKE-037)', () => {
   })
 
   it('resumes a snapshot written before critical tags existed, with none', () => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- omit-by-destructure
     const { criticalTags: _omit, ...older } = buildWizardSnapshot(VALUES)
     const parsed = parseWizardSnapshot(older, WIZARD_SNAPSHOT_VERSION)
     expect(parsed).toEqual({

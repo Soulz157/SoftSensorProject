@@ -12,11 +12,7 @@ import {
 } from '@/lib/model-metrics'
 import { pickTimeFormat, type BrushWindow } from '@/lib/monitoring'
 import { residualHistogram, qqPoints } from '@/lib/model-evaluation'
-import {
-  populationAxisLabel,
-  populationLabel,
-  populationTitle,
-} from '@/lib/metric-source'
+import { populationLabel, populationTitle } from '@/lib/metric-source'
 import { foldCutXs } from '@/lib/cv-oof'
 import type {
   PopulationAbsence,
@@ -351,11 +347,7 @@ export function EvaluationPopulationPanel({
                 <div className="mx-auto w-full max-w-md space-y-2">
                   <ChartLegend items={PARITY_LEGEND} />
                   <div className="aspect-square w-full">
-                    <ParityScatterChart
-                      rows={rows}
-                      domain={parityDomain}
-                      population={populationAxisLabel(population)}
-                    />
+                    <ParityScatterChart rows={rows} domain={parityDomain} />
                   </div>
                 </div>
               </section>

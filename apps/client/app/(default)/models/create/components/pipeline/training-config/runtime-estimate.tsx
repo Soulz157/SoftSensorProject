@@ -56,8 +56,10 @@ export function RuntimeEstimate({ status, progress, ...input }: Props) {
   const high = est * 2
   const heavy = est > 900 // 15 min
 
+  // Same rule as the raw-data fetch ETA: (elapsed / units done) × units left,
+  // shown only once the first unit has finished and while some remain.
   const eta =
-    status === 'training' && progress > 5
+    status === 'training' && progress > 0 && progress < 100
       ? (elapsed * (100 - progress)) / progress
       : null
 
@@ -71,7 +73,7 @@ export function RuntimeEstimate({ status, progress, ...input }: Props) {
         </span>
         <span className="font-medium tabular-nums">
           {live
-            ? formatDuration(elapsed)
+            ? `${formatDuration(elapsed)}${eta !== null ? ` · ~${formatDuration(eta)} left` : ''}`
             : `${formatDuration(low)} – ${formatDuration(high)}`}
         </span>
       </div>

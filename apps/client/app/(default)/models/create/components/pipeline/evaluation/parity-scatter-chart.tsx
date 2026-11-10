@@ -18,7 +18,6 @@ import { AXIS_TICK } from './actual-vs-predicted-chart'
 interface Props {
   rows: FitRow[]
   domain: [number, number]
-  population: string
 }
 
 // MODEL-FLOW-019-V27. Exported for the same reason the other two charts'
@@ -44,7 +43,7 @@ export const PARITY_LEGEND: LegendEntry[] = [
   },
 ]
 
-export function ParityScatterChart({ rows, domain, population }: Props) {
+export function ParityScatterChart({ rows, domain }: Props) {
   return (
     <ResponsiveContainer width="100%" height="100%">
       <ScatterChart margin={{ top: 8, right: 12, left: 0, bottom: 18 }}>

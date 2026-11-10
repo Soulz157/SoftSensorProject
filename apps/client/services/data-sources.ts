@@ -185,5 +185,6 @@ export const dataSourceService = {
     fetchClient(`/api/v1/authorized/data-source/${id}/metadata`, {
       method: 'POST',
       body: JSON.stringify(params ?? {}),
+      signal: cancel?.signal,
     }),
 }

@@ -142,14 +142,6 @@ export function FeatureCountSweepTable({
       ? overlap.chosenN
       : null
 
-  // The rule picked a row the lowest mean did not. Worth saying out loud —
-  // it is the one case where the table's answer visibly differs from the
-  // number a reader's eye lands on first.
-  const ruleDisagrees =
-    selection.chosenRunId !== null &&
-    selection.bestRunId !== null &&
-    selection.chosenRunId !== selection.bestRunId
-
   const sense = metric === 'rmse' || metric === 'mae' ? 'lowest' : 'highest'
 
   return (
@@ -207,7 +199,6 @@ export function FeatureCountSweepTable({
               {rows.map(row => {
                 const note = statusNote(row)
                 const chosen = row.runId === selection.chosenRunId
-                const lowest = row.runId === selection.bestRunId
                 return (
                   <TableRow
                     key={row.runId}

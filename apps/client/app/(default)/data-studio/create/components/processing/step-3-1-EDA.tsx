@@ -9,8 +9,6 @@ import { describeAnalysisReadiness } from '@/lib/dataset-readiness'
 import { PERIOD_TO_RANGE } from '@/store/model-pipeline'
 import {
   dwBronzeWarmStateAtom,
-  dwDraftArtifactIdAtom,
-  dwEditingDatasetAtom,
   dwFeaturePresetAtom,
   dwFeaturePreviewSampleAtom,
   dwFeaturePreviewSampleStateAtom,

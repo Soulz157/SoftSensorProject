@@ -744,33 +744,6 @@ function medianRange(arr: number[], start: number, end: number): number {
   return n % 2 === 0 ? ((arr[mid - 1] ?? 0) + hi) / 2 : hi
 }
 
-function scaleColumn(values: number[], method: ScalerMethod): number[] {
-  if (method === 'none') return values.map(v => roundTo(v, 3))
-
-  if (method === 'minmax') {
-    const min = Math.min(...values)
-    const span = Math.max(...values) - min
-    return values.map(v => (span === 0 ? 0 : roundTo((v - min) / span, 3)))
-  }
-
-  if (method === 'standard') {
-    const mean = values.reduce((a, b) => a + b, 0) / (values.length || 1)
-    const variance =
-      values.reduce((a, b) => a + (b - mean) * (b - mean), 0) /
-      (values.length || 1)
-    const std = Math.sqrt(variance)
-    return values.map(v => (std === 0 ? 0 : roundTo((v - mean) / std, 3)))
-  }
-
-  // robust — center on median, scale by IQR (Q3 − Q1).
-  const sorted = [...values].sort((a, b) => a - b)
-  const med = median(sorted)
-  const lower = sorted.slice(0, Math.floor(sorted.length / 2))
-  const upper = sorted.slice(Math.ceil(sorted.length / 2))
-  const iqr = median(upper) - median(lower)
-  return values.map(v => (iqr === 0 ? 0 : roundTo((v - med) / iqr, 3)))
-}
-
 /**
  * Stage 3 — model-ready scaling. Each column is scaled independently by
  * `scalers[tag]`, defaulting to `minmax` (the historical behavior) when a tag
