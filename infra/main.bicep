@@ -40,6 +40,8 @@ param keyVaultName string
 
 // ── Sizing ────────────────────────────────────────────────────────────────
 param appServiceSku string = 'B2'
+@description('False deploys everything except the App Service plan and apps, e.g. while the App Service quota request is pending.')
+param deployApps bool = true
 param postgresSku string = 'Standard_B1ms'
 param postgresStorageGb int = 32
 @allowed(['Standard_LRS', 'Standard_ZRS'])
@@ -252,6 +254,8 @@ resource jobAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPull)
   }
+  // An `existing` reference does not wait for the module that creates it.
+  dependsOn: [registry]
 }
 
 resource jobSecrets 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
@@ -262,6 +266,7 @@ resource jobSecrets 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.keyVaultSecretsUser)
   }
+  dependsOn: [keyVault]
 }
 
 module jobs 'modules/container-jobs.bicep' = {
@@ -289,7 +294,7 @@ resource trainerJob 'Microsoft.App/jobs@2025-01-01' existing = {
 }
 
 // ── App Service ───────────────────────────────────────────────────────────
-resource plan 'Microsoft.Web/serverfarms@2024-11-01' = {
+resource plan 'Microsoft.Web/serverfarms@2024-11-01' = if (deployApps) {
   name: names.plan
   location: location
   kind: 'linux'
@@ -310,7 +315,7 @@ var webCommon = {
   sitesZoneId: zoneIds.sites
 }
 
-module client 'modules/webapp.bicep' = {
+module client 'modules/webapp.bicep' = if (deployApps) {
   name: 'app-client-${environmentName}'
   params: {
     name: names.client
@@ -340,7 +345,7 @@ module client 'modules/webapp.bicep' = {
   }
 }
 
-module backend 'modules/webapp.bicep' = {
+module backend 'modules/webapp.bicep' = if (deployApps) {
   name: 'app-backend-${environmentName}'
   params: {
     name: names.backend
@@ -390,7 +395,7 @@ module backend 'modules/webapp.bicep' = {
   dependsOn: [data]
 }
 
-module python 'modules/webapp.bicep' = {
+module python 'modules/webapp.bicep' = if (deployApps) {
   name: 'app-python-${environmentName}'
   params: {
     name: names.python
@@ -419,7 +424,7 @@ module python 'modules/webapp.bicep' = {
   }
 }
 
-module serving 'modules/webapp.bicep' = {
+module serving 'modules/webapp.bicep' = if (deployApps) {
   name: 'app-serving-${environmentName}'
   params: {
     name: names.serving
@@ -441,14 +446,15 @@ module serving 'modules/webapp.bicep' = {
 
 // The backend starts, reads and stops trainer executions. Scoped to that one
 // job, not the resource group.
-resource backendRunsJobs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+resource backendRunsJobs 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (deployApps) {
   scope: trainerJob
   name: guid(trainerJob.id, names.backend, roles.contributor)
   properties: {
-    principalId: backend.outputs.principalId
+    principalId: backend.?outputs.principalId ?? ''
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.contributor)
   }
+  dependsOn: [jobs]
 }
 
 // ── External notification: MS Teams ───────────────────────────────────────
@@ -470,6 +476,7 @@ output appNames object = {
   serving: names.serving
 }
 output urls object = urls
+output appsDeployed bool = deployApps
 output registryLoginServer string = registry.outputs.loginServer
 output trainerJobName string = jobs.outputs.trainerJobName
 output opsJobName string = jobs.outputs.opsJobName

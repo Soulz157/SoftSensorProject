@@ -95,7 +95,9 @@ export function appServiceManagedIdentity(fetchFn: FetchFn): ArmTokenSource {
     if (process.env.AZURE_CLIENT_ID) {
       url.searchParams.set('client_id', process.env.AZURE_CLIENT_ID);
     }
-    const res = await fetchFn(url, { headers: { 'X-IDENTITY-HEADER': header } });
+    const res = await fetchFn(url, {
+      headers: { 'X-IDENTITY-HEADER': header },
+    });
     if (!res.ok) {
       throw new Error(`Managed identity token request failed: ${res.status}`);
     }

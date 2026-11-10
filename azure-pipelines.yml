@@ -5,7 +5,7 @@
 #   PR:   CI → Images (build only) → Infra what-if
 #   Dev:  CI → Images (build + push) → Infra (what-if, deploy) → Release
 #
-# Azure sign-in is the service connection sc-softsensor: a user-assigned
+# Azure sign-in is the service connection chem-repco-sc-aas: a user-assigned
 # managed identity through workload identity federation, no secret.
 
 trigger:
@@ -24,7 +24,7 @@ variables:
   # Service connection names are resolved when the pipeline compiles, so this
   # cannot live in the variable group.
   - name: azureServiceConnection
-    value: sc-softsensor
+    value: chem-repco-sc-aas
   - name: isPullRequest
     value: $[eq(variables['Build.Reason'], 'PullRequest')]
   # Inlined into the browser bundle when the client image is built.
@@ -36,8 +36,9 @@ stages:
     jobs:
       - template: .azure-pipelines/templates/ci.yml
 
+  # After Infra: the registry must exist before the first push.
   - stage: Images
-    dependsOn: CI
+    dependsOn: [CI, Infra]
     jobs:
       - template: .azure-pipelines/templates/image.yml
         parameters:
@@ -71,8 +72,6 @@ stages:
           dockerfile: images/trainer/Dockerfile
           serviceConnection: $(azureServiceConnection)
 
-  # The registry is created here on the very first run, so on that run the
-  # Images stage push fails; re-run the pipeline once Infra has finished.
   - stage: Infra
     dependsOn: CI
     jobs:
@@ -82,9 +81,10 @@ stages:
           paramFile: infra/env/dev.bicepparam
           serviceConnection: $(azureServiceConnection)
 
+  # Skipped while DEPLOY_APPS is false in the variable group (no apps yet).
   - stage: Release
     dependsOn: [Images, Infra]
-    condition: and(succeeded(), eq(variables.isPullRequest, 'False'))
+    condition: and(succeeded(), eq(variables.isPullRequest, 'False'), ne(variables['DEPLOY_APPS'], 'false'))
     jobs:
       - template: .azure-pipelines/templates/deploy.yml
         parameters:
