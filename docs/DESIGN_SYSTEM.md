@@ -203,12 +203,35 @@ Established pattern for node/model/alert status across the app. Use these combin
 | `alert`   | `bg-red-500/15`     | `text-red-500`     | AlertCircle   |
 | `offline` | `bg-zinc-500/15`    | `text-zinc-400`    | Power         |
 
-### Silenced alerts (purple) — MODEL-HEALTH-V2
+### Data source health (purple)
 
-Purple (`border-purple-500/30 bg-purple-500/10 text-purple-700 dark:text-purple-300`) means **"known and silenced"**: a shelved alert or a plant maintenance window. It is never a severity — the status dot keeps its §5 colour (red / amber / zinc) beside it. The model page's existing purple "Data frozen" banner is the one other use; keep both as banners or chips with their own words, so the colour is never the only signal.
+A plant whose data source can't be reached or read is drawn **purple** on the Overview map: tower skin, badge dot and a `DatabaseZap` icon instead of the status icon (`lib/data-source-health.ts`, `DATA_ISSUE_META`). Purple wins over red/green there, because the equipment colours can't be trusted without data. It is a separate axis, never a `NodeStatus`.
+
+| Health              | Dot              | Text                                     | Words             |
+| ------------------- | ---------------- | ---------------------------------------- | ----------------- |
+| `CONNECTION_FAILED` | `bg-purple-500`  | `text-purple-700 dark:text-purple-400`   | Connection failed |
+| `FETCH_FAILED`      | `bg-purple-500`  | `text-purple-700 dark:text-purple-400`   | Cannot fetch data |
+| `UNKNOWN`           | `bg-zinc-400`    | `text-muted-foreground`                  | Not checked yet   |
+| `NOT_MONITORED`     | `bg-zinc-400`    | `text-muted-foreground`                  | Not monitored     |
+| `CONNECTED`         | `bg-emerald-500` | `text-emerald-700 dark:text-emerald-400` | Connected         |
+
+- **Verdict** comes from the backend, and only for sources **a running model reads from** (an enabled inference schedule). Those get a connection check every 15 minutes (PI/SQL; REST waits for a python test route, CSV has nothing to reach), plus a "cannot fetch" when their deployed models failed their last 3 inference windows **at the fetch step** (`Materialize failed:` with no frame written; prep or scoring failures never blame the source). A source nothing runs on reads _Not monitored_: not checked, not alerted on, never purple, and the deploy preflight is what checks it before a model starts on it. A model that stops running clears its source quietly (no "back online"). A check older than three intervals counts as _Not checked yet_, never as the old answer. Never checked reads _Not checked yet_, never _Connected_. A probe does not change the source's "last used".
+- **Map HUD:** a "N Data issues" row, and the overall status reads _Data issue_ in purple while any plant is purple.
+- **Hover card (Overview):** 380px wide (it shrinks to fit a narrow map), 12px text, a warning not an inventory. The **Data sources** section appears **only while a source is not delivering**, and then lists **only the failing ones** (a purple "N not delivering" chip; each with its status word and, for a fetch failure, "2 models can't read from it"; 4 shown, then "+N more"), with "Click the plant for every data source". Healthy, idle (_Not monitored_) and unchecked sources never appear on a hover: the full list is in the Overview panel. Below it, **Equipment & models**: the deploy-failed banner, then Alert / Warning / Offline with each model's `failed` badge or monitoring reason; 10 rows shared across the three, counting each equipment row and each model row; at most 3 models per equipment, then "+N more models". The card ignores the pointer so it cannot scroll: it shows a fixed number of rows and ends with "+N more".
+- **Overview panel** (click a workspace): the status line reads a purple **Data issue** (`DatabaseZap`) instead of green "All Systems Normal" while any source is not delivering — purple wins over red/green here as on the map; the Abnormal count stays in the Summary, which gains a "Data sources not delivering" row. A _Data sources_ section sits right under the Summary: every source of the workspace, problems first, each with its status word and detail. **Two rows show at a time** (`VISIBLE_SOURCE_ROWS`); the rest scroll inside the list (fixed-height rows so two is always the same height, scroll-snap, `overscroll-contain`, keyboard-focusable) and a line says "Showing 2 of N · scroll for more". A plain "Open data sources" link follows. "View All Alerts" shows for equipment alarms **or** data issues.
+- **Sidebar:** a data issue turns the workspace's red dot on and counts in the "N Alerts" chip, like an equipment alarm.
+- **Alerts page:** each failing source is a row — `Data issue` status (purple, `DatabaseZap`, not pulsing, not "Abnormal"), the source's name as the title, "Data source: Cannot fetch data — 2 models can't read from it" as the detail, the workspace as the location, and _View Details_ to the data sources page. `data` is the first status in `ALERT_STATUS_ORDER` (it sorts above Deploy Failed, because nothing below it can be trusted without data), has its own KPI card, filter entry and search hit, and counts in the sidebar's Alerts badge. Sources of a workspace the user can't list are left out.
+- **Teams / e-mail:** an opt-in _Data sources_ group in the channel's Events picker, beside Daily summary — **Not delivering** and **Back online**. Existing channels are not switched on; a new channel doesn't start with them ticked. "Not delivering" goes out after two failed background checks about a probe interval apart (about 30 minutes), or at once when it connects but models can't read from it; "Back online" goes out when a check connects again, and only to channels that were told it went down. Each episode sends once (compare-and-swap + a delivery key fixed for the episode, safe with several backend instances). The message names the source and workspace only — no host, login or connector text — and its button opens the data sources page. These are deliveries only: not in the navbar bell, and a plant maintenance window does not silence them.
+- **Workspace Alerts page** (`/workspaces/:id/alerts`): a _Data sources_ table above the equipment table (same purple status, `DatabaseZap`, detail and link), a purple "N data issues" badge in the header, and "No active alerts" only when there is neither. The sidebar's workspace dropdown "Alerts" number is equipment rows **plus** failing sources (`workspaceAlertLinkCount`), so the number always matches the page it opens.
+
+**Purple means data, and only data:** Data Frozen, Questionable / Bad data, failed joins, and a data source that is down. _Silenced_ below is sky blue for exactly this reason: a shelved model with frozen data has to read as both.
+
+### Silenced alerts (sky blue) — MODEL-HEALTH-V2
+
+Sky blue (`SILENCED_STYLE` in `lib/health-status-style.ts`, `border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300`) with the `BellOff` icon means **"known and silenced"**: a shelved alert or a plant maintenance window. It is never a severity — the status dot keeps its §5 colour (red / amber / zinc) beside it. It was purple until purple became the data colour; always use the shared constant, never a literal.
 
 - **Acknowledged** — emerald outline chip "Acknowledged by X". The problem is still red / amber; the chip only says someone owns it.
-- **Shelved / Plant maintenance** — purple outline chip with its end time; the Health card's ring turns purple.
+- **Shelved / Plant maintenance** — sky outline chip with `BellOff` and its end time; the Health card's ring turns sky.
 - The bell moves an acknowledged or silenced problem from _Needs attention_ to _Activity_ with the same chip, and only when Teams / e-mail would stay quiet about it too.
 
 ### Status badge pattern
@@ -554,19 +577,29 @@ Bordered card that appears below the workspace list when a workspace is active.
 </div>
 ```
 
-### Workspace Status Dot (sidebar compact row)
+### App shell: sidebar + navbar
 
-Rightmost element in each workspace row. Color = worst node status across workspace.
+**Sidebar** (`components/layout/sidebar/`, 288px, 64px collapsed), top to bottom:
 
-```tsx
-<span
-  className={cn('h-2 w-2 shrink-0 rounded-full', workspaceStatusDot(ws.status))}
-/>
-```
+1. **Brand row** — 64px (`h-16`), the navbar's height, so the two bottom borders are one line.
+2. **Search** — opens the ⌘K palette through `globalSearchOpenAtom`; the navbar renders the palette because it owns the search sources. Collapsed: icon button.
+3. **Main menu** — rows `h-11 px-3.5 rounded-xl`, 4px apart (`space-y-1`) so each hover pill stands on its own; idle rows a soft `sidebar-accent` hover; the **selected row is raised** as a card (`bg-card shadow-sm ring-1 ring-sidebar-border`, `font-semibold`, first icon `text-primary`). Children hang off a `border-l` guide; the selected child is `bg-sidebar-accent font-semibold`. Alerts carries a solid red count badge (no red row tint).
+4. **Admin Panel** (admins only).
+5. **Workspaces section** — `border-t`, then a header: `WORKSPACES` (link to `/workspaces`), an **"N Alerts"** chip (workspaces in alarm, hidden at 0) and a create button. The list shows **4 rows** and scrolls the rest (`overflow-y-auto`), so every red dot is visible without opening anything. The row name opens the workspace (`/plants/:id`); its chevron drops down **Data Management · Alerts (equipment count) · Workspace Settings**. The open row follows the route; a chevron press overrides it for that page. "View all N workspaces" closes the section.
 
-`workspaceStatusDot(status)` helper returns: `bg-red-500` (alarm) · `bg-amber-500` (warning) · `bg-zinc-500` (offline) · `bg-emerald-500` (normal).
+6. **Help & FAQ** — pinned at the bottom under the scrolling menu (always one click away however long the workspace list gets), a single row with `HelpCircle` that opens `/help?section=faq` (the Help page opens on the section the `section` query asks for; unknown or absent opens Quick Start). It is the app's only entry to Help: the account menu is Settings and Log out. Marked current anywhere under `/help`; collapsed it is an icon with the same accessible name.
 
-Collapsed sidebar: overlay dot on workspace icon via `absolute -top-0.5 -right-0.5 ring-1 ring-sidebar`.
+The account menu (settings, log out) is the navbar's.
+
+**Navbar** (64px): breadcrumb on the left (`lib/navbar-breadcrumb.ts`: the route's workspace name, if it names one, then the section — never an entity known only by id), system-health pill, bell and account menu on the right. Below `lg` a search icon replaces the sidebar's Search.
+
+**Search palette** (`navbar-search.tsx`, ⌘K): a floating layer — `ring-1 ring-foreground/10` + the ambient shadow, `max-w-2xl`. Header is a full-width 48px search row (icon, input, `Esc`) over a `border-b`, not an inset pill. Groups use the Label style with the count in mono. Rows: `p-2`, background on hover only — the cmdk-selected row is painted only while ↑↓ are in use (`data-keyboard` on the Command), so the auto-selected first row stays clear; icon without a tile, name (`text-sm font-medium`) over its location (`text-xs` muted), `↵` on the selected row. Empty and loading follow the Empty-state pattern. Footer (`bg-muted/40`, `border-t`): ↑↓ Navigate · ↵ Open · Esc Close, and the result count.
+
+### Workspace Status Dot (sidebar row)
+
+A red dot (`bg-red-500`, with "in alarm" for screen readers) when `isWorkspaceInAlarm` (`lib/sidebar-workspaces.ts`): equipment in alarm or warning (`toBinaryStatus`), or a model that makes the workspace abnormal. No dot otherwise — the row itself is the normal state.
+
+Collapsed sidebar: overlay dot on the workspace tile, `absolute right-1 top-1 ring-2 ring-sidebar`.
 
 ### Alert Badge (global nav + context zone)
 

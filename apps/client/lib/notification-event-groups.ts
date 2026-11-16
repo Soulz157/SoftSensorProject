@@ -89,6 +89,24 @@ const GROUPS: EventGroup[] = [
       'One table every morning of the models that alerted in the last 24 h.',
     options: [{ event: 'DAILY_SUMMARY', label: 'Send the daily summary' }],
   },
+  {
+    id: 'data-sources',
+    title: 'Data sources',
+    purpose:
+      'A data source stops delivering data to this workspace — and when it is back.',
+    options: [
+      {
+        event: 'DATA_SOURCE_DOWN',
+        label: 'Not delivering',
+        note: 'Can’t connect for about 30 minutes, or models can’t read from it',
+      },
+      {
+        event: 'DATA_SOURCE_RECOVERED',
+        label: 'Back online',
+        note: 'Only sent if you were told it went down',
+      },
+    ],
+  },
 ]
 
 /** The groups, limited to the events the server offers, in a fixed order.

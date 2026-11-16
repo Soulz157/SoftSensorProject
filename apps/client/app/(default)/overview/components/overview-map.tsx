@@ -22,8 +22,15 @@ import {
   equipmentAlertChip,
 } from '@/lib/overview-status'
 import { useMapViewport } from '@/hooks/canvas/use-map-viewport'
+import { placeTooltip } from '@/lib/tooltip-placement'
 import { failedDeploys } from '@/lib/model-status'
 import { useModels } from '@/hooks/workspace/use-models'
+import { useDataSourceHealth } from '@/hooks/use-data-source-health'
+import {
+  DATA_ISSUE_META,
+  dataIssueCountByWorkspace,
+  sourcesByWorkspace,
+} from '@/lib/data-source-health'
 
 const VIEWPORT_W = 700
 const VIEWPORT_H = 420
@@ -130,6 +137,17 @@ export function PlantsMap({
     : { bg: 'radial-gradient(ellipse at 50% 40%, #f0f4f8 0%, #dce8f0 80%)' }
 
   const { data: hoveredModelsRaw } = useModels(hoveredId ?? '')
+
+  // Data source health: its own axis, purple on the tower and the badge.
+  const healthRows = useDataSourceHealth()
+  const dataIssues = useMemo(
+    () => dataIssueCountByWorkspace(healthRows ?? []),
+    [healthRows],
+  )
+  const sourcesByWs = useMemo(
+    () => sourcesByWorkspace(healthRows ?? []),
+    [healthRows],
+  )
   const hoveredFailedCount = failedDeploys(hoveredModelsRaw ?? []).length
 
   const totalAbnormal = abnormalEquipmentIds?.size ?? 0
@@ -151,12 +169,24 @@ export function PlantsMap({
   // MODEL-SERVE-024-D02: Abnormal only for an alerting node or an abnormal
   // model (`abnormalNodeIds`). Offline equipment no longer turns it red.
   const overallBinary: BinaryStatus = totalAbnormal > 0 ? 'abnormal' : 'normal'
-  const overallColor = BINARY_STATUS_META[overallBinary].color
+  // Purple wins here as it does on the towers: with a workspace's data not
+  // arriving, "Normal" would be a claim nobody can back.
+  const dataIssueWorkspaces = Object.keys(dataIssues).length
+  const overallLabel =
+    dataIssueWorkspaces > 0
+      ? DATA_ISSUE_META.label
+      : BINARY_STATUS_META[overallBinary].label
+  const overallColor =
+    dataIssueWorkspaces > 0
+      ? DATA_ISSUE_META.color
+      : BINARY_STATUS_META[overallBinary].color
   const overallTextColor = isDark
     ? overallColor
-    : overallBinary === 'abnormal'
-      ? '#dc2626'
-      : '#15803d'
+    : dataIssueWorkspaces > 0
+      ? '#7e22ce'
+      : overallBinary === 'abnormal'
+        ? '#dc2626'
+        : '#15803d'
   const abnormalText = isDark ? '#f87171' : '#dc2626'
   // const failedText = isDark ? '#fbbf24' : '#b45309'
 
@@ -178,21 +208,29 @@ export function PlantsMap({
     return () => ro.disconnect()
   }, [containerRef])
 
-  const TOOLTIP_W = 210
-  const TOOLTIP_H = 380
+  // Wide enough to read the data sources AND the model errors at a glance;
+  // on a narrow map it shrinks to fit rather than running off the edge. Its
+  // height depends on what it lists, so the card reports it (`onHeight`) and
+  // the placement uses the real one.
+  const TOOLTIP_MAX_W = 380
+  const TOOLTIP_EDGE = 8
+  const TOOLTIP_W = Math.min(
+    TOOLTIP_MAX_W,
+    Math.max(240, containerSize.w - TOOLTIP_EDGE * 2),
+  )
+  const [tooltipH, setTooltipH] = useState(420)
   const tooltipStyle = useMemo(() => {
     if (!hoverPos || !containerSize.w) return { display: 'none' as const }
-    const { w: cw, h: ch } = containerSize
-    const left =
-      hoverPos.x + 16 + TOOLTIP_W > cw
-        ? hoverPos.x - TOOLTIP_W - 8
-        : hoverPos.x + 16
-    const top =
-      hoverPos.y + 16 + TOOLTIP_H > ch
-        ? hoverPos.y - TOOLTIP_H - 8
-        : hoverPos.y + 16
-    return { left, top }
-  }, [hoverPos, containerSize])
+    return placeTooltip({
+      x: hoverPos.x,
+      y: hoverPos.y,
+      cw: containerSize.w,
+      ch: containerSize.h,
+      w: TOOLTIP_W,
+      h: tooltipH,
+      edge: TOOLTIP_EDGE,
+    })
+  }, [hoverPos, containerSize, TOOLTIP_W, tooltipH])
 
   const zoomBtnCls = cn(
     'flex h-8 w-8 items-center justify-center rounded-lg text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
@@ -225,7 +263,7 @@ export function PlantsMap({
               className="text-[11px] font-semibold"
               style={{ color: overallTextColor }}
             >
-              {BINARY_STATUS_META[overallBinary].label.toUpperCase()}
+              {overallLabel.toUpperCase()}
             </span>
           </div>
           <div
@@ -259,6 +297,22 @@ export function PlantsMap({
             </span>{' '}
             Abnormal
           </div>
+          {dataIssueWorkspaces > 0 && (
+            <div
+              className={cn(
+                'text-[13px]',
+                isDark ? 'text-white/55' : 'text-muted-foreground',
+              )}
+            >
+              <span
+                className="font-semibold tabular-nums"
+                style={{ color: isDark ? '#c084fc' : '#7e22ce' }}
+              >
+                {dataIssueWorkspaces}
+              </span>{' '}
+              Data issue{dataIssueWorkspaces === 1 ? '' : 's'}
+            </div>
+          )}
           {/* <div
             className={cn(
               'text-[13px]',
@@ -354,9 +408,11 @@ export function PlantsMap({
           equipmentList={hoveredEquipmentList}
           models={hoveredModelsRaw ?? []}
           failedCount={hoveredFailedCount}
+          dataSources={healthRows ? (sourcesByWs[hoveredWs.id] ?? []) : null}
           isDark={isDark}
           width={TOOLTIP_W}
           style={tooltipStyle}
+          onHeight={setTooltipH}
         />
       )}
 
@@ -446,6 +502,7 @@ export function PlantsMap({
                   squash={floorSquash}
                   equipmentCount={ws.nodeCount ?? equipmentList.length}
                   status={status}
+                  dataIssue={(dataIssues[ws.id] ?? 0) > 0}
                   chip={chipByWorkspace[ws.id] ?? null}
                   workspaceColor={ws.color ?? 'blue'}
                   name={ws.name}
@@ -490,6 +547,7 @@ export function PlantsMap({
                   cx={labelX}
                   cy={labelY - 30}
                   status={status}
+                  dataIssue={(dataIssues[ws.id] ?? 0) > 0}
                   chip={chipByWorkspace[ws.id] ?? null}
                   name={ws.name}
                   isDark={isDark}

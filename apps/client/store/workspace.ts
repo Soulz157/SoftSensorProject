@@ -1,6 +1,7 @@
 import { atom } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
 import type { AIModel, Workspace, WorkspacePlant } from '@/types'
+import type { DataSourceHealthRow } from '@/lib/data-source-health'
 import {
   Activity,
   Box,
@@ -64,3 +65,12 @@ export const workspaceColors = [
   { id: 'rose', bg: 'bg-rose-500' },
   { id: 'cyan', bg: 'bg-cyan-500' },
 ]
+
+/** The app-wide search palette (⌘K). Opened from the sidebar's Search
+ *  button or the navbar's mobile icon; rendered once by the navbar, which
+ *  owns its search sources. */
+export const globalSearchOpenAtom = atom(false)
+
+/** Data source health for the Overview map and the sidebar dots, shared so
+ *  both read one fetch (`useDataSourceHealth`). Null until first loaded. */
+export const dataSourceHealthAtom = atom<DataSourceHealthRow[] | null>(null)

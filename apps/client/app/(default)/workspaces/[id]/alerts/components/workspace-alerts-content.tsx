@@ -5,6 +5,12 @@ import {
   ALERT_STATUS_LABEL,
   type AlertStatus as SharedAlertStatus,
 } from '@/lib/alerts'
+import {
+  DATA_HEALTH_META,
+  dataSourceDetail,
+  dataSourceProblemsForWorkspace,
+} from '@/lib/data-source-health'
+import { useDataSourceHealth } from '@/hooks/use-data-source-health'
 import { Card } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -28,6 +34,7 @@ import {
   CheckCircle2,
   Activity,
   Cpu,
+  DatabaseZap,
   FlaskConical,
   Thermometer,
 } from 'lucide-react'
@@ -85,6 +92,9 @@ export function WorkspaceAlertsContent({
   const { workspace, loading: workspaceLoading } = useWorkspace(workspaceId)
   const { equipmentList, loading: equipmentLoading } =
     useWorkspaceEquipment(workspaceId)
+  // Not part of the loading gate: the equipment list is what this page is
+  // for, and a slow or failed sources read must not hold it back.
+  const sourceHealth = useDataSourceHealth()
 
   if (equipmentLoading || workspaceLoading) {
     return <AlertsWorkspaceLoading />
@@ -112,6 +122,10 @@ export function WorkspaceAlertsContent({
   const alarmCount = alerts.filter(a => a.status === 'alarm').length
   const warningCount = alerts.filter(a => a.status === 'warning').length
   const offlineCount = alerts.filter(a => a.status === 'offline').length
+  const dataIssues = dataSourceProblemsForWorkspace(
+    sourceHealth ?? [],
+    workspaceId,
+  )
 
   const workspaceName = workspace?.name || workspaceId
 
@@ -167,9 +181,89 @@ export function WorkspaceAlertsContent({
               {offlineCount} offline
             </Badge>
           )}
+          {dataIssues.length > 0 && (
+            <Badge
+              variant="secondary"
+              className="gap-1 bg-purple-500/10 text-purple-700 dark:text-purple-400"
+            >
+              <DatabaseZap className="h-3 w-3" aria-hidden="true" />
+              {dataIssues.length} data issue{dataIssues.length > 1 ? 's' : ''}
+            </Badge>
+          )}
         </div>
 
-        {alerts.length === 0 ? (
+        {/* First: without data, the equipment statuses below can't be
+            trusted. Same rows, words and colour as the global Alerts page. */}
+        {dataIssues.length > 0 && (
+          <section
+            aria-labelledby="ws-data-sources-heading"
+            className="space-y-2"
+          >
+            <h2
+              id="ws-data-sources-heading"
+              className="text-sm font-semibold text-foreground"
+            >
+              Data sources
+            </h2>
+            <Card className="overflow-hidden border-border bg-card">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Data source</TableHead>
+                    <TableHead>Detail</TableHead>
+                    <TableHead className="w-12" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {dataIssues.map(src => {
+                    const meta = DATA_HEALTH_META[src.health]
+                    return (
+                      <TableRow key={src.id}>
+                        <TableCell>
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1.5 rounded-full bg-purple-500/10 px-2 py-0.5 text-xs font-medium',
+                              meta.text,
+                            )}
+                          >
+                            <DatabaseZap
+                              className="h-3 w-3"
+                              aria-hidden="true"
+                            />
+                            {meta.label}
+                          </span>
+                        </TableCell>
+                        <TableCell className="font-semibold text-foreground">
+                          {src.name}
+                        </TableCell>
+                        <TableCell className="text-muted-foreground">
+                          {dataSourceDetail(src) ?? 'Cannot connect'}
+                        </TableCell>
+                        <TableCell>
+                          <Link
+                            href="/data-sources"
+                            aria-label={`Open data sources for ${src.name}`}
+                          >
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                            >
+                              <ArrowRight className="h-4 w-4" />
+                            </Button>
+                          </Link>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+            </Card>
+          </section>
+        )}
+
+        {alerts.length === 0 && dataIssues.length === 0 ? (
           <Card className="border-border bg-card p-12 text-center">
             <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-emerald-500" />
             <p className="text-lg font-semibold text-foreground">
@@ -179,7 +273,7 @@ export function WorkspaceAlertsContent({
               All systems in this workspace are operating normally
             </p>
           </Card>
-        ) : (
+        ) : alerts.length === 0 ? null : (
           <Card className="overflow-hidden border-border bg-card">
             <Table>
               <TableHeader>

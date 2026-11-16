@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { format } from 'date-fns'
 import { toast } from 'sonner'
 import { Pause } from 'lucide-react'
+import { SILENCED_STYLE } from '@/lib/health-status-style'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -136,9 +137,7 @@ export function PlantMaintenanceButton({
         size="sm"
         variant="outline"
         className={
-          active
-            ? 'h-8 gap-1.5 border-purple-500/40 text-purple-700 dark:text-purple-300'
-            : 'h-8 gap-1.5'
+          active ? `h-8 gap-1.5 ${SILENCED_STYLE.chip}` : 'h-8 gap-1.5'
         }
         onClick={() => (loaded.canManage ? openDialog() : setOpen(true))}
       >

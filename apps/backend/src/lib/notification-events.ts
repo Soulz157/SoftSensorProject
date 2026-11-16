@@ -21,6 +21,11 @@ export const NOTIFICATION_EVENT_KINDS = [
   // Not a per-model event: subscribing a channel to it opts into the once-
   // a-day summary table (NotificationDailySummaryService).
   'DAILY_SUMMARY',
+  // Not per-model either: a workspace's data source stopped delivering / is
+  // back. Opt-in — NOT in DEFAULT_ON_EVENT_KINDS, so no existing channel
+  // starts receiving them until someone ticks them.
+  'DATA_SOURCE_DOWN',
+  'DATA_SOURCE_RECOVERED',
 ] as const;
 
 export type NotificationEventKind = (typeof NOTIFICATION_EVENT_KINDS)[number];

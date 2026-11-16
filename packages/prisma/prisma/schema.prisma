@@ -373,16 +373,16 @@ model PasswordResetToken {
 }
 
 model DataSource {
-  id               String     @id @default(uuid())
+  id               String                 @id @default(uuid())
   name             String
   type             String
-  host             String     @default("")
-  username         String     @default("")
-  secretCiphertext String     @default("")
-  dbName           String     @default("")
-  status           String     @default("connected")
+  host             String                 @default("")
+  username         String                 @default("")
+  secretCiphertext String                 @default("")
+  dbName           String                 @default("")
+  status           String                 @default("connected")
   config           Json?
-  createdBy        User       @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  createdBy        User                   @relation(fields: [createdById], references: [id], onDelete: Cascade)
   createdById      String
   /// Workspace the source is shared with. Members (owner or WorkspaceMember)
   /// can list it and run queries through it with the stored credentials;
@@ -391,12 +391,50 @@ model DataSource {
   /// using it). SetNull on workspace delete: the source falls back to
   /// private rather than disappearing with its credentials.
   workspaceId      String?
-  workspace        Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
-  createdAt        DateTime   @default(now())
-  updatedAt        DateTime   @updatedAt
+  workspace        Workspace?             @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  /// Result of the last connection check: the background probe
+  /// (DataSourceHealthService, shared sources only) or a user's own Test
+  /// Connection. Null = never checked. Independent of `status`, which is
+  /// written once at create and never re-checked.
+  probeStatus      DataSourceProbeStatus?
+  probeCheckedAt   DateTime?
+  /// Last check that connected. Lets the UI say "failing since".
+  probeOkAt        DateTime?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  healthState DataSourceHealthState?
 
   @@index([createdById])
   @@index([workspaceId])
+}
+
+/// What the data source notifications need to remember between probes. A
+/// table of its own, not columns on DataSource: DataSource.updatedAt is the
+/// picker's "last used", and these are written every 15 minutes.
+model DataSourceHealthState {
+  sourceId String     @id
+  source   DataSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  /// Consecutive failed BACKGROUND probes (a user's own Test Connection
+  /// never adds to it; a success resets it).
+  failStreak    Int       @default(0)
+  /// When the current run of failures began; null while connected.
+  firstFailedAt DateTime?
+
+  /// A "data source down" went out and no "back online" has followed yet.
+  /// Flipped by compare-and-swap in the same transaction as the deliveries,
+  /// so a second backend instance cannot send it twice.
+  notifiedDown   Boolean   @default(false)
+  /// Anchors the episode's delivery keys (down and back-online share it).
+  notifiedDownAt DateTime?
+
+  updatedAt DateTime @updatedAt
+}
+
+enum DataSourceProbeStatus {
+  CONNECTED
+  FAILED
 }
 
 model Dataset {

@@ -1,10 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '@softsensor/prisma';
+import { PrismaService, type PrismaModels } from '@softsensor/prisma';
+
+type DataSource = PrismaModels.DataSourceModel;
 import { AppException } from '@softsensor/common';
 import { decryptSecret } from '@/lib/crypto';
 import { dataSourceAccessWhere } from '@/lib/data-source-access';
 import { postToPython, PYTHON_TIMEOUT } from '@/lib/python-client';
 import { buildPiCredentials } from '@/lib/source-block';
+import { NO_FAILURES, nextFailureState } from '@/lib/data-source-notify';
 import type {
   AdHocSourceDto,
   FetchParamsDto,
@@ -38,7 +41,7 @@ interface ResolvedSource {
   config: Record<string, unknown>;
 }
 
-interface ConnectionTestResponse {
+export interface ConnectionTestResponse {
   ok: boolean;
   message: string;
 }
@@ -50,7 +53,82 @@ export class DataSourceConnectService {
   // ── public ops ─────────────────────────────────────────────────────────────
 
   async testConnectionById(userId: string, id: string) {
-    return this.testConnection(await this.resolveById(userId, id));
+    const src = await this.resolveById(userId, id);
+    // A user's own Test Connection is a probe too: record it, so the Overview
+    // map reflects a fix the moment someone confirms it.
+    try {
+      const res = await this.testConnection(src);
+      await this.recordProbe(id, res.data.ok === true, false);
+      return res;
+    } catch (err) {
+      await this.recordProbe(id, false, false);
+      throw err;
+    }
+  }
+
+  /**
+   * Background probe (DataSourceHealthService): test a source straight from
+   * its row, with no user session — the caller chooses which rows. Returns
+   * whether it connected and records the result. Never throws: an
+   * unreachable source is the answer, not an error. The connector's message
+   * is NOT stored — it can echo hosts or connection strings.
+   */
+  async probeSourceRow(row: DataSource): Promise<boolean> {
+    let ok = false;
+    try {
+      const res = await this.testConnection(this.fromRow(row));
+      ok = res.data.ok === true;
+    } catch {
+      ok = false;
+    }
+    await this.recordProbe(row.id, ok, true);
+    return ok;
+  }
+
+  private async recordProbe(
+    id: string,
+    ok: boolean,
+    background: boolean,
+  ): Promise<void> {
+    // `updatedAt` is the source's "last used" in the picker: a probe is not
+    // a use, so write it back unchanged (Prisma would otherwise bump it).
+    const current = await this.prisma.dataSource.findUnique({
+      where: { id },
+      select: { updatedAt: true },
+    });
+    // Deleted mid-probe: nothing to record.
+    if (!current) return;
+    const now = new Date();
+    await this.prisma.dataSource.updateMany({
+      where: { id },
+      data: {
+        probeStatus: ok ? 'CONNECTED' : 'FAILED',
+        probeCheckedAt: now,
+        ...(ok && { probeOkAt: now }),
+        updatedAt: current.updatedAt,
+      },
+    });
+    await this.recordFailureRun(id, { ok, background, at: now });
+  }
+
+  /** The run of failed background probes, in its own table so writing it
+   *  never moves the source's "last used". See `nextFailureState`. */
+  private async recordFailureRun(
+    id: string,
+    probe: { ok: boolean; background: boolean; at: Date },
+  ): Promise<void> {
+    const prev = await this.prisma.dataSourceHealthState.findUnique({
+      where: { sourceId: id },
+      select: { failStreak: true, firstFailedAt: true },
+    });
+    const next = nextFailureState(prev ?? NO_FAILURES, probe);
+    // Nothing to remember and nothing remembered: don't create an empty row.
+    if (!prev && next.failStreak === 0) return;
+    await this.prisma.dataSourceHealthState.upsert({
+      where: { sourceId: id },
+      create: { sourceId: id, ...next },
+      update: next,
+    });
   }
 
   async testConnectionAdHoc(dto: AdHocSourceDto) {
@@ -106,6 +184,10 @@ export class DataSourceConnectService {
         type: 'ERROR',
       });
     }
+    return this.fromRow(row);
+  }
+
+  private fromRow(row: DataSource): ResolvedSource {
     return {
       type: row.type as SourceType,
       host: row.host,
@@ -136,7 +218,7 @@ export class DataSourceConnectService {
       body,
       PYTHON_TIMEOUT.test,
     );
-    return this.ok(res);
+    return { ...this.ok(res), data: res };
   }
 
   private testTarget(src: ResolvedSource): [string, unknown] {

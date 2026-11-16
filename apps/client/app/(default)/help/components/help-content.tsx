@@ -40,8 +40,12 @@ function ActiveSection({ section }: { section: HelpSection }) {
   }
 }
 
-export function HelpContent() {
-  const [active, setActive] = useState<HelpSection>('quick-start')
+export function HelpContent({
+  initialSection = 'quick-start',
+}: {
+  initialSection?: HelpSection
+}) {
+  const [active, setActive] = useState<HelpSection>(initialSection)
 
   return (
     <div className="flex flex-col lg:flex-row flex-1 min-h-0 h-full">

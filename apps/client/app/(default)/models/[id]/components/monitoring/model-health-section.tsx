@@ -5,6 +5,7 @@ import { format, formatDistanceToNow } from 'date-fns'
 import { toast } from 'sonner'
 import {
   Activity,
+  BellOff,
   Check,
   ChevronDown,
   FlaskConical,
@@ -13,14 +14,14 @@ import {
   Pause,
   Ruler,
   Snowflake,
-  Unplug,
   type LucideIcon,
+  Unplug,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
-import { formatHealthReason } from '@/lib/health-status-style'
+import { SILENCED_STYLE, formatHealthReason } from '@/lib/health-status-style'
 import { useModelHealthTimeline } from '@/hooks/model/use-model-health-timeline'
 import { notificationFeedService } from '@/services/notification'
 import {
@@ -88,26 +89,16 @@ function HandlingChip({
   )
   if (handling.maintenance) {
     return (
-      <span
-        className={cn(
-          base,
-          'border-purple-500/40 text-purple-700 dark:text-purple-300',
-        )}
-      >
-        <Pause className="h-3 w-3" aria-hidden="true" />
+      <span className={cn(base, SILENCED_STYLE.chip)}>
+        <BellOff className="h-3 w-3" aria-hidden="true" />
         Maintenance until {when(handling.maintenance.until)}
       </span>
     )
   }
   if (handling.shelve) {
     return (
-      <span
-        className={cn(
-          base,
-          'border-purple-500/40 text-purple-700 dark:text-purple-300',
-        )}
-      >
-        <Pause className="h-3 w-3" aria-hidden="true" />
+      <span className={cn(base, SILENCED_STYLE.chip)}>
+        <BellOff className="h-3 w-3" aria-hidden="true" />
         Shelved until {when(handling.shelve.until)}
       </span>
     )
@@ -235,8 +226,13 @@ export function ModelHealthSection({
   return (
     <section aria-labelledby="model-health-heading" className="space-y-3">
       {handling.maintenance && (
-        <div className="flex items-start gap-2 rounded-lg border border-purple-500/30 bg-purple-500/10 px-4 py-3 text-sm text-purple-700 dark:text-purple-300">
-          <Pause className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <div
+          className={cn(
+            'flex items-start gap-2 rounded-lg border px-4 py-3 text-sm',
+            SILENCED_STYLE.banner,
+          )}
+        >
+          <BellOff className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <p>
             <span className="font-semibold">Plant planned shutdown. </span>
             Alerts for every model on this plant are paused until{' '}
@@ -411,7 +407,7 @@ function NowCard({
     <div
       className={cn(
         'rounded-xl bg-card p-4 ring-1',
-        silenced ? 'ring-purple-500/35' : tone.ring,
+        silenced ? SILENCED_STYLE.ring : tone.ring,
       )}
       role="status"
     >

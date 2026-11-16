@@ -5,6 +5,7 @@ import { useModelHierarchy } from '@/hooks/model/use-model-hierarchy'
 import { useAllModels } from '@/hooks/use-all-models'
 import { buildAlerts, type AlertRow } from '@/lib/alerts'
 import type { SearchSources } from '@/lib/global-search'
+import { useDataSourceHealth } from '@/hooks/use-data-source-health'
 
 export interface UseAlertsResult {
   alerts: AlertRow[]
@@ -35,6 +36,10 @@ export function useAlerts(): UseAlertsResult {
     refetch: refetchModels,
   } = useAllModels()
 
+  // Not part of `loading`: sources are one cheap read and arrive on their
+  // own; the page must not wait on them, nor flash empty if they fail.
+  const dataSources = useDataSourceHealth()
+
   const alerts = useMemo(
     () =>
       buildAlerts({
@@ -42,8 +47,15 @@ export function useAlerts(): UseAlertsResult {
         equipmentListByWorkspaceId,
         plantsByWorkspaceId,
         models: models ?? [],
+        dataSources: dataSources ?? [],
       }),
-    [workspaces, equipmentListByWorkspaceId, plantsByWorkspaceId, models],
+    [
+      workspaces,
+      equipmentListByWorkspaceId,
+      plantsByWorkspaceId,
+      models,
+      dataSources,
+    ],
   )
 
   const searchSources = useMemo<SearchSources>(

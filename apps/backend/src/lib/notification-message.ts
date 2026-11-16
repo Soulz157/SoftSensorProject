@@ -8,6 +8,7 @@ import {
 } from './notification-monitoring-status';
 import { formatHealthReason } from './notification-health-reason-label';
 import { statusChangeSentence } from './notification-headline';
+import type { DataSourceNotice } from './data-source-notify';
 import type {
   DigestBand,
   DigestData,
@@ -63,6 +64,8 @@ export interface RenderedMessage {
   tone?: NotificationTone;
   /** Single-event cards only: "what to do next", when there is one. */
   hint?: string | null;
+  /** Single-event cards only: the button's label. Absent = "Open model". */
+  actionLabel?: string;
 }
 
 export type NotificationTone = 'critical' | 'warning' | 'good' | 'info';
@@ -321,7 +324,7 @@ export function renderTeamsCard(msg: RenderedMessage): unknown {
           actions: [
             {
               type: 'Action.OpenUrl',
-              title: 'Open model',
+              title: msg.actionLabel ?? 'Open model',
               url: msg.modelUrl,
             },
           ],
@@ -523,6 +526,55 @@ function changeLines(d: DigestData): string[] {
       .map((c) => statusChangeSentence(c.model, c.from, c.to))
       .join(' · ')}`,
   ];
+}
+
+/**
+ * A data source going down / coming back. Carries only what the reader
+ * already knows — the source's NAME, the workspace, a fixed sentence — never
+ * its host, login or the connector's error text, which can echo a connection
+ * string. The name is user-typed, so it still goes through `redactUrls`.
+ */
+export function buildDataSourceMessage(input: {
+  notice: DataSourceNotice;
+  sourceName: string;
+  workspaceName: string;
+  health: 'CONNECTION_FAILED' | 'FETCH_FAILED' | 'CONNECTED';
+  /** Deployed models that cannot read from it (FETCH_FAILED). */
+  fetchFailingModels: number;
+  at: Date;
+}): RenderedMessage {
+  const name = redactUrls(input.sourceName);
+  const modelUrl = `${env.CLIENT_APP_URL}/data-sources`;
+  const down = input.notice === 'DOWN';
+
+  let detail: string;
+  if (!down) {
+    detail = 'Connecting again; data is flowing.';
+  } else if (input.health === 'FETCH_FAILED') {
+    const n = input.fetchFailingModels;
+    detail = `Connects, but ${n} deployed model${n === 1 ? '' : 's'} cannot read data from it.`;
+  } else {
+    detail = 'Cannot connect to the data source.';
+  }
+
+  const lines = [
+    `Workspace: ${redactUrls(input.workspaceName)}`,
+    `Detail: ${detail}`,
+    `Timestamp: ${formatTimestamp(input.at)}`,
+    modelUrl,
+  ];
+  return {
+    title: down
+      ? `SoftSensor — data source "${name}" is not delivering data`
+      : `SoftSensor — data source "${name}" is back online`,
+    bodyText: lines.join('\n'),
+    modelUrl,
+    tone: down ? 'critical' : 'good',
+    hint: down
+      ? 'Check the data source in Data Sources; plant statuses are unreliable until it is back.'
+      : null,
+    actionLabel: 'Open data sources',
+  };
 }
 
 export function buildDigestMessage(input: {

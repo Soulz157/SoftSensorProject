@@ -2,9 +2,16 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import {
   buildDailySummaryMessage,
+  buildDataSourceMessage,
   buildDigestMessage,
   buildNotificationMessage,
 } from '@/lib/notification-message';
+import {
+  DATA_SOURCE_DOWN,
+  DATA_SOURCE_RECOVERED,
+  dataSourceEventKey,
+  type DataSourceNotice,
+} from '@/lib/data-source-notify';
 import type { DigestData } from '@/lib/notification-digest';
 import { notificationHeadline } from '@/lib/notification-headline';
 import { playbookFor, type HealthEvidence } from '@/lib/notification-playbook';
@@ -345,5 +352,94 @@ export class NotificationOutboxService {
         `digest enqueue failed for channel ${params.channelId}: ${(err as Error).message}`,
       );
     }
+  }
+  /**
+   * A data source going down / coming back, to every enabled channel of its
+   * workspace that subscribed to that event. No `NotificationEvent` and no
+   * model (the bell and the model timeline are per model); like the daily
+   * summary this is a delivery only, so `focusModelIds` does not apply.
+   *
+   * Runs INSIDE the caller's transaction: the caller flips the source's
+   * notified state by compare-and-swap first and only then calls this, so a
+   * second backend instance cannot send the same notice twice. The keys are
+   * fixed for the episode (`dataSourceEventKey`), so a replay is a no-op.
+   *
+   * Severity is CRITICAL for both: a data source that has stopped delivering
+   * makes every model on it blind, and "back online" is addressed ONLY to the
+   * channels that were told it went down (below), so it never needs a lower
+   * floor than the message it answers.
+   */
+  async enqueueDataSourceInTx(
+    tx: PrismaTypes.TransactionClient,
+    params: {
+      notice: DataSourceNotice;
+      sourceId: string;
+      sourceName: string;
+      workspaceId: string;
+      workspaceName: string;
+      health: 'CONNECTION_FAILED' | 'FETCH_FAILED' | 'CONNECTED';
+      fetchFailingModels: number;
+      /** `notifiedDownAt` of the episode — anchors both keys. */
+      episodeAt: Date;
+      at: Date;
+    },
+  ): Promise<number> {
+    const down = params.notice === 'DOWN';
+    const event = down ? DATA_SOURCE_DOWN : DATA_SOURCE_RECOVERED;
+    const channels = await tx.notificationChannel.findMany({
+      where: {
+        workspaceId: params.workspaceId,
+        enabled: true,
+        events: { has: event },
+      },
+    });
+    const severity = 'CRITICAL' as const;
+    let eligible = channels.filter(
+      (c) => SEVERITY_RANK[severity] >= SEVERITY_RANK[c.minSeverity],
+    );
+    const eventKey = dataSourceEventKey(
+      params.sourceId,
+      params.notice,
+      params.episodeAt,
+    );
+    if (!down && eligible.length > 0) {
+      // Nobody hears "back online" about something they never heard was down.
+      const told = await tx.notificationDelivery.findMany({
+        where: {
+          eventKey: dataSourceEventKey(
+            params.sourceId,
+            'DOWN',
+            params.episodeAt,
+          ),
+          channelId: { in: eligible.map((c) => c.id) },
+        },
+        select: { channelId: true },
+      });
+      const toldIds = new Set(told.map((d) => d.channelId));
+      eligible = eligible.filter((c) => toldIds.has(c.id));
+    }
+    if (eligible.length === 0) return 0;
+
+    const msg = buildDataSourceMessage({
+      notice: params.notice,
+      sourceName: params.sourceName,
+      workspaceName: params.workspaceName,
+      health: params.health,
+      fetchFailingModels: params.fetchFailingModels,
+      at: params.at,
+    });
+    const result = await tx.notificationDelivery.createMany({
+      data: eligible.map((c) => ({
+        channelId: c.id,
+        modelId: null,
+        axis: null,
+        event,
+        severity,
+        eventKey,
+        payload: msg as unknown as PrismaTypes.InputJsonValue,
+      })),
+      skipDuplicates: true,
+    });
+    return result.count;
   }
 }

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- jest mocks are `any` by design */
 import { handlingMocks } from './notification-handling.test-helpers';
 import { NotificationOutboxService } from './notification-outbox.service';
 
@@ -270,5 +271,126 @@ describe('NotificationOutboxService.enqueueDigest (MODEL-SERVE-031)', () => {
         eventKeySeed: '1',
       }),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('NotificationOutboxService.enqueueDataSourceInTx', () => {
+  const episodeAt = new Date('2026-11-16T00:15:00.000Z');
+  const params = {
+    notice: 'DOWN' as const,
+    sourceId: 'src-1',
+    sourceName: 'Plant PI',
+    workspaceId: 'ws-1',
+    workspaceName: 'Olefins Unit',
+    health: 'CONNECTION_FAILED' as const,
+    fetchFailingModels: 0,
+    episodeAt,
+    at: new Date('2026-11-16T00:15:00.000Z'),
+  };
+
+  function dsTx(channels: unknown[], toldChannelIds: string[] = []) {
+    return {
+      notificationChannel: { findMany: jest.fn().mockResolvedValue(channels) },
+      notificationDelivery: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue(
+            toldChannelIds.map((channelId) => ({ channelId })),
+          ),
+        createMany: jest.fn().mockResolvedValue({ count: channels.length }),
+      },
+    };
+  }
+  const created = (tx: ReturnType<typeof dsTx>) =>
+    (
+      tx.notificationDelivery.createMany.mock.calls[0][0] as {
+        data: Record<string, unknown>[];
+      }
+    ).data;
+
+  it('DOWN goes to enabled channels of that workspace that subscribed, by event only', async () => {
+    const tx = dsTx([
+      { id: 'ch-1', minSeverity: 'WARNING' },
+      { id: 'ch-2', minSeverity: 'CRITICAL' },
+    ]);
+    const outbox = new NotificationOutboxService({} as never);
+
+    await expect(
+      outbox.enqueueDataSourceInTx(tx as never, params),
+    ).resolves.toBe(2);
+
+    const where = tx.notificationChannel.findMany.mock.calls[0][0].where;
+    expect(where).toEqual({
+      workspaceId: 'ws-1',
+      enabled: true,
+      events: { has: 'DATA_SOURCE_DOWN' },
+    });
+    // No model, so the focus allow-list cannot apply.
+    expect(where.focusModelIds).toBeUndefined();
+    expect(created(tx)).toEqual([
+      expect.objectContaining({
+        channelId: 'ch-1',
+        event: 'DATA_SOURCE_DOWN',
+        severity: 'CRITICAL',
+        modelId: null,
+        axis: null,
+        eventKey: `datasource:src-1:down:${episodeAt.toISOString()}`,
+      }),
+      expect.objectContaining({ channelId: 'ch-2' }),
+    ]);
+  });
+
+  it('writes no NotificationEvent (the delivery is the only record)', async () => {
+    const tx = dsTx([{ id: 'ch-1', minSeverity: 'INFO' }]);
+    const outbox = new NotificationOutboxService({} as never);
+    await outbox.enqueueDataSourceInTx(tx as never, params);
+    expect(Object.keys(tx)).not.toContain('notificationEvent');
+    expect(created(tx)[0]).not.toHaveProperty('eventId');
+  });
+
+  it('RECOVERED goes only to channels that were told it went down', async () => {
+    const tx = dsTx(
+      [
+        { id: 'ch-told', minSeverity: 'WARNING' },
+        { id: 'ch-new', minSeverity: 'WARNING' },
+      ],
+      ['ch-told'],
+    );
+    const outbox = new NotificationOutboxService({} as never);
+
+    await outbox.enqueueDataSourceInTx(tx as never, {
+      ...params,
+      notice: 'RECOVERED',
+      health: 'CONNECTED',
+    });
+
+    expect(
+      tx.notificationChannel.findMany.mock.calls[0][0].where.events,
+    ).toEqual({ has: 'DATA_SOURCE_RECOVERED' });
+    expect(
+      tx.notificationDelivery.findMany.mock.calls[0][0].where.eventKey,
+    ).toBe(`datasource:src-1:down:${episodeAt.toISOString()}`);
+    expect(created(tx).map((r) => r.channelId)).toEqual(['ch-told']);
+    expect(created(tx)[0].eventKey).toBe(
+      `datasource:src-1:up:${episodeAt.toISOString()}`,
+    );
+  });
+
+  it('nothing to send when no channel subscribed', async () => {
+    const tx = dsTx([]);
+    const outbox = new NotificationOutboxService({} as never);
+    await expect(
+      outbox.enqueueDataSourceInTx(tx as never, params),
+    ).resolves.toBe(0);
+    expect(tx.notificationDelivery.createMany).not.toHaveBeenCalled();
+  });
+
+  it('replaying the same episode is harmless (skipDuplicates)', async () => {
+    const tx = dsTx([{ id: 'ch-1', minSeverity: 'WARNING' }]);
+    const outbox = new NotificationOutboxService({} as never);
+    await outbox.enqueueDataSourceInTx(tx as never, params);
+    expect(
+      tx.notificationDelivery.createMany.mock.calls[0][0].skipDuplicates,
+    ).toBe(true);
   });
 });

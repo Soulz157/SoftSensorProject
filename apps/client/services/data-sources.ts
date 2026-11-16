@@ -1,4 +1,5 @@
 import { fetchClient } from '@/lib/fetcher'
+import type { DataSourceHealthRow } from '@/lib/data-source-health'
 import type {
   SavedDataSource,
   DataSourceConfig,
@@ -100,6 +101,10 @@ export interface AdHocSourceInput {
 export const dataSourceService = {
   list: (): Promise<ApiResponse<SavedDataSource[]>> =>
     fetchClient('/api/v1/authorized/data-source', { method: 'GET' }),
+
+  /** Connection health of the sources shared with the user's workspaces. */
+  health: (): Promise<ApiResponse<DataSourceHealthRow[]>> =>
+    fetchClient('/api/v1/authorized/data-source/health', { method: 'GET' }),
 
   create: (
     body: CreateDataSourceInput,

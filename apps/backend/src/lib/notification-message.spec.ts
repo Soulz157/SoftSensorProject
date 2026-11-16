@@ -1,5 +1,6 @@
 import { env } from '@/config/env.config';
 import {
+  buildDataSourceMessage,
   buildDigestMessage,
   buildNotificationMessage,
   monitoringTransitionDetail,
@@ -497,5 +498,94 @@ describe('parseNotificationBody — the bell reads the alert back (MODEL-SERVE-0
       frozen: null,
       timestamp: null,
     });
+  });
+});
+
+describe('buildDataSourceMessage', () => {
+  const at = new Date('2026-11-16T03:00:00.000Z');
+
+  it('says which source, where, and what to do — in the labels the card already reads', () => {
+    const msg = buildDataSourceMessage({
+      notice: 'DOWN',
+      sourceName: 'Plant PI',
+      workspaceName: 'Olefins Unit',
+      health: 'CONNECTION_FAILED',
+      fetchFailingModels: 0,
+      at,
+    });
+    expect(msg.title).toBe(
+      'SoftSensor — data source "Plant PI" is not delivering data',
+    );
+    const f = parseNotificationBody(msg.bodyText);
+    expect(f.workspace).toBe('Olefins Unit');
+    expect(f.detail).toBe('Cannot connect to the data source.');
+    expect(f.timestamp).toContain('16 Nov 2026');
+    expect(msg.tone).toBe('critical');
+    expect(msg.hint).toContain('Data Sources');
+  });
+
+  it('names how many models are affected when it connects but cannot fetch', () => {
+    const msg = buildDataSourceMessage({
+      notice: 'DOWN',
+      sourceName: 'Plant PI',
+      workspaceName: 'Olefins Unit',
+      health: 'FETCH_FAILED',
+      fetchFailingModels: 2,
+      at,
+    });
+    expect(parseNotificationBody(msg.bodyText).detail).toBe(
+      'Connects, but 2 deployed models cannot read data from it.',
+    );
+  });
+
+  it('back online is good news with nothing to do', () => {
+    const msg = buildDataSourceMessage({
+      notice: 'RECOVERED',
+      sourceName: 'Plant PI',
+      workspaceName: 'Olefins Unit',
+      health: 'CONNECTED',
+      fetchFailingModels: 0,
+      at,
+    });
+    expect(msg.title).toBe(
+      'SoftSensor — data source "Plant PI" is back online',
+    );
+    expect(msg.tone).toBe('good');
+    expect(msg.hint).toBeNull();
+  });
+
+  it('carries no host, login or connector text, and redacts a URL typed into a name', () => {
+    const msg = buildDataSourceMessage({
+      notice: 'DOWN',
+      sourceName: 'PI at https://pi.internal.example/piwebapi',
+      workspaceName: 'Olefins Unit',
+      health: 'CONNECTION_FAILED',
+      fetchFailingModels: 0,
+      at,
+    });
+    const everything = JSON.stringify(msg);
+    expect(everything).not.toContain('pi.internal.example');
+    expect(everything).toContain('[redacted url]');
+  });
+
+  it('the Teams card opens the data sources page, not "Open model"', () => {
+    const msg = buildDataSourceMessage({
+      notice: 'DOWN',
+      sourceName: 'Plant PI',
+      workspaceName: 'Olefins Unit',
+      health: 'CONNECTION_FAILED',
+      fetchFailingModels: 0,
+      at,
+    });
+    const card = JSON.stringify(renderTeamsCard(msg));
+    expect(card).toContain('Open data sources');
+    expect(card).not.toContain('Open model');
+    expect(card).toContain('/data-sources');
+    // An ordinary model alert still says "Open model".
+    expect(
+      JSON.stringify(
+        renderTeamsCard({ title: 't', bodyText: 'b', modelUrl: 'u' }),
+      ),
+    ).toContain('Open model');
   });
 });

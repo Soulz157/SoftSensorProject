@@ -211,6 +211,13 @@ export const env = {
   INFERENCE_TICK_INTERVAL_MS: Number(
     process.env.INFERENCE_TICK_INTERVAL_MS ?? 300_000,
   ),
+  // Data source health probe: how often DataSourceHealthService runs Test
+  // Connection against every source shared to a workspace. 15 min keeps the
+  // load on a plant's PI server to ~4 calls/hour per source. `<= 0` disables
+  // it, same shape as the ticks above.
+  DATA_SOURCE_PROBE_INTERVAL_MS: Number(
+    process.env.DATA_SOURCE_PROBE_INTERVAL_MS ?? 900_000,
+  ),
   // Per-model defaults when a schedule doesn't set its own — T04's own
   // ingestion lag is NEVER zero and NEVER derived from the cadence; 15 is a
   // CHOSEN default (PI unreachable from dev to measure worst-case tag

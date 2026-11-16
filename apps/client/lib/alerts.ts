@@ -4,6 +4,13 @@ import type { ModelWithWorkspace } from '@/hooks/use-all-models'
 import { failedDeploys, monitoringAlerts } from '@/lib/model-status'
 import { EQUIPMENT_BADGE, EQUIPMENT_DOT } from '@/constants/status'
 import { formatHealthReason } from '@/lib/health-status-style'
+import {
+  DATA_HEALTH_META,
+  DATA_ISSUE_META,
+  dataSourceDetail,
+  isDataSourceProblem,
+  type DataSourceHealthRow,
+} from '@/lib/data-source-health'
 
 /**
  * MODEL-SERVE-024-D01. FOUR statuses, one vocabulary for the badge, KPI cards
@@ -16,10 +23,14 @@ import { formatHealthReason } from '@/lib/health-status-style'
  *   - `warning` — equipment warning, and model monitoring WARN (input drift,
  *                 residual 1–2SD) or FROZEN (tag not moving).
  *   - `offline` — equipment offline.
+ *   - `data`    — a data source cannot be reached or read. Its own axis (purple),
+ *                 NOT abnormal: no equipment or model is faulted, but the other
+ *                 statuses can't be trusted until the data flows, so it sorts
+ *                 first.
  * The node wire value `'alarm'` is NOT renamed (it is stored canvas data);
  * `buildAlerts` maps it to `alert` at read time.
  */
-export type AlertStatus = 'alert' | 'failed' | 'warning' | 'offline'
+export type AlertStatus = 'data' | 'alert' | 'failed' | 'warning' | 'offline'
 export type AlertEquipmentType =
   | 'sensor'
   | 'machine'
@@ -30,9 +41,11 @@ export type AlertEquipmentType =
 
 export interface AlertRow {
   id: string
-  kind: 'node' | 'model'
+  kind: 'node' | 'model' | 'data-source'
   equipmentName: string | null
   modelName: string | null
+  /** Data-source rows only: the source's name (the row's title). */
+  sourceName?: string | null
   workspaceId: string
   workspaceName: string
   plantName: string | null
@@ -100,13 +113,24 @@ export const ALERT_STATUS_META: Record<
     abnormal: boolean
   }
 > = {
+  // Purple = a data problem (DESIGN.md). Not pulsing and not "abnormal": the
+  // pulse and the Abnormal count are the red statuses' alone.
+  data: {
+    label: 'Data issue',
+    plural: 'Data issues',
+    badge: DATA_ISSUE_META.text,
+    dot: DATA_ISSUE_META.dot,
+    pulse: false,
+    priority: 0,
+    abnormal: false,
+  },
   failed: {
     label: 'Deploy Failed',
     plural: 'Deploy Failed',
     badge: 'text-destructive',
     dot: 'bg-destructive',
     pulse: true,
-    priority: 0,
+    priority: 1,
     abnormal: true,
   },
   alert: {
@@ -115,7 +139,7 @@ export const ALERT_STATUS_META: Record<
     badge: EQUIPMENT_BADGE.alarm ?? 'text-destructive',
     dot: EQUIPMENT_DOT.alarm ?? 'bg-destructive',
     pulse: true,
-    priority: 1,
+    priority: 2,
     abnormal: true,
   },
   offline: {
@@ -124,7 +148,7 @@ export const ALERT_STATUS_META: Record<
     badge: EQUIPMENT_BADGE.offline ?? '',
     dot: EQUIPMENT_DOT.offline ?? '',
     pulse: false,
-    priority: 2,
+    priority: 3,
     abnormal: false,
   },
   warning: {
@@ -133,7 +157,7 @@ export const ALERT_STATUS_META: Record<
     badge: EQUIPMENT_BADGE.warning ?? '',
     dot: EQUIPMENT_DOT.warning ?? '',
     pulse: false,
-    priority: 3,
+    priority: 4,
     abnormal: false,
   },
 }
@@ -218,6 +242,9 @@ interface BuildAlertsArgs {
   equipmentListByWorkspaceId: Record<string, CanvasNode[]>
   plantsByWorkspaceId: Record<string, WorkspacePlant[]>
   models: ModelWithWorkspace[]
+  /** Health of the sources shared with the user's workspaces; only the ones
+   *  that cannot be reached or read become rows. */
+  dataSources?: readonly DataSourceHealthRow[]
 }
 
 /**
@@ -229,6 +256,7 @@ export function buildAlerts({
   equipmentListByWorkspaceId,
   plantsByWorkspaceId,
   models,
+  dataSources = [],
 }: BuildAlertsArgs): AlertRow[] {
   const workspaceNameById = new Map(workspaces.map(w => [w.id, w.name]))
 
@@ -386,6 +414,36 @@ export function buildAlerts({
     })
   }
 
+  // A source belonging to a workspace the user cannot list is skipped, so a
+  // row never reads "—" for its location.
+  for (const src of dataSources) {
+    if (!isDataSourceProblem(src.health)) continue
+    const workspaceName = workspaceNameById.get(src.workspaceId)
+    if (!workspaceName) continue
+    const label = DATA_HEALTH_META[src.health].label
+    const extra = dataSourceDetail(src)
+    rows.push({
+      id: src.id,
+      kind: 'data-source',
+      equipmentName: null,
+      modelName: null,
+      sourceName: src.name,
+      workspaceId: src.workspaceId,
+      workspaceName,
+      plantName: null,
+      typeLabel: label,
+      typeName: 'Data source',
+      status: 'data',
+      detail: `Data source: ${label}${extra ? ` — ${extra}` : ''}`,
+      detailError: null,
+      failureReason: null,
+      monitoringReason: null,
+      href: '/data-sources',
+      // When it was last checked; blank until the first probe lands.
+      timestamp: src.checkedAt ?? '',
+    })
+  }
+
   return rows.sort(compareBySeverity)
 }
 
@@ -442,7 +500,7 @@ export function filterAlerts(rows: AlertRow[], f: AlertFilters): AlertRow[] {
     if (f.dateTo && row.timestamp > f.dateTo) return false
     if (q) {
       const haystack =
-        `${row.equipmentName ?? ''} ${row.modelName ?? ''}`.toLowerCase()
+        `${row.equipmentName ?? ''} ${row.modelName ?? ''} ${row.sourceName ?? ''}`.toLowerCase()
       if (!haystack.includes(q)) return false
     }
     return true
@@ -464,7 +522,13 @@ export function typeOptions(rows: AlertRow[]): string[] {
 export type AlertCounts = Record<AlertStatus, number>
 
 export function countByStatus(rows: AlertRow[]): AlertCounts {
-  const counts: AlertCounts = { alert: 0, failed: 0, warning: 0, offline: 0 }
+  const counts: AlertCounts = {
+    data: 0,
+    alert: 0,
+    failed: 0,
+    warning: 0,
+    offline: 0,
+  }
   for (const r of rows) counts[r.status]++
   return counts
 }

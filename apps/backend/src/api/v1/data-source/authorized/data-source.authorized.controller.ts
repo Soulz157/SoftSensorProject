@@ -15,6 +15,7 @@ import { JwtAccessGuard } from '@/guards/jwt-access.guard';
 import { Users } from '@/common/decorators/user.decorator';
 import { DataSourceAuthorizedService } from './data-source.authorized.service';
 import { DataSourceConnectService } from './data-source.connect.service';
+import { DataSourceHealthService } from './data-source-health.service';
 import {
   CreateDataSourceDto,
   UpdateDataSourceDto,
@@ -35,6 +36,7 @@ export class DataSourceAuthorizedController {
   constructor(
     private readonly service: DataSourceAuthorizedService,
     private readonly connect: DataSourceConnectService,
+    private readonly health: DataSourceHealthService,
   ) {}
 
   @Get('/')
@@ -48,6 +50,16 @@ export class DataSourceAuthorizedController {
     @Query('workspaceId') workspaceId?: string,
   ) {
     return this.service.listDataSourceService(user.id, workspaceId);
+  }
+
+  @Get('/health')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Connection health of the data sources shared with the current user’s workspaces',
+  })
+  async listDataSourceHealthController(@Users() user: Auth.UserPayload) {
+    return this.health.listHealthService(user.id);
   }
 
   @Post('/')

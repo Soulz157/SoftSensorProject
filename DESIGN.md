@@ -147,6 +147,7 @@ These four colors are semantic infrastructure. They communicate operating state 
 - **Warning Amber** (`#f59e0b`): Warning condition, degraded performance.
 - **Offline Gray** (`#71717a`): Device unreachable, disconnected.
 - **Normal Green** (`#10b981`): Healthy operating state.
+- **Data Purple** (`#a855f7`, Tailwind purple-500): Anything wrong with the data itself — frozen or bad readings, failed joins, a data source that can't be reached or read (so the operating state above can't be trusted). Its own axis, not a fifth equipment status: on the Overview map it overrides the plant's red/green, with the DatabaseZap icon and the words "Data issue". Purple is for data only: "Silenced" (shelved / maintenance) is sky blue with BellOff.
 
 **The Signal Rule.** Signal Blue is used on ≤15% of any given screen. Its rarity is how it communicates activity — if Signal Blue covers half the screen, it stops being a signal and becomes noise.
 

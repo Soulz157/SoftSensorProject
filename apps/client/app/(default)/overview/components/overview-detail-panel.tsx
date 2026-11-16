@@ -9,6 +9,7 @@ import {
   X,
   AlertTriangle,
   AlertCircle,
+  DatabaseZap,
   Settings,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -24,7 +25,13 @@ import {
 } from '@/components/workspace/workspace-quota'
 import { failedDeploys, isModelAbnormal } from '@/lib/model-status'
 import { isAbnormal as isAbnormalStatus } from '@/lib/overview-status'
+import {
+  dataSourceProblemsForWorkspace,
+  sourcesByWorkspace,
+} from '@/lib/data-source-health'
+import { useDataSourceHealth } from '@/hooks/use-data-source-health'
 import { OverviewAssetTree } from './overview-asset-tree'
+import { OverviewDataSources, panelStatus } from './overview-data-sources'
 import type { Workspace } from '@/types'
 import type { CanvasNode } from '@/services/canvas'
 
@@ -97,12 +104,28 @@ function PanelContent({
   const IconComponent =
     workspaceIcons.find(i => i.id === workspace.icon)?.icon ?? Building2
 
-  const isAbnormal = abnormalCount > 0
-  const statusBadgeClass = isAbnormal
-    ? 'border-destructive/40 bg-destructive/10 text-destructive'
-    : 'border-green-500/40 bg-green-500/10 text-green-700 dark:text-green-400'
+  // This workspace's data sources (shared read: the map and sidebar use it
+  // too). A source that is not delivering wins the status line, as on the map.
+  const sourceRows = useDataSourceHealth()
+  const workspaceSources =
+    sourceRows === null
+      ? null
+      : (sourcesByWorkspace(sourceRows)[workspace.id] ?? [])
+  const dataIssueCount = dataSourceProblemsForWorkspace(
+    sourceRows ?? [],
+    workspace.id,
+  ).length
 
-  const statusBadgeText = isAbnormal ? 'Abnormal' : 'All Systems Normal'
+  const { status: panelState, text: statusBadgeText } = panelStatus(
+    abnormalCount,
+    dataIssueCount,
+  )
+  const statusBadgeClass = {
+    data: 'border-purple-500/40 bg-purple-500/10 text-purple-700 dark:text-purple-300',
+    abnormal: 'border-destructive/40 bg-destructive/10 text-destructive',
+    normal:
+      'border-green-500/40 bg-green-500/10 text-green-700 dark:text-green-400',
+  }[panelState]
 
   return (
     <div className="flex h-full w-full flex-col border-t border-border bg-card sm:w-75 sm:shrink-0 sm:border-l sm:border-t-0">
@@ -146,7 +169,13 @@ function PanelContent({
                 statusBadgeClass,
               )}
             >
-              {isAbnormal && (
+              {panelState === 'data' && (
+                <DatabaseZap
+                  aria-hidden="true"
+                  className="mr-1.5 h-3.5 w-3.5"
+                />
+              )}
+              {panelState === 'abnormal' && (
                 <AlertCircle
                   aria-hidden="true"
                   className="mr-1.5 h-3.5 w-3.5"
@@ -189,10 +218,27 @@ function PanelContent({
                 owner={detail?.owner}
                 loading={detailLoading}
               >
-                <CountRow label="Equipment" icon={Cpu} value={equipmentCount} />
+                <div className="space-y-2">
+                  <CountRow
+                    label="Equipment"
+                    icon={Cpu}
+                    value={equipmentCount}
+                  />
+                  {workspaceSources !== null && workspaceSources.length > 0 && (
+                    <CountRow
+                      label="Data sources not delivering"
+                      icon={DatabaseZap}
+                      value={dataIssueCount}
+                    />
+                  )}
+                </div>
               </WorkspaceQuota>
             </div>
           </div>
+
+          {/* Right under the Summary: with a source down, the equipment
+              and model statuses below cannot be trusted. */}
+          <OverviewDataSources sources={workspaceSources} />
 
           <OverviewAssetTree
             plants={plants ?? []}
@@ -214,7 +260,7 @@ function PanelContent({
             workspace links (Overview → Data Management → Settings). */}
       <div className="shrink-0 space-y-3 border-t border-border bg-card/80 px-4 py-4">
         <div className="space-y-2">
-          {alarmCount > 0 && (
+          {(alarmCount > 0 || dataIssueCount > 0) && (
             <Button
               variant="destructive"
               size="sm"

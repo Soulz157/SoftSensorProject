@@ -22,6 +22,7 @@ import {
   notificationDotClass,
 } from '@/lib/notification-severity-style'
 import { notificationEventHref } from '@/lib/notification-event-link'
+import { SILENCED_STYLE } from '@/lib/health-status-style'
 import {
   handledLabel,
   rowFields,
@@ -118,7 +119,7 @@ export function NotificationRow({
                     'inline-flex items-center rounded-full border px-1.5 text-[10px] font-medium',
                     item.handled.kind === 'ack'
                       ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
-                      : 'border-purple-500/40 text-purple-700 dark:text-purple-300',
+                      : SILENCED_STYLE.chip,
                   )}
                 >
                   {handledLabel(item.handled)}
