@@ -4,18 +4,36 @@
 # Postgres and the apps have no public endpoint.
 #
 # Usage: run-ops-job.sh <resource-group> <job-name> <image> [command...]
-#   With no command, the job template's own command runs (migrate deploy).
+#   With no command, runs `prisma migrate deploy`.
+#
+# Started through ARM with the whole execution template, not with
+# `az containerapp job start --image`: that replaces the template container,
+# so its command is lost and the image's own CMD (the backend server) runs
+# instead. The CLI's --command/--args also reject values starting with "-"
+# (sh -c, node -e).
 set -euo pipefail
 
 rg="$1"; job="$2"; image="$3"; shift 3
 
-args=(--resource-group "$rg" --name "$job" --image "$image" --container-name ops
-      --cpu 0.5 --memory 1Gi --query name -o tsv)
-if [[ $# -gt 0 ]]; then
-  args+=(--command "$@")
+if [[ $# -eq 0 ]]; then
+  set -- sh -c 'cd /repo/packages/prisma && ./node_modules/.bin/prisma migrate deploy'
 fi
 
-execution=$(az containerapp job start "${args[@]}")
+# NUL-separated through stdin: jq would read "-e" or "-c" as its own flags.
+body=$(printf '%s\0' "$@" | jq -Rs --arg image "$image" '{
+  containers: [{
+    name: "ops",
+    image: $image,
+    command: split("\u0000")[:-1],
+    env: [{ name: "DATABASE_URL", secretRef: "database-url" }],
+    resources: { cpu: 0.5, memory: "1Gi" }
+  }]
+}')
+
+job_id=$(az containerapp job show -g "$rg" -n "$job" --query id -o tsv)
+execution=$(az rest --method post \
+  --url "https://management.azure.com${job_id}/start?api-version=2025-01-01" \
+  --body "$body" --query name -o tsv)
 echo "Started $execution"
 
 deadline=$((SECONDS + 1500))
