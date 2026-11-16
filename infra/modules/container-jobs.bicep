@@ -1,7 +1,8 @@
 // AZURE-HOST-001. Where training-side containers run on Azure.
 //
 // - Internal Container Apps environment in its own delegated subnet, no
-//   public ingress. Consumption profile only, so it costs nothing while idle.
+//   public ingress. Consumption profile only. The long-running apps
+//   (containerapp.bicep) share this environment.
 // - `trainer`: started by the backend once per train/score/batch/infer
 //   container (engine/aca-jobs-engine.ts overrides image, env and size per
 //   execution). The template values below are only defaults.
@@ -147,6 +148,9 @@ resource ops 'Microsoft.App/jobs@2025-01-01' = {
   }
 }
 
+output environmentId string = env.id
+output defaultDomain string = env.properties.defaultDomain
+output staticIp string = env.properties.staticIp
 output trainerJobId string = trainer.id
 output trainerJobName string = trainer.name
 output opsJobName string = ops.name

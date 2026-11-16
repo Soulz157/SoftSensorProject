@@ -70,10 +70,10 @@ type FetchFn = typeof fetch;
 export type ArmTokenSource = () => Promise<string>;
 
 /**
- * The App Service managed identity endpoint (IDENTITY_ENDPOINT /
- * IDENTITY_HEADER are set by the platform). Called directly rather than
- * through @azure/identity: this engine only ever runs on App Service, and the
- * SDK's ESM-only dependencies do not load under the backend's CommonJS jest.
+ * The managed identity endpoint of App Service and Container Apps (both set
+ * IDENTITY_ENDPOINT / IDENTITY_HEADER and speak the same protocol). Called
+ * directly rather than through @azure/identity: the SDK's ESM-only
+ * dependencies do not load under the backend's CommonJS jest.
  * AZURE_CLIENT_ID selects a user-assigned identity when one is attached.
  */
 export function appServiceManagedIdentity(fetchFn: FetchFn): ArmTokenSource {

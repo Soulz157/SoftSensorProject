@@ -1,12 +1,12 @@
 // Run inside the ops job (node is in the backend image): each URL must answer
-// with a status below 500. The apps are reachable only through their private
-// endpoints, so this cannot run on a Microsoft-hosted agent.
+// with a status below 500. The apps are reachable only from inside the VNet,
+// so this cannot run on a Microsoft-hosted agent.
 // Usage: node -e "$(cat smoke.js)" <url> [url...]   (or SMOKE_URLS=a,b)
 const urls = process.argv.slice(1).filter((a) => a.startsWith('http'));
 const list = urls.length ? urls : (process.env.SMOKE_URLS || '').split(',').filter(Boolean);
 
 async function check(url) {
-  // App Service cold-starts a container on its first request after a swap.
+  // A new revision can take a few minutes to become ready after an image switch.
   for (let attempt = 1; attempt <= 20; attempt += 1) {
     try {
       const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(30000) });

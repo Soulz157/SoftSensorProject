@@ -15,13 +15,13 @@ param appServiceSubnetPrefix = '10.43.121.0/26'
 param privateEndpointSubnetPrefix = '10.43.121.64/27'
 param containerAppsSubnetPrefix = '10.43.121.96/27'
 param createPrivateDnsZones = bool(readEnvironmentVariable('CREATE_PRIVATE_DNS_ZONES', 'true'))
+param createContainerAppsDnsZone = bool(readEnvironmentVariable('CREATE_ACA_DNS_ZONE', 'true'))
 
 param storageAccountName = readEnvironmentVariable('STORAGE_ACCOUNT_NAME')
 param registryName = readEnvironmentVariable('ACR_NAME')
 param keyVaultName = readEnvironmentVariable('KEY_VAULT_NAME')
 
-param appServiceSku = 'B2'
-// false until the App Service quota (B2, Southeast Asia) is raised.
+// false deploys everything except the four container apps.
 param deployApps = bool(readEnvironmentVariable('DEPLOY_APPS', 'true'))
 param postgresSku = 'Standard_B1ms'
 
