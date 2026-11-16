@@ -4,7 +4,10 @@
 # infrastructure deploy never changes which images run. Releases change
 # images in the Deploy stage only, after migrations.
 #
-# A resource that does not exist yet (first deploy) gets a public placeholder.
+# An app that does not exist yet (first deploy) gets the newest image of its
+# repository in ACR (ACR_NAME), or a public placeholder when there is none.
+# containerapp.bicep targets port 80 for that placeholder; the release
+# (deploy.yml) puts each app back on its own port when it switches images.
 #
 # Usage: current-images.sh <resource-group> [name-suffix] [name-prefix]
 #   name-suffix: empty for names without one (app-softsensor-client).
@@ -15,14 +18,25 @@ suffix="${2:-}"
 suffix="${suffix:+-$suffix}"
 prefix="${3:-softsensor}"
 
-placeholder_web='mcr.microsoft.com/appsvc/staticsite:latest'
+placeholder_app='mcr.microsoft.com/k8se/quickstart:latest'
 placeholder_job='mcr.microsoft.com/k8se/quickstart-jobs:latest'
 
-web_image() {
-  local fx
-  fx=$(az webapp config show -g "$rg" -n "app-${prefix}-$1${suffix}" \
-    --query linuxFxVersion -o tsv 2>/dev/null || true)
-  if [[ "$fx" == DOCKER\|* ]]; then echo "${fx#DOCKER|}"; else echo "$placeholder_web"; fi
+newest_in_registry() {
+  [[ -n "${ACR_NAME:-}" ]] || return 0
+  local tag
+  tag=$(az acr repository show-tags --name "$ACR_NAME" --repository "$1" \
+    --orderby time_desc --top 1 -o tsv 2>/dev/null || true)
+  [[ -n "$tag" ]] && echo "${ACR_NAME}.azurecr.io/$1:$tag"
+  return 0
+}
+
+# $1: app (client), $2: ACR repository (soft-sensor-client)
+app_image() {
+  local image
+  image=$(az containerapp show -g "$rg" -n "app-${prefix}-$1${suffix}" \
+    --query 'properties.template.containers[0].image' -o tsv 2>/dev/null || true)
+  [[ -n "$image" ]] || image=$(newest_in_registry "$2")
+  echo "${image:-$placeholder_app}"
 }
 
 job_image() {
@@ -37,8 +51,8 @@ set_var() {
   echo "##vso[task.setvariable variable=$1]$2"
 }
 
-set_var CLIENT_IMAGE "$(web_image client)"
-set_var BACKEND_IMAGE "$(web_image backend)"
-set_var PYTHON_IMAGE "$(web_image python)"
-set_var SERVING_IMAGE "$(web_image serving)"
+set_var CLIENT_IMAGE "$(app_image client soft-sensor-client)"
+set_var BACKEND_IMAGE "$(app_image backend soft-sensor-backend)"
+set_var PYTHON_IMAGE "$(app_image python soft-sensor-python)"
+set_var SERVING_IMAGE "$(app_image serving soft-sensor-serving)"
 set_var TRAINER_IMAGE "$(job_image)"

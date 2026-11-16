@@ -3,7 +3,7 @@
 #
 # Everything private (Postgres, the apps) is reached from inside the VNet by
 # starting the ops Container Apps job, so a Microsoft-hosted agent is enough.
-# Images change through ARM only; App Service publishing credentials are off.
+# Images change through ARM only (az containerapp update).
 #
 # Migrations are not rolled back with the images: they must stay compatible
 # with the previous release (expand/contract, docs/CICD.md section 5).
@@ -85,8 +85,9 @@ jobs:
                   # What is live now is the rollback target.
                   previous=""
                   for app in client backend python serving; do
-                    fx=$(az webapp config show -g "$rg" -n "$(APP_PREFIX)-$app$sfx" --query linuxFxVersion -o tsv)
-                    previous+="$app=${fx#DOCKER|};"
+                    image=$(az containerapp show -g "$rg" -n "$(APP_PREFIX)-$app$sfx" \
+                      --query 'properties.template.containers[0].image' -o tsv)
+                    previous+="$app=$image;"
                   done
                   prev_trainer=$(az containerapp job show -g "$rg" -n "$(TRAINER_JOB)" \
                     --query 'properties.template.containers[0].image' -o tsv)
@@ -95,16 +96,26 @@ jobs:
                   echo "##vso[task.setvariable variable=PREVIOUS_IMAGES]$previous"
 
                   # Trainer first: the backend reads TRAINING_IMAGE at boot, and
-                  # its image switch below restarts it once for both changes.
+                  # its update below makes one new revision for both changes.
                   az containerapp job update -g "$rg" -n "$(TRAINER_JOB)" \
                     --image "$(IMAGE_TRAINER)" -o none
-                  az webapp config appsettings set -g "$rg" -n "$(APP_PREFIX)-backend$sfx" \
-                    --settings "TRAINING_IMAGE=$(IMAGE_TRAINER)" -o none
+                  az containerapp update -g "$rg" -n "$(APP_PREFIX)-backend$sfx" \
+                    --image "$(IMAGE_BACKEND)" --set-env-vars "TRAINING_IMAGE=$(IMAGE_TRAINER)" -o none
+                  az containerapp update -g "$rg" -n "$(APP_PREFIX)-python$sfx"  --image "$(IMAGE_PYTHON)"  -o none
+                  az containerapp update -g "$rg" -n "$(APP_PREFIX)-serving$sfx" --image "$(IMAGE_SERVING)" -o none
+                  az containerapp update -g "$rg" -n "$(APP_PREFIX)-client$sfx"  --image "$(IMAGE_CLIENT)"  -o none
 
-                  az webapp config set -g "$rg" -n "$(APP_PREFIX)-backend$sfx" --linux-fx-version "DOCKER|$(IMAGE_BACKEND)" -o none
-                  az webapp config set -g "$rg" -n "$(APP_PREFIX)-python$sfx"  --linux-fx-version "DOCKER|$(IMAGE_PYTHON)"  -o none
-                  az webapp config set -g "$rg" -n "$(APP_PREFIX)-serving$sfx" --linux-fx-version "DOCKER|$(IMAGE_SERVING)" -o none
-                  az webapp config set -g "$rg" -n "$(APP_PREFIX)-client$sfx"  --linux-fx-version "DOCKER|$(IMAGE_CLIENT)"  -o none
+                  # An app first created with the placeholder image listens on
+                  # 80 (containerapp.bicep); put it on its own port.
+                  for pair in client:3000 backend:4000 python:8000 serving:8100; do
+                    app=${pair%%:*}; port=${pair##*:}
+                    current=$(az containerapp show -g "$rg" -n "$(APP_PREFIX)-$app$sfx" \
+                      --query properties.configuration.ingress.targetPort -o tsv)
+                    if [[ "$current" != "$port" ]]; then
+                      az containerapp ingress update -g "$rg" -n "$(APP_PREFIX)-$app$sfx" \
+                        --target-port "$port" -o none
+                    fi
+                  done
 
             - task: AzureCLI@2
               displayName: Smoke (from inside the VNet)
@@ -114,10 +125,13 @@ jobs:
                 scriptLocation: inlineScript
                 inlineScript: |
                   set -euo pipefail
+                  az extension add --name containerapp --upgrade --only-show-errors
                   sfx="$(SFX)"
                   urls=""
                   for app in client backend python serving; do
-                    urls+=" https://$(APP_PREFIX)-$app$sfx.azurewebsites.net/"
+                    fqdn=$(az containerapp show -g "$(RESOURCE_GROUP)" -n "$(APP_PREFIX)-$app$sfx" \
+                      --query properties.configuration.ingress.fqdn -o tsv)
+                    urls+=" https://$fqdn/"
                   done
                   # shellcheck disable=SC2086
                   infra/scripts/run-ops-job.sh "$(RESOURCE_GROUP)" "$(OPS_JOB)" "$(IMAGE_BACKEND)" \
@@ -144,11 +158,11 @@ jobs:
                     echo "Restoring $name → $image"
                     if [[ "$name" == trainer ]]; then
                       az containerapp job update -g "$rg" -n "$(TRAINER_JOB)" --image "$image" -o none
-                      az webapp config appsettings set -g "$rg" -n "$(APP_PREFIX)-backend$sfx" \
-                        --settings "TRAINING_IMAGE=$image" -o none
+                      az containerapp update -g "$rg" -n "$(APP_PREFIX)-backend$sfx" \
+                        --set-env-vars "TRAINING_IMAGE=$image" -o none
                     else
-                      az webapp config set -g "$rg" -n "$(APP_PREFIX)-$name$sfx" \
-                        --linux-fx-version "DOCKER|$image" -o none
+                      az containerapp update -g "$rg" -n "$(APP_PREFIX)-$name$sfx" \
+                        --image "$image" -o none
                     fi
                   done
                   echo "##vso[task.logissue type=warning]Images rolled back. Database migrations were not."

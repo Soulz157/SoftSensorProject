@@ -11,12 +11,18 @@ parameters:
   - name: buildArgs
     type: string
     default: ''
+  # Run before the build, e.g. to set a variable that buildArgs reads.
+  - name: preSteps
+    type: stepList
+    default: []
 
 jobs:
   - job: image_${{ parameters.name }}
     displayName: Image ${{ parameters.name }}
     timeoutInMinutes: 60
     steps:
+      - ${{ each step in parameters.preSteps }}:
+          - ${{ step }}
       # Build context is the repo root for every image (workspace packages and
       # packages/py-scaling live outside the app folders).
       - script: >

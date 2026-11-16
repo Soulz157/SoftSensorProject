@@ -1,8 +1,11 @@
 // One SoftSensor environment on Azure (AZURE-BLOB-001 + AZURE-HOST-001).
 //
-//   Users (SCG network) ──PE──> client, backend         (App Service, B2)
+//   Users (SCG network) ──ILB──> client, backend   (Container Apps, internal environment)
 //   client/backend/python/serving ──VNet──> PostgreSQL, Redis, Blob, Key Vault (PEs)
-//   backend ──ARM──> Container Apps Job executions (trainer)  ──PE──> backend, Blob
+//   backend ──ARM──> Container Apps Job executions (trainer)  ──env──> backend; ──PE──> Blob
+//
+// The apps were App Service until the subscription's App Service quota ran
+// out; they now share the Container Apps environment the jobs already used.
 //   backend ──https──> Logic App ──connector──> MS Teams;   backend ──SMTP──> mail relay
 //
 // Deployed into the application resource group. Subnets and private DNS zones
@@ -29,6 +32,8 @@ param appServiceSubnetPrefix string
 param privateEndpointSubnetPrefix string
 param containerAppsSubnetPrefix string
 param createPrivateDnsZones bool = true
+@description('Create the private DNS zone for the Container Apps environment domain. Set false only when the SCG hub serves that zone itself.')
+param createContainerAppsDnsZone bool = true
 
 // ── Globally unique names ─────────────────────────────────────────────────
 @minLength(3)
@@ -39,8 +44,7 @@ param registryName string
 param keyVaultName string
 
 // ── Sizing ────────────────────────────────────────────────────────────────
-param appServiceSku string = 'B2'
-@description('False deploys everything except the App Service plan and apps, e.g. while the App Service quota request is pending.')
+@description('False deploys everything except the four long-running container apps.')
 param deployApps bool = true
 param postgresSku string = 'Standard_B1ms'
 param postgresStorageGb int = 32
@@ -95,7 +99,6 @@ param smtpPassword string = ''
 
 var sfx = empty(nameSuffix) ? '' : '-${nameSuffix}'
 var names = {
-  plan: 'asp-${namePrefix}${sfx}'
   client: 'app-${namePrefix}-client${sfx}'
   backend: 'app-${namePrefix}-backend${sfx}'
   python: 'app-${namePrefix}-python${sfx}'
@@ -108,14 +111,6 @@ var names = {
   opsJob: 'caj-${namePrefix}-ops${sfx}'
   logicApp: 'logic-${namePrefix}-teams${sfx}'
   teamsConnection: 'teams-${namePrefix}${sfx}'
-}
-// Fixed by the app names (default *.azurewebsites.net host names), so apps
-// can reference each other without an output cycle.
-var urls = {
-  client: 'https://${names.client}.azurewebsites.net'
-  backend: 'https://${names.backend}.azurewebsites.net'
-  python: 'https://${names.python}.azurewebsites.net'
-  serving: 'https://${names.serving}.azurewebsites.net'
 }
 
 var roles = {
@@ -144,7 +139,6 @@ var zoneIds = {
   redis: resourceId(networkResourceGroup, 'Microsoft.Network/privateDnsZones', 'privatelink.redis.azure.net')
   blob: resourceId(networkResourceGroup, 'Microsoft.Network/privateDnsZones', 'privatelink.blob.${environment().suffixes.storage}')
   vault: resourceId(networkResourceGroup, 'Microsoft.Network/privateDnsZones', 'privatelink.vaultcore.azure.net')
-  sites: resourceId(networkResourceGroup, 'Microsoft.Network/privateDnsZones', 'privatelink.azurewebsites.net')
 }
 
 // ── Identities ────────────────────────────────────────────────────────────
@@ -157,6 +151,25 @@ resource pythonIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-0
 // Pulls images and reads DATABASE_URL for the Container Apps jobs.
 resource jobIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: 'id-${namePrefix}-jobs${sfx}'
+  location: location
+}
+
+// One per app (pull, Key Vault secrets). User-assigned rather than system-
+// assigned: a container app resolves its secrets while it is being created,
+// so the roles must be granted before the app exists.
+resource clientIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: 'id-${namePrefix}-client${sfx}'
+  location: location
+}
+
+// Also starts and stops trainer executions (backendRunsJobs).
+resource backendIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: 'id-${namePrefix}-backend${sfx}'
+  location: location
+}
+
+resource servingIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: 'id-${namePrefix}-serving${sfx}'
   location: location
 }
 
@@ -293,50 +306,59 @@ resource trainerJob 'Microsoft.App/jobs@2025-01-01' existing = {
   dependsOn: [jobs]
 }
 
-// ── App Service ───────────────────────────────────────────────────────────
-resource plan 'Microsoft.Web/serverfarms@2024-11-01' = if (deployApps) {
-  name: names.plan
-  location: location
-  kind: 'linux'
-  sku: { name: appServiceSku }
-  properties: { reserved: true }
+// ── Container Apps (client, backend, python, serving) ─────────────────────
+// Same environment as the jobs. Every app is reachable at
+// https://<name>.<defaultDomain> from the VNet and the peered SCG network.
+var urls = {
+  client: 'https://${names.client}.${jobs.outputs.defaultDomain}'
+  backend: 'https://${names.backend}.${jobs.outputs.defaultDomain}'
+  python: 'https://${names.python}.${jobs.outputs.defaultDomain}'
+  serving: 'https://${names.serving}.${jobs.outputs.defaultDomain}'
 }
 
-func kvRef(vaultName string, secret string) string =>
-  '@Microsoft.KeyVault(VaultName=${vaultName};SecretName=${secret})'
+module acaDns 'modules/aca-dns.bicep' = if (createContainerAppsDnsZone) {
+  name: 'aca-dns-${environmentName}'
+  scope: resourceGroup(networkResourceGroup)
+  params: {
+    vnetName: vnetName
+    defaultDomain: jobs.outputs.defaultDomain
+    staticIp: jobs.outputs.staticIp
+  }
+}
 
-var webCommon = {
+var appCommon = {
   location: location
+  environmentId: jobs.outputs.environmentId
   registryName: registry.outputs.name
+  registryLoginServer: registry.outputs.loginServer
   keyVaultName: keyVault.outputs.name
-  planId: plan.id
-  integrationSubnetId: network.outputs.appServiceSubnetId
-  privateEndpointSubnetId: network.outputs.privateEndpointSubnetId
-  sitesZoneId: zoneIds.sites
+  keyVaultUri: keyVault.outputs.uri
 }
 
-module client 'modules/webapp.bicep' = if (deployApps) {
+module client 'modules/containerapp.bicep' = if (deployApps) {
   name: 'app-client-${environmentName}'
   params: {
     name: names.client
-    location: webCommon.location
-    planId: webCommon.planId
-    integrationSubnetId: webCommon.integrationSubnetId
-    privateEndpointSubnetId: webCommon.privateEndpointSubnetId
-    sitesZoneId: webCommon.sitesZoneId
-    registryName: webCommon.registryName
-    keyVaultName: webCommon.keyVaultName
+    location: appCommon.location
+    environmentId: appCommon.environmentId
+    registryName: appCommon.registryName
+    registryLoginServer: appCommon.registryLoginServer
+    keyVaultName: appCommon.keyVaultName
+    keyVaultUri: appCommon.keyVaultUri
+    identityId: clientIdentity.id
+    identityPrincipalId: clientIdentity.properties.principalId
     image: clientImage
     port: 3000
-    appSettings: [
+    keyVaultSecrets: ['auth-secret', 'entra-client-secret']
+    env: [
       { name: 'NODE_ENV', value: 'production' }
       { name: 'AUTH_URL', value: urls.client }
       { name: 'NEXTAUTH_URL', value: urls.client }
       { name: 'AUTH_TRUST_HOST', value: 'true' }
-      { name: 'AUTH_SECRET', value: kvRef(keyVaultName, 'auth-secret') }
-      { name: 'NEXTAUTH_SECRET', value: kvRef(keyVaultName, 'auth-secret') }
+      { name: 'AUTH_SECRET', secretRef: 'auth-secret' }
+      { name: 'NEXTAUTH_SECRET', secretRef: 'auth-secret' }
       { name: 'AUTH_MICROSOFT_ENTRA_ID_ID', value: entraClientId }
-      { name: 'AUTH_MICROSOFT_ENTRA_ID_SECRET', value: kvRef(keyVaultName, 'entra-client-secret') }
+      { name: 'AUTH_MICROSOFT_ENTRA_ID_SECRET', secretRef: 'entra-client-secret' }
       { name: 'AUTH_MICROSOFT_ENTRA_ID_TENANT_ID', value: entraTenantId }
       // Also inlined into the browser bundle at image build time.
       { name: 'NEXT_PUBLIC_API_URL', value: urls.backend }
@@ -345,36 +367,48 @@ module client 'modules/webapp.bicep' = if (deployApps) {
   }
 }
 
-module backend 'modules/webapp.bicep' = if (deployApps) {
+module backend 'modules/containerapp.bicep' = if (deployApps) {
   name: 'app-backend-${environmentName}'
   params: {
     name: names.backend
-    location: webCommon.location
-    planId: webCommon.planId
-    integrationSubnetId: webCommon.integrationSubnetId
-    privateEndpointSubnetId: webCommon.privateEndpointSubnetId
-    sitesZoneId: webCommon.sitesZoneId
-    registryName: webCommon.registryName
-    keyVaultName: webCommon.keyVaultName
+    location: appCommon.location
+    environmentId: appCommon.environmentId
+    registryName: appCommon.registryName
+    registryLoginServer: appCommon.registryLoginServer
+    keyVaultName: appCommon.keyVaultName
+    keyVaultUri: appCommon.keyVaultUri
+    identityId: backendIdentity.id
+    identityPrincipalId: backendIdentity.properties.principalId
     image: backendImage
     port: 4000
-    appSettings: concat(
+    keyVaultSecrets: concat(
+      [
+        'database-url'
+        'redis-url'
+        'jwt-access-secret'
+        'jwt-refresh-secret'
+        'datasource-encryption-key'
+        'serving-api-token'
+      ],
+      empty(smtpPassword) ? [] : ['smtp-password']
+    )
+    env: concat(
       [
         { name: 'NODE_ENV', value: 'production' }
         { name: 'SERVER_PORT', value: '4000' }
-        { name: 'DATABASE_URL', value: kvRef(keyVaultName, 'database-url') }
-        { name: 'REDIS_URL', value: kvRef(keyVaultName, 'redis-url') }
-        { name: 'JWT_ACCESS_SECRET', value: kvRef(keyVaultName, 'jwt-access-secret') }
-        { name: 'JWT_REFRESH_SECRET', value: kvRef(keyVaultName, 'jwt-refresh-secret') }
+        { name: 'DATABASE_URL', secretRef: 'database-url' }
+        { name: 'REDIS_URL', secretRef: 'redis-url' }
+        { name: 'JWT_ACCESS_SECRET', secretRef: 'jwt-access-secret' }
+        { name: 'JWT_REFRESH_SECRET', secretRef: 'jwt-refresh-secret' }
         { name: 'JWT_ACCESS_EXPIRES', value: '30m' }
-        { name: 'DATASOURCE_ENCRYPTION_KEY', value: kvRef(keyVaultName, 'datasource-encryption-key') }
-        { name: 'SERVING_API_TOKEN', value: kvRef(keyVaultName, 'serving-api-token') }
+        { name: 'DATASOURCE_ENCRYPTION_KEY', secretRef: 'datasource-encryption-key' }
+        { name: 'SERVING_API_TOKEN', secretRef: 'serving-api-token' }
         { name: 'CORS_ORIGINS', value: urls.client }
         { name: 'CLIENT_URL', value: urls.client }
         { name: 'CLIENT_APP_URL', value: urls.client }
         { name: 'PYTHON_API_URL', value: urls.python }
         { name: 'SERVING_API_URL', value: urls.serving }
-        // Trainer executions call back through the backend's private endpoint.
+        // Trainer executions run in the same environment and call back here.
         { name: 'INTERNAL_API_BASE', value: urls.backend }
         { name: 'SMTP_HOST', value: smtpHost }
         { name: 'SMTP_PORT', value: smtpPort }
@@ -388,31 +422,38 @@ module backend 'modules/webapp.bicep' = if (deployApps) {
         // No host to share on ACA: nothing to reserve for the OS or databases.
         { name: 'CONTAINER_HOST_RESERVE_CPUS', value: '0' }
         { name: 'CONTAINER_HOST_RESERVE_MEMORY_BYTES', value: '0' }
+        // The only identity attached is user-assigned, so the token request
+        // must name it (aca-jobs-engine.ts).
+        { name: 'AZURE_CLIENT_ID', value: backendIdentity.properties.clientId }
       ],
-      empty(smtpPassword) ? [] : [{ name: 'SMTP_PASSWORD', value: kvRef(keyVaultName, 'smtp-password') }]
+      empty(smtpPassword) ? [] : [{ name: 'SMTP_PASSWORD', secretRef: 'smtp-password' }]
     )
   }
   dependsOn: [data]
 }
 
-module python 'modules/webapp.bicep' = if (deployApps) {
+module python 'modules/containerapp.bicep' = if (deployApps) {
   name: 'app-python-${environmentName}'
   params: {
     name: names.python
-    location: webCommon.location
-    planId: webCommon.planId
-    integrationSubnetId: webCommon.integrationSubnetId
-    privateEndpointSubnetId: webCommon.privateEndpointSubnetId
-    sitesZoneId: webCommon.sitesZoneId
-    registryName: webCommon.registryName
-    keyVaultName: webCommon.keyVaultName
+    location: appCommon.location
+    environmentId: appCommon.environmentId
+    registryName: appCommon.registryName
+    registryLoginServer: appCommon.registryLoginServer
+    keyVaultName: appCommon.keyVaultName
+    keyVaultUri: appCommon.keyVaultUri
+    identityId: pythonIdentity.id
+    identityPrincipalId: pythonIdentity.properties.principalId
     image: pythonImage
     port: 8000
-    userAssignedIdentityId: pythonIdentity.id
-    appSettings: [
+    // Data processing: the largest share of what the B2 plan gave all four.
+    cpu: '1.0'
+    memory: '2Gi'
+    keyVaultSecrets: ['pi-sys-pass']
+    env: [
       { name: 'PORT', value: '8000' }
       { name: 'SYS_USER', value: piSysUser }
-      { name: 'SYS_PASS', value: kvRef(keyVaultName, 'pi-sys-pass') }
+      { name: 'SYS_PASS', secretRef: 'pi-sys-pass' }
       { name: 'PI_NAME', value: piName }
       { name: 'PI_API_SERVER', value: piApiServer }
       { name: 'STORAGE_BACKEND', value: 'azure' }
@@ -424,33 +465,35 @@ module python 'modules/webapp.bicep' = if (deployApps) {
   }
 }
 
-module serving 'modules/webapp.bicep' = if (deployApps) {
+module serving 'modules/containerapp.bicep' = if (deployApps) {
   name: 'app-serving-${environmentName}'
   params: {
     name: names.serving
-    location: webCommon.location
-    planId: webCommon.planId
-    integrationSubnetId: webCommon.integrationSubnetId
-    privateEndpointSubnetId: webCommon.privateEndpointSubnetId
-    sitesZoneId: webCommon.sitesZoneId
-    registryName: webCommon.registryName
-    keyVaultName: webCommon.keyVaultName
+    location: appCommon.location
+    environmentId: appCommon.environmentId
+    registryName: appCommon.registryName
+    registryLoginServer: appCommon.registryLoginServer
+    keyVaultName: appCommon.keyVaultName
+    keyVaultUri: appCommon.keyVaultUri
+    identityId: servingIdentity.id
+    identityPrincipalId: servingIdentity.properties.principalId
     image: servingImage
     port: 8100
-    appSettings: [
+    keyVaultSecrets: ['serving-api-token']
+    env: [
       { name: 'BACKEND_API_BASE', value: urls.backend }
-      { name: 'SERVING_API_TOKEN', value: kvRef(keyVaultName, 'serving-api-token') }
+      { name: 'SERVING_API_TOKEN', secretRef: 'serving-api-token' }
     ]
   }
 }
 
 // The backend starts, reads and stops trainer executions. Scoped to that one
 // job, not the resource group.
-resource backendRunsJobs 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (deployApps) {
+resource backendRunsJobs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: trainerJob
-  name: guid(trainerJob.id, names.backend, roles.contributor)
+  name: guid(trainerJob.id, backendIdentity.id, roles.contributor)
   properties: {
-    principalId: backend.?outputs.principalId ?? ''
+    principalId: backendIdentity.properties.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.contributor)
   }
@@ -476,6 +519,8 @@ output appNames object = {
   serving: names.serving
 }
 output urls object = urls
+output containerAppsDomain string = jobs.outputs.defaultDomain
+output containerAppsStaticIp string = jobs.outputs.staticIp
 output appsDeployed bool = deployApps
 output registryLoginServer string = registry.outputs.loginServer
 output trainerJobName string = jobs.outputs.trainerJobName

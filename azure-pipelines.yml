@@ -27,9 +27,6 @@ variables:
     value: chem-repco-sc-aas
   - name: isPullRequest
     value: $[eq(variables['Build.Reason'], 'PullRequest')]
-  # Inlined into the browser bundle when the client image is built.
-  - name: backendUrl
-    value: https://app-softsensor-backend.azurewebsites.net
 
 stages:
   - stage: CI
@@ -45,8 +42,35 @@ stages:
           name: client
           repository: soft-sensor-client
           dockerfile: apps/client/Dockerfile
-          buildArgs: --build-arg NEXT_PUBLIC_API_URL=$(backendUrl)
+          buildArgs: --build-arg NEXT_PUBLIC_API_URL=$(BACKEND_URL)
           serviceConnection: $(azureServiceConnection)
+          # NEXT_PUBLIC_API_URL is inlined into the browser bundle, so the
+          # backend's address (app name + Container Apps environment domain)
+          # must be known here. Infra runs first, so the environment exists.
+          preSteps:
+            - task: AzureCLI@2
+              displayName: Resolve backend URL
+              inputs:
+                azureSubscription: $(azureServiceConnection)
+                scriptType: bash
+                scriptLocation: inlineScript
+                inlineScript: |
+                  set -euo pipefail
+                  az extension add --name containerapp --upgrade --only-show-errors
+                  domain=$(az containerapp env show -g "$(RESOURCE_GROUP)" -n cae-softsensor \
+                    --query properties.defaultDomain -o tsv 2>/dev/null || true)
+                  if [[ -z "$domain" ]]; then
+                    if [[ "$(isPullRequest)" == "True" ]]; then
+                      echo "##vso[task.logissue type=warning]Container Apps environment not found; PR build uses a placeholder backend URL."
+                      domain=placeholder.invalid
+                    else
+                      echo "##vso[task.logissue type=error]Container Apps environment cae-softsensor not found in $(RESOURCE_GROUP)."
+                      exit 1
+                    fi
+                  fi
+                  url="https://app-softsensor-backend.$domain"
+                  echo "NEXT_PUBLIC_API_URL=$url"
+                  echo "##vso[task.setvariable variable=BACKEND_URL]$url"
       - template: .azure-pipelines/templates/image.yml
         parameters:
           name: backend
