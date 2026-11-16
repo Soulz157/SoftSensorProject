@@ -31,7 +31,7 @@ net_scope="/subscriptions/$sub_id/resourceGroups/$NETWORK_RG"
 ACR_PULL=7f951dda-4ed3-4680-a7ca-43fe172d538d
 KV_SECRETS_USER=4633458b-17de-408a-b874-0445c86b69e6
 BLOB_DATA_OWNER=b7e6dc6d-f1e8-4753-8033-0f276bb0955b
-CONTRIBUTOR=b24988ac-6180-42a0-9ab5-ab3b4a3bbb0b
+CONTRIBUTOR=b24988ac-6180-42a0-ab88-20f7382dd24c
 ALLOWED="$ACR_PULL, $KV_SECRETS_USER, $BLOB_DATA_OWNER, $CONTRIBUTOR"
 
 assign() { # principal role scope [condition]
