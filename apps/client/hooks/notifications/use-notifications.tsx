@@ -10,9 +10,9 @@ import {
   MAX_TOASTS,
   NOTIFICATION_TOASTER_ID,
   newToastEvents,
-  notificationEventDetail,
   notificationToastTitle,
 } from '@/lib/notification-toast'
+import { rowSummary } from '@/lib/notification-row'
 import type { NotificationEventItem } from '@/types'
 
 const FALLBACK_POLL_MS = 300_000 // matches NOTIFY_EVAL_INTERVAL_MS's own default.
@@ -166,7 +166,7 @@ export function useNotifications() {
       notify(notificationToastTitle(item), {
         id: `notification-${item.id}`,
         toasterId: NOTIFICATION_TOASTER_ID,
-        description: notificationEventDetail(item),
+        description: rowSummary(item),
         action: {
           // Icon only, to keep the toast short; the name stays for screen
           // readers.

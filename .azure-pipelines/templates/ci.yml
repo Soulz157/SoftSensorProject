@@ -34,7 +34,6 @@ jobs:
     variables:
       SYS_USER: ci
       SYS_PASS: ci
-      PI_NAME: ci
     steps:
       - task: UsePythonVersion@0
         inputs:

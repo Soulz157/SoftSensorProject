@@ -128,10 +128,14 @@ model User {
   notificationReadMarker NotificationReadMarker?
   notificationUserMutes  NotificationUserMute[]
   notificationDismissals NotificationDismissal[]
+  healthAcks             ModelHealthAck[]
+  healthNotes            ModelHealthNote[]
+  healthShelves          ModelHealthShelve[]
+  maintenanceWindows     PlantMaintenanceWindow[]
 
   /// Subscription-expiry notices. Email is on by default; the user opts out
   /// in Settings. Governs email only — the in-app notice is always created.
-  subscriptionEmailOptIn Boolean              @default(true)
+  subscriptionEmailOptIn Boolean            @default(true)
   userNotifications      UserNotification[]
 }
 
@@ -194,8 +198,9 @@ model WorkspacePlant {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  nodes     Nodes[]
+  workspace          Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  nodes              Nodes[]
+  maintenanceWindows PlantMaintenanceWindow[]
 
   @@index([workspaceId])
 }
@@ -260,6 +265,9 @@ model Model {
   alertStates           ModelAlertState[]
   notificationEvents    NotificationEvent[]
   notificationUserMutes NotificationUserMute[]
+  healthAcks            ModelHealthAck[]
+  healthNotes           ModelHealthNote[]
+  healthShelves         ModelHealthShelve[]
 
   @@unique([workspaceId, name])
   @@index([workspaceId])
@@ -267,16 +275,16 @@ model Model {
 }
 
 model Plan {
-  id             String @id @default(uuid())
-  name           String @unique
-  maxWorkspaces  Int    @default(1)
+  id                     String @id @default(uuid())
+  name                   String @unique
+  maxWorkspaces          Int    @default(1)
   /// MODEL-SERVE-040. Per-workspace quota for workspaces this plan's
   /// subscriber owns; null = no limit. A Workspace.maxModels / maxMembers an
   /// admin set overrides it.
   maxModelsPerWorkspace  Int?
   maxMembersPerWorkspace Int?
-  price          Float?
-  durationMonths Int    @default(1)
+  price                  Float?
+  durationMonths         Int    @default(1)
 
   subscriptions Subscription[]
 
@@ -1832,8 +1840,8 @@ model InferenceWindow {
   /// Same contract MODEL-SERVE-002's /predict and MODEL-SERVE-003's batch
   /// input already use, so the container applies the identical
   /// `to_model_ready` and the three paths cannot disagree.
-  inputKey      String?
-  inputChecksum String?
+  inputKey        String?
+  inputChecksum   String?
   /// MODEL-SERVE-043. A sequence model's (lstm/gru) lead-in: the
   /// `sequence_length - 1` Good rows BEFORE windowStart, in their own
   /// context.parquet beside input.parquet. Null for every other algorithm,
@@ -2706,4 +2714,83 @@ model PiWriteValue {
   itemError String?
 
   @@unique([batchId, timestamp])
+}
+
+/// MODEL-HEALTH-V2. "Someone is on it" for one monitoring episode. Keyed by
+/// the NotificationEvent that opened the episode (the Health timeline's
+/// episode id). While `closedAt` is null the evaluator's rule B applies: a
+/// repeat at the same or a better level is not sent again; a worse level,
+/// a new reason and the recovery are. Closed when the model recovers.
+model ModelHealthAck {
+  id             String               @id @default(uuid())
+  modelId        String
+  model          Model                @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  episodeEventId String               @unique
+  userId         String
+  user           User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The level last told to channels — raised when a worse alert is sent,
+  /// so a repeat at that new level stays quiet too.
+  severity       NotificationSeverity
+  reason         String?
+  createdAt      DateTime             @default(now())
+  closedAt       DateTime?
+
+  @@index([modelId, closedAt])
+}
+
+/// MODEL-HEALTH-V2. "What we did" on an episode, visible to every reader of
+/// the model.
+model ModelHealthNote {
+  id             String   @id @default(uuid())
+  modelId        String
+  model          Model    @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  episodeEventId String
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  body           String
+  createdAt      DateTime @default(now())
+
+  @@index([modelId, createdAt])
+  @@index([episodeEventId])
+}
+
+/// MODEL-HEALTH-V2. A known issue silenced until `endsAt` (at most 7 days).
+/// `scope` CATEGORY silences only alerts of `category`; ALL silences every
+/// alert of the model. The timeline keeps recording either way. `endedAt`
+/// is set when it expires, is lifted early, or the model recovers.
+model ModelHealthShelve {
+  id        String    @id @default(uuid())
+  modelId   String
+  model     Model     @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason    String
+  scope     String
+  category  String?
+  createdAt DateTime  @default(now())
+  endsAt    DateTime
+  endedAt   DateTime?
+  endReason String?
+
+  @@index([modelId, endedAt])
+  @@index([endsAt])
+}
+
+/// MODEL-HEALTH-V2. A planned shutdown of one plant: no Teams, e-mail or
+/// bell alerts for any model deployed on it between `startsAt` and
+/// `endsAt`. Lifted early by setting `endedAt`.
+model PlantMaintenanceWindow {
+  id        String         @id @default(uuid())
+  plantId   String
+  plant     WorkspacePlant @relation(fields: [plantId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason    String
+  startsAt  DateTime
+  endsAt    DateTime
+  endedAt   DateTime?
+  createdAt DateTime       @default(now())
+
+  @@index([plantId, endsAt])
+  @@index([endsAt])
 }

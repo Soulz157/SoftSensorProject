@@ -263,7 +263,7 @@ describe('workspace digest (MODEL-SERVE-031)', () => {
     );
     expect(msg.bodyText).not.toContain('PSI');
     expect(msg.bodyText).toContain(
-      'Changed this check: TS-101 warning -> alert',
+      'Changed this check: TS-101 is critical (was warning)',
     );
     expect(msg.bodyText).toContain('Timestamp: 7 Oct 2026 09:15 UTC');
   });
@@ -288,7 +288,8 @@ describe('workspace digest (MODEL-SERVE-031)', () => {
     expect(card).toContain('"type":"ColumnSet"');
     expect(card).toContain('"color":"Attention"');
     expect(card).toContain('"color":"Warning"');
-    expect(card).toContain('24.0 CRIT');
+    // Option A: a graded number is its band dot + value in Teams.
+    expect(card).toContain('🔴 24.0');
   });
 
   it('links every digest row to its own model page in all three renderings', () => {
@@ -398,7 +399,32 @@ describe('workspace digest (MODEL-SERVE-031)', () => {
       'OoR %',
       'SD ratio',
     ]);
-    expect(texts(1).slice(1, 4)).toEqual(['ALERT', '2d 3h', 'Drift']);
+    expect(texts(1).slice(1, 4)).toEqual(['🔴 ALERT', '2d 3h', '📈 Drift']);
+  });
+
+  it('single-event Teams card: tone emoji on the title, icon facts, the hint', () => {
+    const one = buildNotificationMessage({
+      modelId: 'm1',
+      modelName: 'TS-101',
+      workspaceName: 'ROC',
+      axis: 'MONITORING',
+      title: 'TS-101 is critical',
+      detail: 'warning -> alert (Input outside training range)',
+      severity: 'CRITICAL',
+      at: new Date('2026-11-11T01:10:00Z'),
+      tone: 'critical',
+      hint: 'Predictions may be unreliable — check the input tags.',
+    });
+    const card = JSON.stringify(renderTeamsCard(one));
+    expect(card).toContain('"text":"🔴 TS-101 is critical"');
+    expect(card).toContain('"title":"🏭 Workspace","value":"ROC"');
+    expect(card).toContain(
+      '"title":"🔀 What changed","value":"warning → alert (Input outside training range)"',
+    );
+    expect(card).toContain('"title":"👉 Next"');
+    expect(card).toContain('"title":"🕒 Time","value":"11 Nov 2026 01:10 UTC"');
+    // The stored title itself stays plain — the bell reads it.
+    expect(one.title).toBe('TS-101 is critical');
   });
 
   it('still renders a legacy payload that has no digest field', () => {

@@ -247,7 +247,7 @@ export function shortReason(reason: string | null): string {
 
 /** The persisted deploy-aware word wins; the raw health status is only the
  *  fallback for a row that has none. 'normal' is never a problem row. */
-function statusWord(
+export function statusWord(
   status: string,
   persisted: string | null,
 ): DigestStatusWord | null {

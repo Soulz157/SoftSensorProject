@@ -22,6 +22,7 @@ import { AddPlanDialog } from './components/plant-dialog'
 import { AddEquipmentDialog } from './components/add-equipment-dialog'
 import { cn } from '@/lib/utils'
 import { usePlantsController } from '@/hooks/plants/use-plant-controller'
+import { PlantMaintenanceButton } from './components/plant-maintenance-button'
 
 // Binary equipment status through THE one rule (MODEL-SERVE-024-D02): red
 // Abnormal only for an alerting node or one carrying an abnormal model;
@@ -137,16 +138,18 @@ interface PlantsPageProps {
   }>
   searchParams: Promise<{
     nodeId?: string
+    planId?: string
   }>
 }
 
 export default function PlantsPage({ params, searchParams }: PlantsPageProps) {
   const { id } = use(params)
-  const { nodeId: equipmentId } = use(searchParams)
+  const { nodeId: equipmentId, planId } = use(searchParams)
 
   const { state, data, setters, handlers } = usePlantsController(
     id,
     equipmentId ?? null,
+    planId ?? null,
   )
 
   const panelRef = useRef<HTMLDivElement>(null)
@@ -279,6 +282,12 @@ export default function PlantsPage({ params, searchParams }: PlantsPageProps) {
               Data Management
             </Link>
           </Button>
+          {state.viewMode === 'equipment' && data.selectedPlan && (
+            <PlantMaintenanceButton
+              plantId={data.selectedPlan.id}
+              plantName={data.selectedPlan.name}
+            />
+          )}
           <Button
             size="sm"
             variant="outline"

@@ -18,11 +18,12 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import {
-  NOTIFICATION_SEVERITY_CLASS,
   NOTIFICATION_SEVERITY_LABEL,
+  notificationDotClass,
 } from '@/lib/notification-severity-style'
 import { notificationEventHref } from '@/lib/notification-event-link'
 import {
+  handledLabel,
   rowFields,
   rowSummary,
   rowTimestamp,
@@ -32,6 +33,8 @@ import type { NotificationEventItem } from '@/types'
 
 interface Props {
   item: NotificationEventItem
+  /** In the "Needs attention" section — also shows the hint collapsed. */
+  needsAttention?: boolean
   onDismiss: (item: NotificationEventItem) => void
   onMute: (modelId: string) => void
 }
@@ -47,7 +50,12 @@ interface Props {
  * unreachable by keyboard in a menu). The toggle keeps the menu open, like
  * Remove does, so reading a row never closes the bell.
  */
-export function NotificationRow({ item, onDismiss, onMute }: Props) {
+export function NotificationRow({
+  item,
+  needsAttention = false,
+  onDismiss,
+  onMute,
+}: Props) {
   const [expanded, setExpanded] = useState(false)
   const panelId = `notification-${item.id}`
   const title = rowTitle(item)
@@ -73,23 +81,27 @@ export function NotificationRow({ item, onDismiss, onMute }: Props) {
             }}
             className="flex w-full min-w-0 cursor-pointer flex-col items-start gap-1 p-3"
           >
-            <span className="flex w-full items-start gap-1.5">
-              {item.unread && (
-                <span
-                  className="mt-1.5 size-2 shrink-0 rounded-full bg-primary"
-                  aria-label="unread"
-                />
-              )}
-              <span className="line-clamp-2 min-w-0 flex-1 break-words text-sm font-medium">
-                {title}
+            <span className="flex w-full items-start gap-2">
+              {/* Status dot (§5) — the headline already says the level in
+                  words, so the old severity chip would only repeat it. */}
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'mt-1.5 size-2 shrink-0 rounded-full',
+                  notificationDotClass(item),
+                )}
+              />
+              <span className="sr-only">
+                {NOTIFICATION_SEVERITY_LABEL[item.severity]}
               </span>
+              {item.unread && <span className="sr-only">unread</span>}
               <span
                 className={cn(
-                  'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium',
-                  NOTIFICATION_SEVERITY_CLASS[item.severity],
+                  'line-clamp-2 min-w-0 flex-1 break-words text-sm',
+                  item.unread ? 'font-semibold' : 'font-medium',
                 )}
               >
-                {NOTIFICATION_SEVERITY_LABEL[item.severity]}
+                {title}
               </span>
               <ChevronDown
                 aria-hidden="true"
@@ -99,16 +111,38 @@ export function NotificationRow({ item, onDismiss, onMute }: Props) {
                 )}
               />
             </span>
+            {item.handled && (
+              <span className="pl-4">
+                <span
+                  className={cn(
+                    'inline-flex items-center rounded-full border px-1.5 text-[10px] font-medium',
+                    item.handled.kind === 'ack'
+                      ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
+                      : 'border-purple-500/40 text-purple-700 dark:text-purple-300',
+                  )}
+                >
+                  {handledLabel(item.handled)}
+                </span>
+              </span>
+            )}
             {!expanded && (
-              <span className="flex w-full min-w-0 items-baseline gap-1 text-xs text-muted-foreground">
+              <span className="flex w-full min-w-0 items-baseline gap-1 pl-4 text-xs text-muted-foreground">
                 <span className="truncate">{rowSummary(item)}</span>
                 <span className="shrink-0">· {relative}</span>
+              </span>
+            )}
+            {!expanded && needsAttention && item.hint && (
+              <span className="pl-4 text-xs text-foreground/80">
+                {item.hint}
               </span>
             )}
           </DropdownMenuItem>
 
           {expanded && (
-            <div id={panelId} className="space-y-2 px-3 pb-3 text-xs">
+            <div id={panelId} className="space-y-2 px-3 pb-3 pl-7 text-xs">
+              {item.hint && (
+                <p className="font-medium text-foreground">{item.hint}</p>
+              )}
               <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
                 {rowFields(item).map(field => (
                   <div key={field.label} className="contents">

@@ -439,7 +439,24 @@ export class ModelAuthorizedService {
     if (userRole !== 'ADMIN') {
       await this.assertCanEdit(existing.workspaceId, userId);
     }
-    await this.prisma.model.delete({ where: { id: modelId } });
+    // `focusModelIds` is a plain id array (no FK), so drop the model from
+    // every channel in the same transaction — a stale id would make the
+    // channel's next save fail validation.
+    const channels = await this.prisma.notificationChannel.findMany({
+      where: { focusModelIds: { has: modelId } },
+      select: { id: true, focusModelIds: true },
+    });
+    await this.prisma.$transaction([
+      ...channels.map((c) =>
+        this.prisma.notificationChannel.update({
+          where: { id: c.id },
+          data: {
+            focusModelIds: c.focusModelIds.filter((id) => id !== modelId),
+          },
+        }),
+      ),
+      this.prisma.model.delete({ where: { id: modelId } }),
+    ]);
     return {
       statusCode: 200,
       message: 'Model deleted',

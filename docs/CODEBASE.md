@@ -569,12 +569,17 @@ Canonical: `apps/client/hooks/admin/use-activity.ts` + `apps/client/app/admin/ac
 
 ```ts
 interface NavbarProps {
-  onCreateWorkspace?: () => void
   onMenuClick?: () => void
 }
 ```
 
 Shows skeleton on `status === 'loading'`. Shows user initials + dropdown when authenticated.
+
+**Global search (⌘K / Ctrl+K).** `components/layout/navbar/components/navbar-search.tsx` is a `CommandDialog` palette over workspaces, plants, equipment and models. `Navbar` owns the `open` state, so the trigger button, the mobile search icon and the hotkey all open the same palette.
+
+- No search endpoint. `useAlerts().searchSources` reuses the workspaces, plant/equipment hierarchy and models the navbar already loads — do not add a second fan-out.
+- Indexing and ranking are pure, in `lib/global-search.ts` (`buildSearchIndex`, `searchIndex`); tests in `lib/global-search.test.ts`. `CommandDialog` must wrap `<Command shouldFilter={false}>` because filtering is done there, not by cmdk.
+- Result links: workspace → `/plants/{wsId}`, plant → `/plants/{wsId}?planId={plantId}`, equipment → `/plants/{wsId}?nodeId={nodeId}`, model → `/models/{id}`. `usePlantsController(workspaceId, nodeId?, planId?)` applies a `?nodeId` / `?planId` deep link once per distinct link (keyed, not a boolean), because navigating between links on the same `/plants/[id]` page does not remount it.
 
 ### `sidebar.tsx`
 
@@ -637,22 +642,22 @@ packages/prisma/
 
 ### Models
 
-| Model                | Purpose                                                                                                    |
-| -------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `User`               | Core user — email, password (argon2), firstName, lastName, company, role (`USER\|ADMIN`)                   |
-| `Account`            | OAuth provider links — `@@unique([provider, providerAccountId])`                                           |
-| `Workspace`          | User workspace — name, icon, color, owner. Has nodes, models, edges, plans, members                        |
-| `WorkspacePlan`      | Sub-floor/zone within a canvas workspace. Nodes belong to a plan. **Not** a subscription plan              |
-| `Nodes`              | Canvas node — `data: Json` (`NodeData` shape: `{name,type,status,icon?,x,y}`). Belongs to workspace + plan |
+| Model                | Purpose                                                                                                                                                                                                                                            |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `User`               | Core user — email, password (argon2), firstName, lastName, company, role (`USER\|ADMIN`)                                                                                                                                                           |
+| `Account`            | OAuth provider links — `@@unique([provider, providerAccountId])`                                                                                                                                                                                   |
+| `Workspace`          | User workspace — name, icon, color, owner. Has nodes, models, edges, plans, members                                                                                                                                                                |
+| `WorkspacePlan`      | Sub-floor/zone within a canvas workspace. Nodes belong to a plan. **Not** a subscription plan                                                                                                                                                      |
+| `Nodes`              | Canvas node — `data: Json` (`NodeData` shape: `{name,type,status,icon?,x,y}`). Belongs to workspace + plan                                                                                                                                         |
 | `WorkspaceMember`    | Workspace membership — role `OWNER\|STAFF\|VIEWER`, `permissions WorkspacePermission[]` (VIEWER-only read grants `MONITORING_VIEW\|NOTIFICATIONS_VIEW`, rule in `apps/backend/src/lib/workspace-permission.ts`). `@@unique([workspaceId, userId])` |
-| `Model`              | ML model attached to a workspace/node. `data: Json?`                                                       |
-| `Edge`               | Canvas edge between nodes. `@@unique([workspaceId, sourceId, targetId, sourceHandle, targetHandle])`       |
-| `Plan`               | Subscription tier — name, maxWorkspaces, price, durationMonths. **Not** a workspace plan                   |
-| `Subscription`       | User subscription — links User + Plan, status `ACTIVE\|EXPIRED\|CANCELED\|TRIALING`                        |
-| `PasswordResetToken` | One-time reset token — hashed, `expiresAt`, cascades on user delete                                        |
-| `RefreshToken`       | Auth refresh token — opaque hex, `revokedAt`, cascades on user delete                                      |
-| `AuthLog`            | Login/logout audit — action `LOGIN\|LOGOUT`, IP, userAgent                                                 |
-| `WorkspaceLog`       | Workspace CRUD audit — action enum covers CREATED/UPDATED/DELETED/MODEL*\*/NODE*\*                         |
+| `Model`              | ML model attached to a workspace/node. `data: Json?`                                                                                                                                                                                               |
+| `Edge`               | Canvas edge between nodes. `@@unique([workspaceId, sourceId, targetId, sourceHandle, targetHandle])`                                                                                                                                               |
+| `Plan`               | Subscription tier — name, maxWorkspaces, price, durationMonths. **Not** a workspace plan                                                                                                                                                           |
+| `Subscription`       | User subscription — links User + Plan, status `ACTIVE\|EXPIRED\|CANCELED\|TRIALING`                                                                                                                                                                |
+| `PasswordResetToken` | One-time reset token — hashed, `expiresAt`, cascades on user delete                                                                                                                                                                                |
+| `RefreshToken`       | Auth refresh token — opaque hex, `revokedAt`, cascades on user delete                                                                                                                                                                              |
+| `AuthLog`            | Login/logout audit — action `LOGIN\|LOGOUT`, IP, userAgent                                                                                                                                                                                         |
+| `WorkspaceLog`       | Workspace CRUD audit — action enum covers CREATED/UPDATED/DELETED/MODEL*\*/NODE*\*                                                                                                                                                                 |
 
 ### Workflow
 

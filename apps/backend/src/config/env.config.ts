@@ -351,6 +351,10 @@ export const env = {
     process.env.NOTIFY_DELIVERY_MAX_ATTEMPTS ?? 5,
   ),
   NOTIFY_SEND_TIMEOUT_MS: Number(process.env.NOTIFY_SEND_TIMEOUT_MS ?? 10_000),
+  // Daily summary (Teams / e-mail): the plant-local hour (Bangkok, +07:00 —
+  // lib/plant-time.ts) after which each subscribed channel gets its one
+  // summary of the last 24 h. `< 0` disables the sweep.
+  NOTIFY_DAILY_SUMMARY_HOUR: Number(process.env.NOTIFY_DAILY_SUMMARY_HOUR ?? 8),
 
   // The link a notification points at (models/[id]) — the first env var this
   // codebase has needed for "where does the frontend live", since every

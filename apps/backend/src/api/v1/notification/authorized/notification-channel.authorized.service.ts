@@ -66,10 +66,16 @@ export class NotificationChannelAuthorizedService {
    * their own workspace's notifications). A VIEWER stays out by default —
    * channel rows name recipients and targets — unless an OWNER granted them
    * NOTIFICATIONS_VIEW (user's call, 2026-10-07: the grant is that explicit
-   * opt-in). Every MUTATING route keeps `assertIsOwner`. Same
-   * not-special-casing-ADMIN convention as `assertIsOwner` above.
+   * opt-in). A global ADMIN may READ too (user's call, 2026-11-11: admins
+   * support every workspace, and the Teams URL is never returned anyway).
+   * Every MUTATING route keeps `assertIsOwner`, which still does NOT admit
+   * ADMIN — read-only for them, on purpose.
    */
-  private async assertCanView(workspaceId: string, userId: string) {
+  private async assertCanView(
+    workspaceId: string,
+    user: Pick<Auth.UserPayload, 'id' | 'role'>,
+  ) {
+    const userId = user.id;
     const workspace = await this.prisma.workspace.findUnique({
       where: { id: workspaceId },
       select: { ownerId: true },
@@ -81,7 +87,7 @@ export class NotificationChannelAuthorizedService {
         type: 'ERROR',
       });
     }
-    if (workspace.ownerId === userId) return;
+    if (workspace.ownerId === userId || user.role === 'ADMIN') return;
     const member = await this.prisma.workspaceMember.findUnique({
       where: { workspaceId_userId: { workspaceId, userId } },
       select: { role: true, permissions: true },
@@ -108,9 +114,13 @@ export class NotificationChannelAuthorizedService {
     const known = new Set(found.map((m) => m.id));
     const invalid = focusModelIds.filter((id) => !known.has(id));
     if (invalid.length > 0) {
+      // No ids (meaningless to a user) and no names: an unknown id is a
+      // deleted model, which has none, or another workspace's model, whose
+      // name this caller may not be allowed to see.
+      const n = invalid.length;
       throw new AppException({
         statusCode: 422,
-        message: `focusModelIds includes models that are not in this workspace: ${invalid.join(', ')}`,
+        message: `${n} selected model${n === 1 ? ' is' : 's are'} no longer in this workspace (deleted or moved). Reopen the channel, check Focus models, and save again.`,
         type: 'ERROR',
       });
     }
@@ -158,7 +168,7 @@ export class NotificationChannelAuthorizedService {
   }
 
   async listChannelsService(workspaceId: string, user: Auth.UserPayload) {
-    await this.assertCanView(workspaceId, user.id);
+    await this.assertCanView(workspaceId, user);
     const channels = await this.prisma.notificationChannel.findMany({
       where: { workspaceId },
       orderBy: { createdAt: 'asc' },
@@ -374,7 +384,7 @@ export class NotificationChannelAuthorizedService {
     page: number,
     limit: number,
   ) {
-    await this.assertCanView(workspaceId, user.id);
+    await this.assertCanView(workspaceId, user);
     const channel = await this.prisma.notificationChannel.findFirst({
       where: { id: channelId, workspaceId },
       select: { id: true },

@@ -81,7 +81,7 @@ from softsensor_scaling.constants import _tags_from_columns
 # and tag_columns()/status_column() moved to softsensor_scaling (imported
 # above) so apps/serving can use the same status-column conventions without
 # pulling in this module's `config.settings` import (which requires
-# SYS_USER/SYS_PASS/PI_NAME at import time). Re-imported here under their
+# SYS_USER/SYS_PASS at import time). Re-imported here under their
 # original names so every existing caller in this codebase is unchanged.
 
 #: Bumped when the physical frame layout changes in a way a reader must know

@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { format } from 'date-fns'
 import { Activity } from 'lucide-react'
 import type { AIModel } from '@/types'
@@ -30,6 +30,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { ChartZoomControls } from '@/components/charts/chart-zoom-controls'
 import { computeMetrics } from '@/lib/model-evaluation'
 import { MonitoringRangeBar } from './monitoring-range-bar'
+import { ModelHealthSection } from './model-health-section'
+import { rangeCovering } from '@/lib/model-health-timeline'
 import { ActualVsPredictChart } from './actual-vs-predict-chart'
 import {
   ResidualChart,
@@ -438,8 +440,24 @@ export function ModelMonitoringTab({
     setBrush({})
   }
 
+  // MODEL-HEALTH-TIMELINE. "Show on chart" from the Health section: the
+  // smallest range that still shows the episode, then scroll to the charts.
+  const chartsRef = useRef<HTMLDivElement>(null)
+  const showOnChart = (fromIso: string) => {
+    changeRange(rangeCovering(fromIso, Date.now()))
+    chartsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   return (
     <div className="flex flex-col gap-5">
+      <ModelHealthSection
+        modelId={model.id}
+        modelName={model.name}
+        refreshKey={refreshKey}
+        onShowOnChart={showOnChart}
+      />
+
+      <div ref={chartsRef} className="scroll-mt-4" />
       <MonitoringRangeBar
         range={range}
         onRange={changeRange}

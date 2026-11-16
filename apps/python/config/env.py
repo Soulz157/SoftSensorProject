@@ -30,7 +30,6 @@ class Settings(BaseSettings):
     SYS_USER: str
     SYS_PASS: str
 
-    PI_NAME: str
     PI_API_SERVER: str = "https://scgc-piwebapi.scg.com/piwebapi/"
     CAL_TYPR: str = "Average"
     CAL_BASIS: str = "TimeWeighted"
@@ -41,7 +40,7 @@ class Settings(BaseSettings):
 
     # MinIO / S3 — dataset version artifacts (Parquet). Defaults match the local
     # `minio-local` container; production supplies real values via the env.
-    # Unlike SYS_USER / PI_NAME these are NOT required at import time, so a
+    # Unlike SYS_USER / SYS_PASS these are NOT required at import time, so a
     # machine with no object storage still imports and serves the PI endpoints.
     S3_ENDPOINT: str = "http://localhost:9000"
     S3_PUBLIC_ENDPOINT: str = "http://host.docker.internal:9000"
@@ -66,7 +65,7 @@ class Settings(BaseSettings):
         # Anchored to this file, not the cwd. The relative form ("../../.env",
         # ".env") only resolved when the process happened to start in
         # apps/python, so running from the repo root — or pytest from anywhere
-        # else — lost SYS_USER/SYS_PASS/PI_NAME and blew up at import. Same two
+        # else — lost SYS_USER/SYS_PASS and blew up at import. Same two
         # files, same precedence (root first, service-local overrides).
         env_file=(_REPO_ROOT / ".env", _SERVICE_ROOT / ".env"),
         env_file_encoding="utf-8",

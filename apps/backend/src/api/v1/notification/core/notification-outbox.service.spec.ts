@@ -1,7 +1,10 @@
+import { handlingMocks } from './notification-handling.test-helpers';
 import { NotificationOutboxService } from './notification-outbox.service';
 
 function buildTx(channels: unknown[], event: { id: string } = { id: 'evt-1' }) {
   return {
+    ...handlingMocks(),
+    model: { findUnique: jest.fn().mockResolvedValue({ nodes: null }) },
     notificationEvent: {
       upsert: jest.fn().mockResolvedValue(event),
     },
@@ -165,6 +168,32 @@ describe('NotificationOutboxService.enqueueInTx (MODEL-SERVE-022-T03/T07)', () =
     expect(upsertCall.create.fromStatus).toBe('warning');
     expect(upsertCall.create.toStatus).toBe('alert');
     expect(upsertCall.create.reason).toBe('SOURCE_UNREACHABLE');
+  });
+
+  it('MODEL-HEALTH-TIMELINE: keeps evidence on the event row, never on a delivery', async () => {
+    const tx = buildTx([{ id: 'ch-1', minSeverity: 'INFO' }]);
+    const outbox = new NotificationOutboxService({} as never);
+    const evidence = {
+      worstColumn: 'Flow-10',
+      maxOutOfRangePct: 12,
+      sdRatio: 2.4,
+      warnSd: 2,
+      criticalSd: 3,
+      frozenColumns: [],
+    };
+    await outbox.enqueueInTx(tx as never, { ...baseParams, evidence });
+    const upsertCalls = tx.notificationEvent.upsert.mock.calls as unknown[][];
+    const created = (upsertCalls[0][0] as { create: { payload: unknown } })
+      .create.payload as Record<string, unknown>;
+    expect(created.evidence).toEqual(evidence);
+    const deliveryCalls = tx.notificationDelivery.createMany.mock
+      .calls as unknown[][];
+    for (const call of deliveryCalls) {
+      const rows = (call[0] as { data: { payload: Record<string, unknown> }[] })
+        .data;
+      for (const row of rows)
+        expect(row.payload).not.toHaveProperty('evidence');
+    }
   });
 });
 

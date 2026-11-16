@@ -18,6 +18,9 @@ export const NOTIFICATION_EVENT_KINDS = [
   'ROLLED_BACK',
   'RETRAIN_SUCCEEDED',
   'RETRAIN_FAILED',
+  // Not a per-model event: subscribing a channel to it opts into the once-
+  // a-day summary table (NotificationDailySummaryService).
+  'DAILY_SUMMARY',
 ] as const;
 
 export type NotificationEventKind = (typeof NOTIFICATION_EVENT_KINDS)[number];
@@ -30,4 +33,5 @@ export const DEFAULT_ON_EVENT_KINDS: NotificationEventKind[] = [
   'SENSOR_FROZEN',
   'MONITORING_RECOVERED',
   'PREFLIGHT_FAILED',
+  'DAILY_SUMMARY',
 ];

@@ -203,6 +203,14 @@ Established pattern for node/model/alert status across the app. Use these combin
 | `alert`   | `bg-red-500/15`     | `text-red-500`     | AlertCircle   |
 | `offline` | `bg-zinc-500/15`    | `text-zinc-400`    | Power         |
 
+### Silenced alerts (purple) — MODEL-HEALTH-V2
+
+Purple (`border-purple-500/30 bg-purple-500/10 text-purple-700 dark:text-purple-300`) means **"known and silenced"**: a shelved alert or a plant maintenance window. It is never a severity — the status dot keeps its §5 colour (red / amber / zinc) beside it. The model page's existing purple "Data frozen" banner is the one other use; keep both as banners or chips with their own words, so the colour is never the only signal.
+
+- **Acknowledged** — emerald outline chip "Acknowledged by X". The problem is still red / amber; the chip only says someone owns it.
+- **Shelved / Plant maintenance** — purple outline chip with its end time; the Health card's ring turns purple.
+- The bell moves an acknowledged or silenced problem from _Needs attention_ to _Activity_ with the same chip, and only when Teams / e-mail would stay quiet about it too.
+
 ### Status badge pattern
 
 ```tsx
@@ -290,40 +298,40 @@ All from shadcn/ui (`components/ui/`). Do not edit generated files.
 
 ### Available components
 
-| Component    | File                | Notes                              |
-| ------------ | ------------------- | ---------------------------------- |
-| Accordion    | `accordion.tsx`     | Collapsible sections               |
-| Alert        | `alert.tsx`         | Variants: `default`, `destructive` |
-| AlertDialog  | `alert-dialog.tsx`  | Confirmation modals                |
-| Avatar       | `avatar.tsx`        | User/workspace avatars             |
-| Badge        | `badge.tsx`         | Status labels, tags                |
-| Breadcrumb   | `breadcrumb.tsx`    | Navigation trail                   |
-| Button       | `button.tsx`        | See variants below                 |
-| Calendar     | `calendar.tsx`      | Date picking                       |
-| Card         | `card.tsx`          | Primary content container          |
-| Chart        | `chart.tsx`         | Recharts wrapper                   |
-| Checkbox     | `checkbox.tsx`      | Boolean input                      |
-| Command      | `command.tsx`       | Command palette / search           |
-| Dialog       | `dialog.tsx`        | Modal dialogs                      |
-| DropdownMenu | `dropdown-menu.tsx` | Contextual menus                   |
-| Input        | `input.tsx`         | Text input                         |
-| Label        | `label.tsx`         | Form labels                        |
-| Popover      | `popover.tsx`       | Floating panels                    |
-| Progress     | `progress.tsx`      | Progress bar                       |
-| RadioGroup   | `radio-group.tsx`   | Radio inputs                       |
-| ScrollArea   | `scroll-area.tsx`   | Custom scrollbars                  |
-| Select       | `select.tsx`        | Dropdown select                    |
-| Separator    | `separator.tsx`     | Dividers                           |
-| Sheet        | `sheet.tsx`         | Side panel / drawer                |
-| Sidebar      | `sidebar.tsx`       | App sidebar                        |
-| Skeleton     | `skeleton.tsx`      | Loading placeholder                |
-| Slider       | `slider.tsx`        | Range input                        |
-| Sonner       | `sonner.tsx`        | Toast notifications                |
-| Switch       | `switch.tsx`        | Toggle                             |
-| Table        | `table.tsx`         | Data tables                        |
-| Tabs         | `tabs.tsx`          | Tab navigation                     |
-| Textarea     | `textarea.tsx`      | Multi-line input                   |
-| Tooltip      | `tooltip.tsx`       | Hover hints                        |
+| Component    | File                | Notes                                |
+| ------------ | ------------------- | ------------------------------------ |
+| Accordion    | `accordion.tsx`     | Collapsible sections                 |
+| Alert        | `alert.tsx`         | Variants: `default`, `destructive`   |
+| AlertDialog  | `alert-dialog.tsx`  | Confirmation modals                  |
+| Avatar       | `avatar.tsx`        | User/workspace avatars               |
+| Badge        | `badge.tsx`         | Status labels, tags                  |
+| Breadcrumb   | `breadcrumb.tsx`    | Navigation trail                     |
+| Button       | `button.tsx`        | See variants below                   |
+| Calendar     | `calendar.tsx`      | Date picking                         |
+| Card         | `card.tsx`          | Primary content container            |
+| Chart        | `chart.tsx`         | Recharts wrapper                     |
+| Checkbox     | `checkbox.tsx`      | Boolean input                        |
+| Command      | `command.tsx`       | Command palette / search (navbar ⌘K) |
+| Dialog       | `dialog.tsx`        | Modal dialogs                        |
+| DropdownMenu | `dropdown-menu.tsx` | Contextual menus                     |
+| Input        | `input.tsx`         | Text input                           |
+| Label        | `label.tsx`         | Form labels                          |
+| Popover      | `popover.tsx`       | Floating panels                      |
+| Progress     | `progress.tsx`      | Progress bar                         |
+| RadioGroup   | `radio-group.tsx`   | Radio inputs                         |
+| ScrollArea   | `scroll-area.tsx`   | Custom scrollbars                    |
+| Select       | `select.tsx`        | Dropdown select                      |
+| Separator    | `separator.tsx`     | Dividers                             |
+| Sheet        | `sheet.tsx`         | Side panel / drawer                  |
+| Sidebar      | `sidebar.tsx`       | App sidebar                          |
+| Skeleton     | `skeleton.tsx`      | Loading placeholder                  |
+| Slider       | `slider.tsx`        | Range input                          |
+| Sonner       | `sonner.tsx`        | Toast notifications                  |
+| Switch       | `switch.tsx`        | Toggle                               |
+| Table        | `table.tsx`         | Data tables                          |
+| Tabs         | `tabs.tsx`          | Tab navigation                       |
+| Textarea     | `textarea.tsx`      | Multi-line input                     |
+| Tooltip      | `tooltip.tsx`       | Hover hints                          |
 
 ### Button variants
 
@@ -360,9 +368,11 @@ toast.success('Workspace created')
 toast.error('Something went wrong')
 ```
 
-**New-notification toasts** (`hooks/notifications/use-notifications.ts`, pure rules in `lib/notification-toast.ts`): when the bell's poll sees a new **WARNING** (`toast.warning`) or **CRITICAL** (`toast.error`) event, it pops a toast titled `{model} · {event}` with the same detail line as the bell and an **Open** action to the model tab that explains it. INFO events (started, stopped, promoted, recovered) are bell-only. At most 3 per poll, then one "N more new notifications" summary. Events that existed when the page loaded never toast. A section that already shows its own error inline does not also toast (see §15).
+**New-notification toasts** (`hooks/notifications/use-notifications.ts`, pure rules in `lib/notification-toast.ts`): when the bell's poll sees a new **WARNING** (`toast.warning`) or **CRITICAL** (`toast.error`) event, it pops a toast titled with the event's plain **headline** ("TS-101 is critical") and the same "why" line as the bell and an **Open** action to the model tab that explains it. INFO events (started, stopped, promoted, recovered) are bell-only. At most 3 per poll, then one "N more new notifications" summary. Events that existed when the page loaded never toast. A section that already shows its own error inline does not also toast (see §15).
 
-**Bell history** (`navbar-notification.tsx`, one row per `notification-row.tsx`, wording from `lib/notification-row.ts`): a row is a feed line in the **same words as the e-mail / Teams alert** (MODEL-SERVE-039) — the alert's title, a severity chip (Critical / Warning / Info, the §5 status classes), and `detail · time ago` on one truncated line. Clicking the row opens it in place (the menu stays open; chevron rotates; `aria-expanded`) to the rest of the alert: **Workspace, Detail, Reason** (clamped to 2 lines, full text on hover), the alert's UTC time (`22 Oct 2026 01:29 UTC · 5 min ago`) and an **Open model** link to the tab that explains it. An event without the alert fields (an older payload) falls back to `{model} · {event}` and the transition, so a row is never blank. Beside the row sit two icon items — **X** removes that one event, **⋯** holds "Mute this model". "Clear all" in the header empties the list up to the newest event shown. Removing and clearing are per user (other members and Teams/e-mail history keep the event) and **silent** — no toast unless they fail. Mute is a real setting change, so it stays behind ⋯ and keeps its toast.
+**Two notification layers.** **Layer 1 — Teams / e-mail** reaches people who are _not_ in the app: the realtime monitoring digest on every status change, single-event cards for deploy / version / retrain events, and an opt-in **Daily summary** (`DAILY_SUMMARY` event, 08:00 plant time, `NOTIFY_DAILY_SUMMARY_HOUR`): KPI facts (Watched · Alerted · Still alerting · Recovered · Reached critical), a table of the models that alerted in the last 24 h (Worst · Alerts · Now · Reason · OoR % · SD ratio · Last alert) with an **Open <model>** button each, or a one-line "all N models normal" on a quiet day. **Layer 2 — the bell** is what needs me now, plus what happened. Both use the SAME plain-English headline, worded once on the server (`apps/backend/src/lib/notification-headline.ts`): "TS-101 is critical", "… needs attention", "… improved to warning", "…: an input sensor stopped updating", "… is back to normal", "… couldn't start", "… now runs v4", "… retrained — v5 ready to review". Never the raw `warning -> alert` arrow as a headline.
+
+**Bell history** (`navbar-notification.tsx`, one row per `notification-row.tsx`, wording from `lib/notification-row.ts`, sections from `lib/notification-group.ts`): two sections. **Needs attention** holds each model's newest event when it is WARNING / CRITICAL, so an alert leaves the section as soon as anything newer happens to that model. **Activity** holds everything else, newest first. An empty section is hidden. A row is the **headline** after a §5 status dot (red critical / amber warning / emerald back to normal / zinc other info; the severity word stays in `sr-only`; unread rows are semibold on a tinted background), then one truncated `why · time ago` line: the cause ("Input outside training range"), or "Was alert" when there is no cause, or the alert's own detail for a discrete event. Attention rows also show the server's **hint** ("Predictions may be unreliable — check the input tags."). Clicking a row opens it in place (the menu stays open; chevron rotates; `aria-expanded`) to the hint and the rest of the alert: **Workspace, Status** (`Warning → Alert`) **and Cause** for a status change, or **Detail** for a discrete event, then **Reason** (clamped to 2 lines, full text on hover), the alert's UTC time (`22 Oct 2026 01:29 UTC · 5 min ago`) and an **Open model** link to the tab that explains it. An event from an older server falls back to `{model} · {event}`, so a row is never blank. Beside the row sit two icon items: **X** removes that one event, and **⋯** holds "Mute this model". "Clear all" in the header empties the list up to the newest event shown. Removing and clearing are per user (other members and Teams/e-mail history keep the event) and **silent**, with no toast unless they fail. Mute is a real setting change, so it stays behind ⋯ and keeps its toast.
 
 **Workspace quota** (`components/workspace/workspace-quota.tsx`, wording from `lib/workspace-limits.ts`; MODEL-SERVE-040): what a workspace may hold. One component, used in the Overview detail panel (folded into **Summary**: the full-width **Abnormal** status cell stays on top, then Owner and one list — Equipment as a plain `CountRow`, then Models and Members against their cap) in Workspace Settings → General Info ("Usage & Limits") and in user Settings → Workspace tab (the same card, for the selected workspace), so they never word it differently. It shows `Owner · {name}` (the owner's name only — never the e-mail, never the plan name), then a row each for Models and Members: the count against its cap (`4 / 30`, mono + tabular), a shadcn `Progress` bar, and a muted line saying where the cap comes from — "From owner's subscription" or "Set by admin". With no cap it shows the bare count, no bar, and "No limit". A full workspace says "At the limit" (or "Over the limit") in plain text — **not red or amber**, those stay reserved for workspace/plant status (§5). The cap is the admin's override on the workspace if there is one, else the owner's plan quota; the backend decides (`loadWorkspaceLimits` in `apps/backend/src/lib/workspace-limits.ts`), the client only displays it. The admin Limits card shows the plan's value as the blank-field placeholder ("Plan default: 30"). **Going over (MODEL-SERVE-041):** a full workspace stops the user before the work, not after. The model wizard's Step 1 (Location) shows the reached-note in muted text under the workspace picker and Next stays disabled; Step 6 disables Save Model / Save & Deploy with the note ("Your draft is kept"); the Models page New Model dialog disables Create. Editing a saved model is never blocked. Creating a workspace shows "Your workspaces: 1 / 1" with the plan note and disables Create in both the dialog and the onboarding form. Every note is plain muted text — not red or amber (§5) — the same style as the member-tab invite note, and the backend still refuses with a 409 if the page was stale.
 

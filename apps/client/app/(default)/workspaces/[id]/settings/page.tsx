@@ -17,6 +17,10 @@ import { WorkspaceInfo } from './components/workspace-info'
 import { WorkspaceMembers } from './components/workspace-member'
 import { NotificationChannels } from './components/notification-channels'
 import { useWorkspace } from '@/hooks/workspace/use-workspace-by'
+import { useSession } from 'next-auth/react'
+import { useWorkspaceMembers } from '@/hooks/workspace/use-workspace-members'
+import { useWorkspaces } from '@/hooks/workspace/use-workspaces'
+import { isNotificationsDenied } from '@/lib/workspace-access'
 
 export type SettingsTab = 'info' | 'members' | 'notifications'
 
@@ -28,6 +32,24 @@ export default function WorkspaceSettingsPage({
   const { id } = use(params)
   const [activeTab, setActiveTab] = useState<SettingsTab>('info')
   const { workspace, loading: wsLoading } = useWorkspace(id)
+  // A VIEWER without NOTIFICATIONS_VIEW would only get a 403 there, so the
+  // tab is not offered at all (hidden only when that is KNOWN).
+  const { data: session } = useSession()
+  const { workspaces } = useWorkspaces()
+  const { currentMember, loading: membersLoading } = useWorkspaceMembers(
+    id,
+    session?.user?.id,
+  )
+  const notificationsDenied = isNotificationsDenied({
+    member: currentMember,
+    membersLoading,
+    isWorkspaceCreator:
+      !!session?.user?.id &&
+      workspaces.find(w => w.id === id)?.ownerId === session.user.id,
+    isAdmin: session?.user?.role === 'ADMIN',
+  })
+  const tab: SettingsTab =
+    activeTab === 'notifications' && notificationsDenied ? 'info' : activeTab
 
   if (wsLoading) {
     return (
@@ -105,17 +127,18 @@ px-4 py-2 rounded-md bg-primary text-white hover:bg-primary/90"
         <div className="flex flex-col gap-8 md:flex-row ">
           {/* Sidebar Component */}
           <SettingsSidebar
-            activeTab={activeTab}
+            activeTab={tab}
             onTabChange={setActiveTab}
             workspaceId={id}
+            showNotifications={!notificationsDenied}
           />
 
           <div className="flex-1">
-            {activeTab === 'info' && (
+            {tab === 'info' && (
               <WorkspaceInfo workspace={workspace} loading={wsLoading} />
             )}
-            {activeTab === 'members' && <WorkspaceMembers workspaceId={id} />}
-            {activeTab === 'notifications' && (
+            {tab === 'members' && <WorkspaceMembers workspaceId={id} />}
+            {tab === 'notifications' && (
               <NotificationChannels workspaceId={id} />
             )}
           </div>

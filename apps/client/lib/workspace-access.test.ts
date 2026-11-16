@@ -7,6 +7,7 @@ import {
   grantedPermissionLabels,
   invitableRoleOptions,
   isMonitoringDenied,
+  isNotificationsDenied,
   memberCan,
   memberManagementAccess,
   roleCanManageDatasets,
@@ -200,5 +201,49 @@ describe('staff grants (MODEL-SERVE-034)', () => {
     expect(
       assignableRoleOptions(FULL_MEMBER_ACCESS).map(o => o.value),
     ).toContain('OWNER')
+  })
+})
+
+describe('isNotificationsDenied', () => {
+  const base = {
+    membersLoading: false,
+    isWorkspaceCreator: false,
+    isAdmin: false,
+  }
+
+  it('denies a VIEWER without NOTIFICATIONS_VIEW, even with MONITORING_VIEW', () => {
+    expect(
+      isNotificationsDenied({
+        ...base,
+        member: { role: 'VIEWER', permissions: ['MONITORING_VIEW'] },
+      }),
+    ).toBe(true)
+  })
+
+  it('admits a VIEWER with the grant, and STAFF / OWNER always', () => {
+    for (const member of [
+      { role: 'VIEWER' as const, permissions: ['NOTIFICATIONS_VIEW' as const] },
+      { role: 'STAFF' as const, permissions: [] },
+      { role: 'OWNER' as const, permissions: [] },
+    ]) {
+      expect(isNotificationsDenied({ ...base, member })).toBe(false)
+    }
+  })
+
+  it('never hides while members load or for the creator / ADMIN', () => {
+    const viewer = { role: 'VIEWER' as const, permissions: [] }
+    expect(
+      isNotificationsDenied({ ...base, membersLoading: true, member: viewer }),
+    ).toBe(false)
+    expect(
+      isNotificationsDenied({
+        ...base,
+        isWorkspaceCreator: true,
+        member: viewer,
+      }),
+    ).toBe(false)
+    expect(
+      isNotificationsDenied({ ...base, isAdmin: true, member: viewer }),
+    ).toBe(false)
   })
 })

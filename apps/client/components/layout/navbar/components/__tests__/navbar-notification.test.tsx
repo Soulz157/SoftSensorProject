@@ -284,7 +284,7 @@ describe("NavbarNotifications — the alert's format (MODEL-SERVE-039)", () => {
       hook[k] = vi.fn()
   })
 
-  it('collapsed: the alert title, a severity chip and the one-line detail — no extra fields', async () => {
+  it('collapsed: the headline, a severity label and the one-line why — no extra fields', async () => {
     await open()
     const toggle = screen.getByRole('menuitem', {
       name: /Lab Quality-1 Soft Sensor: deploy failed/,
@@ -298,13 +298,23 @@ describe("NavbarNotifications — the alert's format (MODEL-SERVE-039)", () => {
     expect(screen.queryByRole('menuitem', { name: /Open model/ })).toBeNull()
   })
 
-  it('a row without alert fields still reads: model · event, chip, transition', async () => {
+  it('a row without alert fields still reads: model · event, severity, what it came from', async () => {
     await open()
     const toggle = screen.getByRole('menuitem', {
       name: /Mock TM2 · Monitoring: Warning/,
     })
     expect(within(toggle).getByText('Warning')).toBeInTheDocument()
-    expect(within(toggle).getByText('normal -> warning')).toBeInTheDocument()
+    expect(within(toggle).getByText('Was normal')).toBeInTheDocument()
+  })
+
+  it('lists open problems under "Needs attention"', async () => {
+    await open()
+    const attention = screen.getByRole('region', { name: 'Needs attention' })
+    expect(
+      within(attention).getByRole('menuitem', {
+        name: /Lab Quality-1 Soft Sensor: deploy failed/,
+      }),
+    ).toBeInTheDocument()
   })
 
   it('clicking a row opens it in place: Workspace, Detail, Reason, UTC time, Open model', async () => {

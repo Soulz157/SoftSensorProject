@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  handledLabel,
   formatUtcTimestamp,
   rowFields,
   rowSummary,
@@ -48,14 +49,34 @@ describe('notification row — the alert, read for the bell (MODEL-SERVE-039)', 
 
   it('falls back to the toast wording for an event with no alert fields', () => {
     expect(rowTitle(legacy)).toBe('Mock TM2 · Monitoring: Warning')
-    expect(rowSummary(legacy)).toBe('normal -> warning')
+    expect(rowSummary(legacy)).toBe('Was normal')
     expect(rowTimestamp(legacy)).toBe('22 Oct 2026 01:29 UTC')
   })
 
   it('an explicit null title or detail also falls back, never blank', () => {
     const nulls = { ...legacy, title: null, detailText: null }
     expect(rowTitle(nulls)).toBe('Mock TM2 · Monitoring: Warning')
-    expect(rowSummary(nulls)).toBe('normal -> warning')
+    expect(rowSummary(nulls)).toBe('Was normal')
+  })
+
+  it('prefers the server headline, and a status change says its cause', () => {
+    const critical: NotificationEventItem = {
+      ...legacy,
+      kind: 'MONITORING_ALERT',
+      severity: 'CRITICAL',
+      fromStatus: 'warning',
+      toStatus: 'alert',
+      reason: 'DRIFT_CRITICAL',
+      title: 'Mock TM2: monitoring alert',
+      headline: 'Mock TM2 is critical',
+      detailText: 'warning -> alert (Input outside training range (critical))',
+    }
+    expect(rowTitle(critical)).toBe('Mock TM2 is critical')
+    expect(rowSummary(critical)).toBe('Input outside training range (critical)')
+    expect(rowFields(critical)).toEqual([
+      { label: 'Status', value: 'Warning → Alert' },
+      { label: 'Cause', value: 'Input outside training range (critical)' },
+    ])
   })
 
   it('lists the expanded lines in the alert’s order and omits what is missing', () => {
@@ -68,7 +89,7 @@ describe('notification row — the alert, read for the bell (MODEL-SERVE-039)', 
       },
     ])
     expect(rowFields(legacy)).toEqual([
-      { label: 'Detail', value: 'normal -> warning' },
+      { label: 'Status', value: 'Normal → Warning' },
     ])
     expect(
       rowFields({
@@ -89,5 +110,23 @@ describe('notification row — the alert, read for the bell (MODEL-SERVE-039)', 
 
   it('returns an unparseable time unchanged instead of "NaN"', () => {
     expect(formatUtcTimestamp('not a date')).toBe('not a date')
+  })
+})
+
+describe('handledLabel (MODEL-HEALTH-V2)', () => {
+  it('names who owns it or until when it is silent', () => {
+    expect(handledLabel({ kind: 'ack', by: 'N. Engineer', until: null })).toBe(
+      'Acknowledged by N. Engineer',
+    )
+    expect(
+      handledLabel({ kind: 'shelved', by: null, until: '2026-11-16T22:45:00' }),
+    ).toBe('Shelved until 16 Nov 22:45')
+    expect(
+      handledLabel({
+        kind: 'maintenance',
+        by: null,
+        until: '2026-11-25T06:00:00',
+      }),
+    ).toBe('Plant maintenance until 25 Nov 06:00')
   })
 })

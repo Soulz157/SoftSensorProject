@@ -26,12 +26,16 @@ interface SettingsSidebarProps {
   activeTab: SettingsTab
   onTabChange: (tab: SettingsTab) => void
   workspaceId: string
+  /** False hides the Notifications tab — the caller has no
+   *  NOTIFICATIONS_VIEW, so it would only show a 403. */
+  showNotifications?: boolean
 }
 
 export function SettingsSidebar({
   activeTab,
   onTabChange,
   workspaceId,
+  showNotifications = true,
 }: SettingsSidebarProps) {
   const { data: session } = useSession()
   const { workspaces, refetch } = useWorkspaces()
@@ -53,11 +57,15 @@ export function SettingsSidebar({
       label: 'Members/Team',
       icon: <Users className="h-4 w-4" />,
     },
-    {
-      id: 'notifications' as SettingsTab,
-      label: 'Notifications',
-      icon: <Bell className="h-4 w-4" />,
-    },
+    ...(showNotifications
+      ? [
+          {
+            id: 'notifications' as SettingsTab,
+            label: 'Notifications',
+            icon: <Bell className="h-4 w-4" />,
+          },
+        ]
+      : []),
   ]
 
   const { deleteWorkspace, isDeleting } = useDeleteWorkspace()
@@ -93,7 +101,7 @@ export function SettingsSidebar({
             key={tab.id}
             onClick={() => onTabChange(tab.id)}
             className={cn(
-              'flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+              'cursor-pointer flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
               activeTab === tab.id
                 ? 'bg-primary text-primary-foreground'
                 : 'text-muted-foreground hover:bg-accent hover:text-foreground',

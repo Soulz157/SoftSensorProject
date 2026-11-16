@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { notificationService } from '@/services/notification'
 import { FocusModelSelect } from './focus-model-select'
-import { notificationEventLabel } from '@/lib/notification-event-labels'
+import { NotificationEventPicker } from './notification-event-picker'
 import type {
   NotificationChannel,
   NotificationChannelKind,
@@ -54,7 +54,7 @@ export function NotificationChannelFormDialog(props: Props) {
   const { open, onOpenChange } = props
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+      <DialogContent className="flex max-h-[85vh] w-full flex-col overflow-hidden sm:max-w-4xl">
         {open && (
           <NotificationChannelForm
             key={props.channel?.id ?? 'create'}
@@ -94,9 +94,13 @@ function NotificationChannelForm({
   )
   // MODEL-SERVE-022-D-FOCUS. A new channel starts on every model; an edited
   // one keeps exactly what it had.
-  const [focusModelIds, setFocusModelIds] = useState<string[]>(
-    channel?.focusModelIds ?? models.map(m => m.id),
-  )
+  // A model deleted after the channel was saved leaves its id behind; keep
+  // only ids of models that still exist, or Save is refused by the server.
+  const [focusModelIds, setFocusModelIds] = useState<string[]>(() => {
+    if (!channel) return models.map(m => m.id)
+    const existing = new Set(models.map(m => m.id))
+    return channel.focusModelIds.filter(id => existing.has(id))
+  })
   const [saving, setSaving] = useState(false)
 
   function toggle(list: string[], id: string, set: (v: string[]) => void) {
@@ -157,7 +161,7 @@ function NotificationChannelForm({
 
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="shrink-0">
         <DialogTitle>
           {isEdit ? 'Edit notification channel' : 'Add notification channel'}
         </DialogTitle>
@@ -168,176 +172,182 @@ function NotificationChannelForm({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="space-y-4">
-        {!isEdit && (
+      {/* Two columns on md+: left = where it delivers, right = what it
+          filters. Stacks to one column on narrow screens. */}
+      <div className="-mx-1 grid min-h-0 flex-1 gap-x-6 gap-y-4 overflow-y-auto px-1 py-1 md:grid-cols-2">
+        <div className="space-y-4">
+          {!isEdit && (
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-foreground">
+                Kind
+              </label>
+              <select
+                className={selectClass}
+                value={kind}
+                onChange={e =>
+                  setKind(e.target.value as NotificationChannelKind)
+                }
+                disabled={saving}
+              >
+                <option value="TEAMS_WORKFLOW">Microsoft Teams Workflow</option>
+                <option value="EMAIL">E-mail</option>
+              </select>
+            </div>
+          )}
+
           <div className="space-y-1.5">
-            <label className="text-sm font-medium text-foreground">Kind</label>
-            <select
-              className={selectClass}
-              value={kind}
-              onChange={e => setKind(e.target.value as NotificationChannelKind)}
+            <label className="text-sm font-medium text-foreground">Name</label>
+            <input
+              className={inputClass}
+              value={name}
+              onChange={e => setName(e.target.value)}
+              placeholder="e.g. Plant floor Teams channel"
               disabled={saving}
-            >
-              <option value="TEAMS_WORKFLOW">Microsoft Teams Workflow</option>
-              <option value="EMAIL">E-mail</option>
-            </select>
+            />
           </div>
-        )}
 
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium text-foreground">Name</label>
-          <input
-            className={inputClass}
-            value={name}
-            onChange={e => setName(e.target.value)}
-            placeholder="e.g. Plant floor Teams channel"
-            disabled={saving}
-          />
-        </div>
+          {kind === 'TEAMS_WORKFLOW' && (
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-foreground">
+                Teams Workflow URL
+              </label>
+              <input
+                className={inputClass}
+                type="url"
+                value={target}
+                onChange={e => setTarget(e.target.value)}
+                placeholder={
+                  isEdit && channel?.hasTarget
+                    ? 'https://••• (leave blank to keep the current URL)'
+                    : 'https://…/workflows/…'
+                }
+                disabled={saving}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                The stored URL is never shown again after saving — paste it here
+                only to set or replace it.
+              </p>
+            </div>
+          )}
 
-        {kind === 'TEAMS_WORKFLOW' && (
+          {kind === 'EMAIL' && (
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-foreground">
+                Recipients (workspace members)
+              </label>
+              <div className="max-h-32 space-y-1 overflow-y-auto rounded-md border border-border p-2">
+                {members.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No members in this workspace yet.
+                  </p>
+                ) : (
+                  members.map(m => (
+                    <label
+                      key={m.userId}
+                      className="flex items-center gap-2 text-sm text-foreground"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={recipientUserIds.includes(m.userId)}
+                        onChange={() =>
+                          toggle(
+                            recipientUserIds,
+                            m.userId,
+                            setRecipientUserIds,
+                          )
+                        }
+                        disabled={saving}
+                      />
+                      {[m.user.firstName, m.user.lastName]
+                        .filter(Boolean)
+                        .join(' ') || m.user.email}
+                      <span className="text-xs text-muted-foreground">
+                        ({m.user.email})
+                      </span>
+                    </label>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-1.5">
             <label className="text-sm font-medium text-foreground">
-              Teams Workflow URL
+              Cooldown (minutes)
             </label>
             <input
               className={inputClass}
-              type="url"
-              value={target}
-              onChange={e => setTarget(e.target.value)}
-              placeholder={
-                isEdit && channel?.hasTarget
-                  ? 'https://••• (leave blank to keep the current URL)'
-                  : 'https://…/workflows/…'
-              }
+              type="number"
+              min={0}
+              max={1440}
+              value={cooldownMinutes}
+              onChange={e => setCooldownMinutes(Number(e.target.value) || 0)}
               disabled={saving}
             />
             <p className="text-[11px] text-muted-foreground">
-              The stored URL is never shown again after saving — paste it here
-              only to set or replace it.
+              Not yet enforced by the server — reserved for a future pass
+              (flapping suppression is an open decision).
             </p>
           </div>
-        )}
+        </div>
 
-        {kind === 'EMAIL' && (
+        <div className="space-y-4">
           <div className="space-y-1.5">
             <label className="text-sm font-medium text-foreground">
-              Recipients (workspace members)
+              Minimum severity
             </label>
-            <div className="max-h-32 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-              {members.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  No members in this workspace yet.
-                </p>
-              ) : (
-                members.map(m => (
-                  <label
-                    key={m.userId}
-                    className="flex items-center gap-2 text-sm text-foreground"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={recipientUserIds.includes(m.userId)}
-                      onChange={() =>
-                        toggle(recipientUserIds, m.userId, setRecipientUserIds)
-                      }
-                      disabled={saving}
-                    />
-                    {[m.user.firstName, m.user.lastName]
-                      .filter(Boolean)
-                      .join(' ') || m.user.email}
-                    <span className="text-xs text-muted-foreground">
-                      ({m.user.email})
-                    </span>
-                  </label>
-                ))
-              )}
-            </div>
+            <select
+              className={selectClass}
+              value={minSeverity}
+              onChange={e =>
+                setMinSeverity(e.target.value as NotificationSeverity)
+              }
+              disabled={saving}
+            >
+              <option value="INFO">Info and above</option>
+              <option value="WARNING">Warning and above</option>
+              <option value="CRITICAL">Critical only</option>
+            </select>
           </div>
-        )}
 
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium text-foreground">
-            Minimum severity
-          </label>
-          <select
-            className={selectClass}
-            value={minSeverity}
-            onChange={e =>
-              setMinSeverity(e.target.value as NotificationSeverity)
-            }
-            disabled={saving}
-          >
-            <option value="INFO">Info and above</option>
-            <option value="WARNING">Warning and above</option>
-            <option value="CRITICAL">Critical only</option>
-          </select>
-        </div>
-
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium text-foreground">Events</label>
-          <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-            {knownEvents.map(event => (
-              <label
-                key={event}
-                className="flex items-center gap-2 text-sm text-foreground"
-              >
-                <input
-                  type="checkbox"
-                  checked={events.includes(event)}
-                  onChange={() => toggle(events, event, setEvents)}
-                  disabled={saving}
-                />
-                {notificationEventLabel(event)}
-              </label>
-            ))}
+          <div className="space-y-1.5">
+            <span className="text-sm font-medium text-foreground">
+              What this channel tells you
+            </span>
+            <NotificationEventPicker
+              knownEvents={knownEvents}
+              selected={events}
+              onChange={setEvents}
+              disabled={saving}
+            />
           </div>
-        </div>
 
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium text-foreground">
-            Cooldown (minutes)
-          </label>
-          <input
-            className={inputClass}
-            type="number"
-            min={0}
-            max={1440}
-            value={cooldownMinutes}
-            onChange={e => setCooldownMinutes(Number(e.target.value) || 0)}
-            disabled={saving}
-          />
-          <p className="text-[11px] text-muted-foreground">
-            Not yet enforced by the server — reserved for a future pass
-            (flapping suppression is an open decision).
-          </p>
-        </div>
-
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium text-foreground">
-            Focus models
-          </label>
-          <FocusModelSelect
-            models={models}
-            selected={focusModelIds}
-            onChange={setFocusModelIds}
-            disabled={saving}
-          />
-          <p
-            className={
-              focusModelIds.length === 0
-                ? 'text-[11px] text-destructive'
-                : 'text-[11px] text-muted-foreground'
-            }
-          >
-            {focusModelIds.length === 0
-              ? 'Select at least one model — this channel sends nothing for unselected models.'
-              : 'Only these models trigger this channel. A model added later must be selected here.'}
-          </p>
+          <div className="space-y-1.5">
+            <label className="text-sm font-medium text-foreground">
+              Focus models
+            </label>
+            <FocusModelSelect
+              models={models}
+              selected={focusModelIds}
+              onChange={setFocusModelIds}
+              disabled={saving}
+            />
+            <p
+              className={
+                focusModelIds.length === 0
+                  ? 'text-[11px] text-destructive'
+                  : 'text-[11px] text-muted-foreground'
+              }
+            >
+              {focusModelIds.length === 0
+                ? 'Select at least one model — this channel sends nothing for unselected models.'
+                : 'Only these models trigger this channel. A model added later must be selected here.'}
+            </p>
+          </div>
         </div>
       </div>
 
-      <DialogFooter>
+      <DialogFooter className="shrink-0">
         <Button
           variant="outline"
           onClick={() => onOpenChange(false)}

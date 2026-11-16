@@ -20,6 +20,7 @@ import { useNotifications } from '@/hooks/notifications/use-notifications'
 import { useUserNotifications } from '@/hooks/notifications/use-user-notifications'
 import { NotificationRow } from './notification-row'
 import { AccountNotificationRow } from './account-notification-row'
+import { groupNotifications } from '@/lib/notification-group'
 
 /** Account notices pinned at the top of the bell; older ones stay in the
  *  data but would only crowd the model alerts below. */
@@ -46,6 +47,8 @@ export function NavbarNotifications() {
   } = useNotifications()
   const account = useUserNotifications()
   const accountShown = account.items.slice(0, ACCOUNT_NOTICES_SHOWN)
+  // "Needs attention" = still-open problems; "Activity" = everything else.
+  const groups = groupNotifications(items)
   // The badge counts both sources; the model feed's own count is untouched.
   const totalUnread = unreadCount + account.unreadCount
 
@@ -124,14 +127,30 @@ export function NavbarNotifications() {
               </p>
             )
           ) : (
-            items.map(item => (
-              <NotificationRow
-                key={item.id}
-                item={item}
-                onDismiss={target => void dismiss(target)}
-                onMute={modelId => void muteModel(modelId)}
-              />
-            ))
+            (
+              [
+                ['Needs attention', groups.attention],
+                ['Activity', groups.activity],
+              ] as const
+            ).map(
+              ([label, list]) =>
+                list.length > 0 && (
+                  <section key={label} aria-label={label}>
+                    <DropdownMenuLabel className="px-3 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                      {label}
+                    </DropdownMenuLabel>
+                    {list.map(item => (
+                      <NotificationRow
+                        key={item.id}
+                        item={item}
+                        needsAttention={label === 'Needs attention'}
+                        onDismiss={target => void dismiss(target)}
+                        onMute={modelId => void muteModel(modelId)}
+                      />
+                    ))}
+                  </section>
+                ),
+            )
           )}
         </div>
       </DropdownMenuContent>

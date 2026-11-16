@@ -1,6 +1,7 @@
 // components/layout/navbar/index.tsx
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
 import { Menu, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -18,7 +19,13 @@ export function Navbar({ onMenuClick }: NavbarProps) {
   const { session, profile, loading } = useNavbar()
   // Alerts fan out ~3N requests; keep them OFF the navbar's render gate so the
   // chrome paints immediately. The status pill carries its own loading state.
-  const { alerts, loading: alertsLoading } = useAlerts()
+  const {
+    alerts,
+    searchSources,
+    loading: alertsLoading,
+    error: alertsError,
+  } = useAlerts()
+  const [searchOpen, setSearchOpen] = useState(false)
 
   if (loading) return <NavbarSkeleton />
 
@@ -31,12 +38,23 @@ export function Navbar({ onMenuClick }: NavbarProps) {
         >
           <Menu className="h-5 w-5" />
         </button>
-        <button className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:hidden">
+        <button
+          type="button"
+          aria-label="Search"
+          onClick={() => setSearchOpen(true)}
+          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:hidden"
+        >
           <Search className="h-5 w-5" />
         </button>
       </div>
 
-      <NavbarSearch />
+      <NavbarSearch
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        sources={searchSources}
+        loading={alertsLoading}
+        error={alertsError}
+      />
 
       <div className="flex items-center gap-2 sm:gap-3">
         {alertsLoading ? (

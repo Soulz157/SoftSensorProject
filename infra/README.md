@@ -84,7 +84,7 @@ These need someone outside this repository.
    | `KEY_VAULT_NAME`                                   | `kv-softsensor`                           |
    | `ENTRA_CLIENT_ID`                                  | sign-in app registration                      |
    | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_FROM` | mail relay                                    |
-   | `PI_SYS_USER`, `PI_NAME`, `PI_API_SERVER`          | PI Web API                                    |
+   | `PI_SYS_USER`, `PI_API_SERVER`                     | PI Web API                                    |
    | `TEAMS_ALLOWED_CALLER_IPS`                         | optional, comma-separated firewall egress IPs |
    | `CREATE_PRIVATE_DNS_ZONES`                         | optional, `false` if the hub owns the zones   |
    | `CREATE_ACA_DNS_ZONE`                              | optional, `false` if the SCG team creates the Container Apps environment's zone |

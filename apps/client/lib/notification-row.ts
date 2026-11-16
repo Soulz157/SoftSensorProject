@@ -2,6 +2,8 @@ import {
   notificationEventDetail,
   notificationToastTitle,
 } from '@/lib/notification-toast'
+import { format } from 'date-fns'
+import { formatHealthReason } from '@/lib/health-status-style'
 import type { NotificationEventItem } from '@/types'
 
 /**
@@ -39,13 +41,33 @@ export function formatUtcTimestamp(iso: string): string {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()} ${hh}:${mm} UTC`
 }
 
-/** The alert's subject line, e.g. "Lab Quality-1 Soft Sensor: deploy failed". */
+/** The plain headline, e.g. "Lab Quality-1 Soft Sensor couldn't start". */
 export function rowTitle(item: NotificationEventItem): string {
-  return item.title ?? notificationToastTitle(item)
+  return item.headline ?? item.title ?? notificationToastTitle(item)
 }
 
-/** The one-line transition under the title. */
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** A monitoring event carries a status reading; a discrete one (start,
+ *  promote, retrain…) does not. */
+function isStatusChange(item: NotificationEventItem): boolean {
+  return item.toStatus !== null
+}
+
+/**
+ * The "why" line under the headline. A status change says its cause
+ * ("Input outside training range"), or what it came from ("Was alert")
+ * when there is no cause — never the raw "alert -> normal" arrow. A
+ * discrete event keeps the alert's own detail line.
+ */
 export function rowSummary(item: NotificationEventItem): string {
+  if (isStatusChange(item)) {
+    const cause = formatHealthReason(item.reason)
+    if (cause) return cause
+    if (item.fromStatus && item.fromStatus !== item.toStatus) {
+      return `Was ${item.fromStatus}`
+    }
+  }
   return item.detailText ?? notificationEventDetail(item)
 }
 
@@ -61,7 +83,20 @@ export function rowFields(item: NotificationEventItem): RowField[] {
   if (item.workspaceName) {
     fields.push({ label: 'Workspace', value: item.workspaceName })
   }
-  fields.push({ label: 'Detail', value: rowSummary(item) })
+  if (isStatusChange(item) && item.toStatus) {
+    const now = capitalize(item.toStatus)
+    fields.push({
+      label: 'Status',
+      value: item.fromStatus ? `${capitalize(item.fromStatus)} → ${now}` : now,
+    })
+    const cause = formatHealthReason(item.reason)
+    if (cause) fields.push({ label: 'Cause', value: cause })
+  } else {
+    fields.push({
+      label: 'Detail',
+      value: item.detailText ?? notificationEventDetail(item),
+    })
+  }
   if (item.reasonText) fields.push({ label: 'Reason', value: item.reasonText })
   if (item.frozenText) fields.push({ label: 'Frozen', value: item.frozenText })
   return fields
@@ -70,4 +105,21 @@ export function rowFields(item: NotificationEventItem): RowField[] {
 /** When it happened, as the alert printed it. */
 export function rowTimestamp(item: NotificationEventItem): string {
   return item.alertTimestamp ?? formatUtcTimestamp(item.createdAt)
+}
+
+/** MODEL-HEALTH-V2. The bell row's label for a problem someone already owns
+ *  or silenced. */
+export function handledLabel(
+  handled: NonNullable<NotificationEventItem['handled']>,
+): string {
+  const until = handled.until
+    ? format(new Date(handled.until), 'd MMM HH:mm')
+    : null
+  if (handled.kind === 'maintenance') {
+    return until ? `Plant maintenance until ${until}` : 'Plant maintenance'
+  }
+  if (handled.kind === 'shelved') {
+    return until ? `Shelved until ${until}` : 'Shelved'
+  }
+  return handled.by ? `Acknowledged by ${handled.by}` : 'Acknowledged'
 }

@@ -504,6 +504,20 @@ export interface NotificationEventItem {
    * `modelName` + `notificationEventDetail`.
    */
   title?: string | null
+  /** Plain-sentence headline ("TS-101 is critical"), worded server-side
+   *  (`apps/backend/src/lib/notification-headline.ts`) — the same words the
+   *  Teams / e-mail alert uses. */
+  headline?: string | null
+  /** "What to do next" for events that need someone to act; null otherwise. */
+  hint?: string | null
+  /** MODEL-HEALTH-V2. Someone owns or silenced this model's open problem
+   *  (acknowledged, shelved, plant maintenance) — the bell lists it under
+   *  Activity with that label instead of under Needs attention. */
+  handled?: {
+    kind: 'ack' | 'shelved' | 'maintenance'
+    by: string | null
+    until: string | null
+  } | null
   workspaceName?: string | null
   detailText?: string | null
   reasonText?: string | null

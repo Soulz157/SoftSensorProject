@@ -3,6 +3,7 @@ import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
 import { verifyModelObject } from '@/lib/python-preprocess-client';
 import { isPromotable } from '@/lib/model-version-transitions';
+import { notificationHeadline } from '@/lib/notification-headline';
 import { NotificationOutboxService } from '@/api/v1/notification/core/notification-outbox.service';
 import type {
   PromoteVersionDto,
@@ -80,7 +81,11 @@ export class ModelVersionAuthorizedService {
         axis: null,
         event,
         severity: 'INFO',
-        title: `${model.name}: v${versionNumber} ${event === 'VERSION_PROMOTED' ? 'promoted' : 'rolled back'}`,
+        title: notificationHeadline({
+          kind: event,
+          modelName: model.name,
+          versionNumber,
+        }).headline,
         detail:
           event === 'VERSION_PROMOTED'
             ? `Promoted to PRODUCTION: v${versionNumber}`

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
 import { wallClockToUtc } from '@/lib/plant-time';
+import { notificationHeadline } from '@/lib/notification-headline';
 import { SEQUENCE_ALGORITHMS } from '@/lib/sequence-model';
 import { mintRunToken } from '@/lib/mint-run-token';
 import {
@@ -227,7 +228,8 @@ export class InferenceWindowAuthorizedService {
         severity: event === 'PREFLIGHT_FAILED' ? 'CRITICAL' : 'INFO',
         // The wire code stays PREFLIGHT_FAILED (persisted on events and
         // channel subscriptions); only the wording a user reads changes.
-        title: `${model.name}: ${event === 'PREFLIGHT_FAILED' ? 'deploy failed' : event.replace(/_/g, ' ').toLowerCase()}`,
+        title: notificationHeadline({ kind: event, modelName: model.name })
+          .headline,
         detail,
         rawDetailSuffix,
         at: now,

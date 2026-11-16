@@ -1,10 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import {
+  buildDailySummaryMessage,
   buildDigestMessage,
   buildNotificationMessage,
 } from '@/lib/notification-message';
 import type { DigestData } from '@/lib/notification-digest';
+import { notificationHeadline } from '@/lib/notification-headline';
+import { playbookFor, type HealthEvidence } from '@/lib/notification-playbook';
+import { decideDelivery } from '@/lib/notification-suppression';
+import { loadHandling } from './notification-handling';
+import {
+  DAILY_SUMMARY_EVENT,
+  type DailySummaryData,
+} from '@/lib/notification-daily-summary';
 
 /** Same order every severity comparison in this feature uses — a channel's
  *  `minSeverity` is a FLOOR, so an event ranked below it is silently
@@ -27,6 +36,10 @@ export interface EnqueueParams {
   detail: string;
   rawDetailSuffix?: string | null;
   frozenColumns?: { column: string; flatMinutes: number | null }[];
+  /** MODEL-HEALTH-TIMELINE. The numbers behind this transition, kept on the
+   *  `NotificationEvent` row only (never sent) so the model's Health
+   *  timeline can show WHY it fired long after `ModelAlertState` moved on. */
+  evidence?: HealthEvidence;
   at: Date;
   /**
    * MODEL-SERVE-022-T07/D09. The five-word vocabulary
@@ -58,6 +71,10 @@ export interface EnqueueParams {
    * Defaults to true, so every discrete write site is unchanged.
    */
   deliver?: boolean;
+  /** MODEL-HEALTH-V2. The event kind channels are matched on when it differs
+   *  from the recorded kind — a "shelve ended, still critical" row is stored
+   *  as SHELVE_ENDED but reaches channels that subscribed to the alert. */
+  channelEvent?: string;
 }
 
 export interface EnqueueDigestParams {
@@ -114,16 +131,40 @@ export class NotificationOutboxService {
       frozenColumns: params.frozenColumns,
       severity: params.severity,
       at: params.at,
+      // Teams emoji + "what to do next" (single-event card only).
+      tone:
+        params.toStatus === 'normal'
+          ? 'good'
+          : params.severity === 'CRITICAL'
+            ? 'critical'
+            : params.severity === 'WARNING'
+              ? 'warning'
+              : 'info',
+      hint:
+        playbookFor({
+          kind: params.event,
+          reason: params.reason,
+          toStatus: params.toStatus,
+        }).action ??
+        notificationHeadline({
+          kind: params.event,
+          modelName: params.modelName,
+          fromStatus: params.fromStatus,
+          toStatus: params.toStatus,
+        }).hint,
     });
     // V02: payload is built from an ALREADY-REDACTED message (the builder
     // redacts `rawDetailSuffix` before returning) — every row below is a
     // sink for whatever failureReason/preflightReason text it carries, so
     // redaction cannot happen only at send time.
-    const payload = {
+    const message = {
       title: msg.title,
       bodyText: msg.bodyText,
       modelUrl: msg.modelUrl,
-    } as PrismaTypes.InputJsonValue;
+      ...(msg.tone ? { tone: msg.tone } : {}),
+      ...(msg.hint ? { hint: msg.hint } : {}),
+    };
+    const payload = message as PrismaTypes.InputJsonValue;
 
     // dedupeKey/eventKey share one value: it is already unique per REAL
     // occurrence (model + axis + transition/seed), never per channel, so
@@ -146,7 +187,13 @@ export class NotificationOutboxService {
         fromStatus: params.fromStatus ?? null,
         toStatus: params.toStatus ?? null,
         reason: params.reason ?? null,
-        payload,
+        // Evidence on the event row only — deliveries keep the sent message.
+        payload: params.evidence
+          ? {
+              ...message,
+              evidence: { ...params.evidence },
+            }
+          : payload,
         dedupeKey,
       },
       update: {},
@@ -156,7 +203,7 @@ export class NotificationOutboxService {
       where: {
         workspaceId: params.workspaceId,
         enabled: true,
-        events: { has: params.event },
+        events: { has: params.channelEvent ?? params.event },
         // Explicit allow-list (MODEL-SERVE-022-D-FOCUS): only channels that
         // selected this model.
         focusModelIds: { has: params.modelId },
@@ -166,6 +213,21 @@ export class NotificationOutboxService {
       (c) => SEVERITY_RANK[params.severity] >= SEVERITY_RANK[c.minSeverity],
     );
     if (eligible.length === 0 || params.deliver === false) return;
+
+    // MODEL-HEALTH-V2. Plant maintenance and an active shelve silence the
+    // channels; the event row above is still the record. An acknowledgement
+    // is about a monitoring episode, so it never silences a discrete event.
+    const handling = await loadHandling(tx, params.modelId, params.at);
+    const decision = decideDelivery(
+      { ...handling, ack: null },
+      {
+        kind: params.event,
+        severity: params.severity,
+        reason: params.reason ?? null,
+        toStatus: params.toStatus ?? null,
+      },
+    );
+    if (!decision.deliver) return;
 
     const rows = eligible.map((c) => ({
       channelId: c.id,
@@ -197,6 +259,53 @@ export class NotificationOutboxService {
     } catch (err) {
       this.log.warn(
         `notification enqueue failed for model ${params.modelId} event ${params.event}: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /** One daily-summary delivery for ONE channel. `eventKey` carries the
+   *  plant-local date, so the `(channelId, eventKey)` unique index makes a
+   *  second tick — or a second backend instance — the same day a no-op.
+   *  Best-effort, like `enqueueDigest`. */
+  async enqueueDaily(params: {
+    channelId: string;
+    workspaceId: string;
+    daily: DailySummaryData;
+    localDate: string;
+  }): Promise<void> {
+    try {
+      const msg = buildDailySummaryMessage({
+        daily: params.daily,
+        workspaceId: params.workspaceId,
+      });
+      const severity: 'INFO' | 'WARNING' | 'CRITICAL' =
+        params.daily.kpi.stillOpen > 0
+          ? params.daily.kpi.reachedCritical > 0
+            ? 'CRITICAL'
+            : 'WARNING'
+          : 'INFO';
+      await this.prisma.notificationDelivery.createMany({
+        data: [
+          {
+            channelId: params.channelId,
+            modelId: null,
+            axis: 'MONITORING',
+            event: DAILY_SUMMARY_EVENT,
+            severity,
+            eventKey: `daily:${params.channelId}:${params.localDate}`,
+            payload: {
+              title: msg.title,
+              bodyText: msg.bodyText,
+              modelUrl: msg.modelUrl,
+              daily: msg.daily,
+            } as unknown as PrismaTypes.InputJsonValue,
+          },
+        ],
+        skipDuplicates: true,
+      });
+    } catch (err) {
+      this.log.warn(
+        `daily summary enqueue failed for channel ${params.channelId}: ${(err as Error).message}`,
       );
     }
   }
