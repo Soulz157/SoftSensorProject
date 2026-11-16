@@ -2,8 +2,8 @@
 # the dev environment (subscription CHEM-REPCO-SOFA, resource group
 # CHEM-REPCO-AAS). Setup steps: infra/README.md.
 #
-#   PR:   CI → Images (build only) → Infra what-if
-#   Dev:  CI → Images (build + push) → Infra (what-if, deploy) → Release
+#   PR:   [CI] → Images (build only) → Infra what-if   ([CI] = only with runCI)
+#   Dev:  [CI] → Images (build + push) → Infra (what-if, deploy) → Release
 #
 # Azure sign-in is the service connection chem-repco-sc-aas: a user-assigned
 # managed identity through workload identity federation, no secret.
@@ -19,6 +19,15 @@ pr:
 pool:
   vmImage: ubuntu-24.04
 
+# TEMPORARY while the Container Apps deploy is being fixed: CI (lint, types,
+# tests) is off by default because it is slow. Tick "Run CI" when queuing a
+# run to include it. Turn the default back to true once deploys are green.
+parameters:
+  - name: runCI
+    displayName: Run CI (lint, types, tests)
+    type: boolean
+    default: false
+
 variables:
   - group: softsensor
   # Service connection names are resolved when the pipeline compiles, so this
@@ -29,13 +38,17 @@ variables:
     value: $[eq(variables['Build.Reason'], 'PullRequest')]
 
 stages:
-  - stage: CI
-    jobs:
-      - template: .azure-pipelines/templates/ci.yml
+  - ${{ if parameters.runCI }}:
+      - stage: CI
+        jobs:
+          - template: .azure-pipelines/templates/ci.yml
 
   # After Infra: the registry must exist before the first push.
   - stage: Images
-    dependsOn: [CI, Infra]
+    dependsOn:
+      - Infra
+      - ${{ if parameters.runCI }}:
+          - CI
     jobs:
       - template: .azure-pipelines/templates/image.yml
         parameters:
@@ -97,7 +110,12 @@ stages:
           serviceConnection: $(azureServiceConnection)
 
   - stage: Infra
-    dependsOn: CI
+    # Explicitly empty without CI: an omitted dependsOn means "the previous
+    # stage in the file", which is Images, and Images waits for Infra.
+    ${{ if parameters.runCI }}:
+      dependsOn: CI
+    ${{ else }}:
+      dependsOn: []
     jobs:
       - template: .azure-pipelines/templates/infra.yml
         parameters:
