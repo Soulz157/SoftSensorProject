@@ -105,6 +105,30 @@ describe('activityHeadline', () => {
     }
   });
 
+  it('the daily summary says how many alerted and how many are still open', () => {
+    const p = { workspaceName: 'Olefins Unit', watched: 12, alerted: 3 };
+    expect(
+      activityHeadline(ACTIVITY.DAILY_SUMMARY, { ...p, stillOpen: 1 }),
+    ).toBe(
+      'Daily summary · Olefins Unit: 3 of 12 models alerted, 1 still open',
+    );
+    // Everything recovered by 08:00: no "0 still open" noise.
+    expect(
+      activityHeadline(ACTIVITY.DAILY_SUMMARY, { ...p, stillOpen: 0 }),
+    ).toBe('Daily summary · Olefins Unit: 3 of 12 models alerted');
+  });
+
+  it('a test summary says so', () => {
+    expect(
+      activityHeadline(ACTIVITY.DAILY_SUMMARY, {
+        workspaceName: 'Olefins Unit',
+        watched: 12,
+        alerted: 0,
+        test: true,
+      }),
+    ).toBe('Test · Daily summary · Olefins Unit: 0 of 12 models alerted');
+  });
+
   it('an unknown kind still reads as something', () => {
     expect(activityHeadline('SOME_FUTURE_KIND', {})).toBe('SOME_FUTURE_KIND');
   });
@@ -130,6 +154,19 @@ describe('activityHref', () => {
     expect(activityHref(ACTIVITY.USER_REGISTERED, 'ADMIN', null)).toBe(
       '/admin/users',
     );
+  });
+
+  it('the daily summary opens that day on the workspace Alerts page', () => {
+    expect(
+      activityHref(ACTIVITY.DAILY_SUMMARY, 'WORKSPACE', 'w', {
+        localDate: '2026-11-11',
+      }),
+    ).toBe('/workspaces/w/alerts?tab=daily&date=2026-11-11');
+    // An old row without a date still lands on the tab (latest day).
+    expect(activityHref(ACTIVITY.DAILY_SUMMARY, 'WORKSPACE', 'w')).toBe(
+      '/workspaces/w/alerts?tab=daily',
+    );
+    expect(activityHref(ACTIVITY.DAILY_SUMMARY, 'WORKSPACE', null)).toBeNull();
   });
 
   it('nowhere when there is nothing left to open', () => {

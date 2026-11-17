@@ -68,6 +68,15 @@ export class NotificationRetentionService
           `retention sweep deleted ${activity.count} activity event(s)`,
         );
       }
+      // So do the in-app daily summaries.
+      const summaries = await this.prisma.dailySummarySnapshot.deleteMany({
+        where: { createdAt: { lt: cutoff } },
+      });
+      if (summaries.count > 0) {
+        this.log.log(
+          `retention sweep deleted ${summaries.count} daily summary snapshot(s)`,
+        );
+      }
     } catch (err) {
       this.log.warn(`retention sweep failed: ${(err as Error).message}`);
     } finally {

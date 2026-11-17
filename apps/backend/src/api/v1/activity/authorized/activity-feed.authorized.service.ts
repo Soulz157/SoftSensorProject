@@ -98,7 +98,7 @@ export class ActivityFeedAuthorizedService {
         kind: e.kind,
         audience: e.audience,
         headline: activityHeadline(e.kind, payload),
-        href: activityHref(e.kind, e.audience, e.workspaceId),
+        href: activityHref(e.kind, e.audience, e.workspaceId, payload),
         workspaceName: payload.workspaceName ?? null,
         createdAt: e.createdAt.toISOString(),
         unread: e.createdAt > lastReadAt,

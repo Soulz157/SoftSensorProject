@@ -189,6 +189,7 @@ model Workspace {
   notificationChannels NotificationChannel[]
   notificationEvents   NotificationEvent[]
   activityEvents       ActivityEvent[]
+  dailySummaries       DailySummarySnapshot[]
 
   @@index([ownerId])
 }
@@ -2912,4 +2913,23 @@ model ActivityDismissal {
 
   @@id([userId, eventId])
   @@index([eventId])
+}
+
+/// The in-app Daily Summary: what the 08:00 sweep found for one workspace on
+/// one plant-local day, frozen as `DailySummaryData` (lib/notification-
+/// daily-summary.ts). A snapshot on purpose — the "now" column is a point in
+/// time and must not drift when it is read days later. Written for every
+/// workspace with a running model, quiet days included; the bell row exists
+/// only when something alerted. Ages out with the other notification history.
+model DailySummarySnapshot {
+  id          String    @id @default(uuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  /// Plant-local date (YYYY-MM-DD), the same key the channel summary uses.
+  localDate   String
+  data        Json
+  createdAt   DateTime  @default(now())
+
+  @@unique([workspaceId, localDate])
+  @@index([createdAt])
 }

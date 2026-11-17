@@ -27,6 +27,11 @@ vi.mock('@/components/data-source/data-source-impact-dialog', () => ({
   DataSourceImpactDialog: ({ sourceId }: { sourceId: string | null }) =>
     sourceId ? <div data-testid="impact-dialog">{sourceId}</div> : null,
 }))
+vi.mock('../daily-summary-panel', () => ({
+  DailySummaryPanel: ({ date }: { date?: string }) => (
+    <div data-testid="daily-panel">{date ?? 'latest'}</div>
+  ),
+}))
 
 import { WorkspaceAlertsContent } from '../workspace-alerts-content'
 
@@ -105,6 +110,43 @@ describe('WorkspaceAlertsContent — data sources', () => {
   })
 })
 
+describe('WorkspaceAlertsContent — tabs', () => {
+  beforeEach(() => {
+    mocks.equipment = [sensor]
+    mocks.sources = [source({})]
+  })
+
+  it('opens on the live list, with the equipment', () => {
+    render(<WorkspaceAlertsContent workspaceId="ws-1" />)
+    expect(screen.getByText('TI-101')).toBeTruthy()
+    expect(screen.queryByTestId('daily-panel')).toBeNull()
+    expect(
+      screen.getByRole('link', { name: 'Live' }).getAttribute('aria-current'),
+    ).toBe('page')
+  })
+
+  it('?tab=daily shows the summary for that date INSTEAD of the live list', () => {
+    render(
+      <WorkspaceAlertsContent
+        workspaceId="ws-1"
+        tab="daily"
+        date="2026-11-11"
+      />,
+    )
+    expect(screen.getByTestId('daily-panel').textContent).toBe('2026-11-11')
+    expect(screen.queryByText('TI-101')).toBeNull()
+    expect(screen.queryByText('Plant PI')).toBeNull()
+    const daily = screen.getByRole('link', { name: 'Daily summary' })
+    expect(daily.getAttribute('aria-current')).toBe('page')
+    expect(daily.getAttribute('href')).toBe('/workspaces/ws-1/alerts?tab=daily')
+  })
+
+  it('an unknown tab falls back to the live list', () => {
+    render(<WorkspaceAlertsContent workspaceId="ws-1" tab="whatever" />)
+    expect(screen.getByText('TI-101')).toBeTruthy()
+  })
+})
+
 describe('WorkspaceAlertsContent — source details', () => {
   it('the arrow on a failing source opens its tags and models', () => {
     mocks.equipment = []
@@ -112,7 +154,9 @@ describe('WorkspaceAlertsContent — source details', () => {
     render(<WorkspaceAlertsContent workspaceId="ws-1" />)
     expect(screen.queryByTestId('impact-dialog')).toBeNull()
     fireEvent.click(
-      screen.getByRole('button', { name: /view tags and models for plant pi/i }),
+      screen.getByRole('button', {
+        name: /view tags and models for plant pi/i,
+      }),
     )
     expect(screen.getByTestId('impact-dialog').textContent).toBe('s1')
   })

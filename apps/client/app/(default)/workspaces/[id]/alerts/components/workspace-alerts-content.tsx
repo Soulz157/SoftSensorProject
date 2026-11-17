@@ -42,9 +42,11 @@ import {
 import { cn } from '@/lib/utils'
 import { EQUIPMENT_STATUS_PRIORITY } from '@/constants/status'
 import AlertsWorkspaceLoading from '../loading'
+import { DailySummaryPanel } from './daily-summary-panel'
+import { AlertsViewTabs } from '@/components/daily-summary/alerts-view-tabs'
+import { DataSourceImpactDialog } from '@/components/data-source/data-source-impact-dialog'
 import { useWorkspaceEquipment } from '@/hooks/workspace/use-workspace-equipment'
 import { useWorkspace } from '@/hooks/workspace/use-workspace-by'
-import { DataSourceImpactDialog } from '@/components/data-source/data-source-impact-dialog'
 
 type EquipmentType = 'reactor' | 'machine' | 'sensor'
 type AlertStatus = 'warning' | 'alarm' | 'offline'
@@ -86,11 +88,18 @@ const STATUS_CLASS: Record<AlertStatus, string> = {
 
 interface WorkspaceAlertsContentProps {
   workspaceId: string
+  /** `?tab=daily` opens the Daily summary; anything else is the live list. */
+  tab?: string
+  /** `?date=` on the Daily summary tab (plant-local YYYY-MM-DD). */
+  date?: string
 }
 
 export function WorkspaceAlertsContent({
   workspaceId,
+  tab,
+  date,
 }: WorkspaceAlertsContentProps) {
+  const isDaily = tab === 'daily'
   const [detailId, setDetailId] = useState<string | null>(null)
   const { workspace, loading: workspaceLoading } = useWorkspace(workspaceId)
   const { equipmentList, loading: equipmentLoading } =
@@ -195,6 +204,12 @@ export function WorkspaceAlertsContent({
           )}
         </div>
 
+        <AlertsViewTabs
+          liveHref={`/workspaces/${workspaceId}/alerts`}
+          dailyHref={`/workspaces/${workspaceId}/alerts?tab=daily`}
+          isDaily={isDaily}
+        />
+
         <DataSourceImpactDialog
           sourceId={detailId}
           onOpenChange={open => {
@@ -202,154 +217,162 @@ export function WorkspaceAlertsContent({
           }}
         />
 
-        {/* First: without data, the equipment statuses below can't be
+        {isDaily ? (
+          <DailySummaryPanel workspaceId={workspaceId} date={date} />
+        ) : (
+          <>
+            {/* First: without data, the equipment statuses below can't be
             trusted. Same rows, words and colour as the global Alerts page. */}
-        {dataIssues.length > 0 && (
-          <section
-            aria-labelledby="ws-data-sources-heading"
-            className="space-y-2"
-          >
-            <h2
-              id="ws-data-sources-heading"
-              className="text-sm font-semibold text-foreground"
-            >
-              Data sources
-            </h2>
-            <Card className="overflow-hidden border-border bg-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Data source</TableHead>
-                    <TableHead>Detail</TableHead>
-                    <TableHead className="w-12" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {dataIssues.map(src => {
-                    const meta = DATA_HEALTH_META[src.health]
-                    return (
-                      <TableRow key={src.id}>
-                        <TableCell>
-                          <span
-                            className={cn(
-                              'inline-flex items-center gap-1.5 rounded-full bg-purple-500/10 px-2 py-0.5 text-xs font-medium',
-                              meta.text,
-                            )}
-                          >
-                            <DatabaseZap
-                              className="h-3 w-3"
-                              aria-hidden="true"
-                            />
-                            {meta.label}
-                          </span>
-                        </TableCell>
-                        <TableCell className="font-semibold text-foreground">
-                          {src.name}
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {dataSourceDetail(src) ?? 'Cannot connect'}
-                        </TableCell>
-                        <TableCell>
-                          <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8"
-                              aria-label={`View tags and models for ${src.name}`}
-                              onClick={() => setDetailId(src.id)}
-                            >
-                              <ArrowRight className="h-4 w-4" />
-                            </Button>
-                        </TableCell>
+            {dataIssues.length > 0 && (
+              <section
+                aria-labelledby="ws-data-sources-heading"
+                className="space-y-2"
+              >
+                <h2
+                  id="ws-data-sources-heading"
+                  className="text-sm font-semibold text-foreground"
+                >
+                  Data sources
+                </h2>
+                <Card className="overflow-hidden border-border bg-card">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Status</TableHead>
+                        <TableHead>Data source</TableHead>
+                        <TableHead>Detail</TableHead>
+                        <TableHead className="w-12" />
                       </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            </Card>
-          </section>
-        )}
+                    </TableHeader>
+                    <TableBody>
+                      {dataIssues.map(src => {
+                        const meta = DATA_HEALTH_META[src.health]
+                        return (
+                          <TableRow key={src.id}>
+                            <TableCell>
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1.5 rounded-full bg-purple-500/10 px-2 py-0.5 text-xs font-medium',
+                                  meta.text,
+                                )}
+                              >
+                                <DatabaseZap
+                                  className="h-3 w-3"
+                                  aria-hidden="true"
+                                />
+                                {meta.label}
+                              </span>
+                            </TableCell>
+                            <TableCell className="font-semibold text-foreground">
+                              {src.name}
+                            </TableCell>
+                            <TableCell className="text-muted-foreground">
+                              {dataSourceDetail(src) ?? 'Cannot connect'}
+                            </TableCell>
+                            <TableCell>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8"
+                                aria-label={`View tags and models for ${src.name}`}
+                                onClick={() => setDetailId(src.id)}
+                              >
+                                <ArrowRight className="h-4 w-4" />
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })}
+                    </TableBody>
+                  </Table>
+                </Card>
+              </section>
+            )}
 
-        {alerts.length === 0 && dataIssues.length === 0 ? (
-          <Card className="border-border bg-card p-12 text-center">
-            <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-emerald-500" />
-            <p className="text-lg font-semibold text-foreground">
-              No active alerts
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              All systems in this workspace are operating normally
-            </p>
-          </Card>
-        ) : alerts.length === 0 ? null : (
-          <Card className="overflow-hidden border-border bg-card">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-10">#</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Equipment Name</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead className="w-12" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {alerts.map((alert, index) => {
-                  const Icon = getEquipmentTypeIcon(alert.nodeType)
-                  return (
-                    <TableRow key={alert.nodeId}>
-                      <TableCell className="text-muted-foreground">
-                        {index + 1}
-                      </TableCell>
-
-                      <TableCell>
-                        <span
-                          className={cn(
-                            'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium capitalize',
-                            STATUS_CLASS[alert.status] ??
-                              'bg-zinc-500/10 text-zinc-500',
-                          )}
-                        >
-                          {
-                            ALERT_STATUS_LABEL[
-                              EQUIPMENT_TO_ALERT_STATUS[alert.status]
-                            ]
-                          }
-                        </span>
-                      </TableCell>
-
-                      {/* Equipment Name */}
-                      <TableCell className="font-semibold text-foreground">
-                        {alert.nodeName}
-                      </TableCell>
-
-                      {/* Type */}
-                      <TableCell>
-                        <span className="flex items-center gap-1.5 text-muted-foreground">
-                          <Icon className="h-3.5 w-3.5 shrink-0" />
-                          <span className="capitalize">{alert.nodeType}</span>
-                        </span>
-                      </TableCell>
-
-                      {/* Navigate to equipment */}
-                      <TableCell>
-                        <Link
-                          href={`/plants/${workspaceId}?nodeId=${alert.nodeId}`}
-                        >
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8"
-                          >
-                            <ArrowRight className="h-4 w-4" />
-                          </Button>
-                        </Link>
-                      </TableCell>
+            {alerts.length === 0 && dataIssues.length === 0 ? (
+              <Card className="border-border bg-card p-12 text-center">
+                <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-emerald-500" />
+                <p className="text-lg font-semibold text-foreground">
+                  No active alerts
+                </p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  All systems in this workspace are operating normally
+                </p>
+              </Card>
+            ) : alerts.length === 0 ? null : (
+              <Card className="overflow-hidden border-border bg-card">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-10">#</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Equipment Name</TableHead>
+                      <TableHead>Type</TableHead>
+                      <TableHead className="w-12" />
                     </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-          </Card>
+                  </TableHeader>
+                  <TableBody>
+                    {alerts.map((alert, index) => {
+                      const Icon = getEquipmentTypeIcon(alert.nodeType)
+                      return (
+                        <TableRow key={alert.nodeId}>
+                          <TableCell className="text-muted-foreground">
+                            {index + 1}
+                          </TableCell>
+
+                          <TableCell>
+                            <span
+                              className={cn(
+                                'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium capitalize',
+                                STATUS_CLASS[alert.status] ??
+                                  'bg-zinc-500/10 text-zinc-500',
+                              )}
+                            >
+                              {
+                                ALERT_STATUS_LABEL[
+                                  EQUIPMENT_TO_ALERT_STATUS[alert.status]
+                                ]
+                              }
+                            </span>
+                          </TableCell>
+
+                          {/* Equipment Name */}
+                          <TableCell className="font-semibold text-foreground">
+                            {alert.nodeName}
+                          </TableCell>
+
+                          {/* Type */}
+                          <TableCell>
+                            <span className="flex items-center gap-1.5 text-muted-foreground">
+                              <Icon className="h-3.5 w-3.5 shrink-0" />
+                              <span className="capitalize">
+                                {alert.nodeType}
+                              </span>
+                            </span>
+                          </TableCell>
+
+                          {/* Navigate to equipment */}
+                          <TableCell>
+                            <Link
+                              href={`/plants/${workspaceId}?nodeId=${alert.nodeId}`}
+                            >
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8"
+                              >
+                                <ArrowRight className="h-4 w-4" />
+                              </Button>
+                            </Link>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              </Card>
+            )}
+          </>
         )}
       </div>
     </div>

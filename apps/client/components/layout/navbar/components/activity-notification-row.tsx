@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { formatDistanceToNow } from 'date-fns'
 import {
   Building2,
+  CalendarClock,
   CreditCard,
   Database,
   Gauge,
@@ -38,6 +39,7 @@ const KIND_ICON: Record<string, LucideIcon> = {
   WORKSPACE_DELETED: Trash2,
   DATA_SOURCE_SHARED: Database,
   DATA_SOURCE_UNSHARED: Database,
+  DAILY_SUMMARY: CalendarClock,
   WORKSPACE_AT_LIMIT: Gauge,
 }
 

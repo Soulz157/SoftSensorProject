@@ -449,6 +449,27 @@ describe('NavbarNotifications — platform activity', () => {
     expect(gone.tagName).not.toBe('A')
   })
 
+  it('the daily summary row opens that day on the workspace Alerts page', async () => {
+    activityHook.items = [
+      {
+        id: 'ac-3',
+        kind: 'DAILY_SUMMARY',
+        audience: 'WORKSPACE',
+        headline:
+          'Daily summary · Olefins Unit: 3 of 12 models alerted, 1 still open',
+        href: '/workspaces/ws-1/alerts?tab=daily&date=2026-11-11',
+        workspaceName: 'Olefins Unit',
+        createdAt: '2026-11-11T01:15:00.000Z',
+        unread: true,
+      },
+    ]
+    await open()
+    expect(mainRow(/3 of 12 models alerted, 1 still open/)).toHaveAttribute(
+      'href',
+      '/workspaces/ws-1/alerts?tab=daily&date=2026-11-11',
+    )
+  })
+
   it('an admin sees which events are platform-wide', async () => {
     activityHook.items = [added, deletedWs]
     await open()

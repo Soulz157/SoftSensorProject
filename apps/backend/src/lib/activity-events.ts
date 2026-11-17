@@ -27,6 +27,9 @@ export const ACTIVITY = {
   MEMBER_LEFT: 'MEMBER_LEFT',
   DATA_SOURCE_SHARED: 'DATA_SOURCE_SHARED',
   DATA_SOURCE_UNSHARED: 'DATA_SOURCE_UNSHARED',
+  /** The 08:00 summary of the workspace's models. Written only when at
+   *  least one model alerted; the snapshot itself is `DailySummarySnapshot`. */
+  DAILY_SUMMARY: 'DAILY_SUMMARY',
   /** Managers, and admins. */
   WORKSPACE_AT_LIMIT: 'WORKSPACE_AT_LIMIT',
   // ── For admins (ADMIN) ──────────────────────────────────────────────
@@ -54,6 +57,14 @@ export interface ActivityPayload {
   limit?: number;
   /** WORKSPACE_UPDATED: which settings changed. */
   changed?: string[];
+  /** DAILY_SUMMARY: the plant-local day (YYYY-MM-DD) and the headline
+   *  numbers — the full table is the snapshot's. */
+  localDate?: string;
+  watched?: number;
+  alerted?: number;
+  stillOpen?: number;
+  /** DAILY_SUMMARY: sent by hand from the page, not by the 08:00 sweep. */
+  test?: boolean;
 }
 
 /** One event as written. */
@@ -131,6 +142,13 @@ export function activityHeadline(kind: string, p: ActivityPayload): string {
       return `${actor} shared the data source ${source} with ${ws}`;
     case ACTIVITY.DATA_SOURCE_UNSHARED:
       return `The data source ${source} is no longer in ${ws}`;
+    case ACTIVITY.DAILY_SUMMARY: {
+      const alerted = p.alerted ?? 0;
+      const of = p.watched !== undefined ? ` of ${p.watched}` : '';
+      const open =
+        p.stillOpen && p.stillOpen > 0 ? `, ${p.stillOpen} still open` : '';
+      return `${p.test ? 'Test · ' : ''}Daily summary · ${p.workspaceName ?? 'a workspace'}: ${alerted}${of} models alerted${open}`;
+    }
     case ACTIVITY.WORKSPACE_AT_LIMIT: {
       const what = p.limitKind === 'members' ? 'member' : 'model';
       const cap = p.limit !== undefined ? ` (${p.limit})` : '';
@@ -161,8 +179,15 @@ export function activityHref(
   kind: string,
   audience: ActivityAudience,
   workspaceId: string | null,
+  payload: ActivityPayload = {},
 ): string | null {
   switch (kind) {
+    case ACTIVITY.DAILY_SUMMARY:
+      return workspaceId
+        ? `/workspaces/${workspaceId}/alerts?tab=daily${
+            payload.localDate ? `&date=${payload.localDate}` : ''
+          }`
+        : null;
     case ACTIVITY.PLAN_ASSIGNED:
       return '/settings?tab=plans';
     case ACTIVITY.REMOVED_FROM_WORKSPACE:
