@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { NotificationEventItem } from '@/types'
 import type { UserNotificationItem } from '@/services/user-notification'
+import type { ActivityItem } from '@/services/activity-feed'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
 const hook = {
@@ -27,6 +28,25 @@ const accountHook = {
 vi.mock('@/hooks/notifications/use-user-notifications', () => ({
   useUserNotifications: () => accountHook,
 }))
+const activityHook = {
+  items: [] as ActivityItem[],
+  unreadCount: 0,
+  loadItems: vi.fn(),
+  acknowledge: vi.fn(),
+  clearLocal: vi.fn(),
+  dismiss: vi.fn(),
+}
+vi.mock('@/hooks/notifications/use-activity-feed', () => ({
+  useActivityFeed: () => activityHook,
+}))
+beforeEach(() => {
+  activityHook.items = []
+  activityHook.unreadCount = 0
+  activityHook.loadItems = vi.fn().mockResolvedValue([])
+  activityHook.acknowledge = vi.fn()
+  activityHook.clearLocal = vi.fn()
+  activityHook.dismiss = vi.fn()
+})
 vi.mock('next/link', () => ({
   default: ({
     children,
@@ -364,5 +384,175 @@ describe("NavbarNotifications — the alert's format (MODEL-SERVE-039)", () => {
     )
     expect(hook.dismiss).toHaveBeenCalledWith(deployFailed)
     expect(hook.muteModel).not.toHaveBeenCalled()
+  })
+})
+
+const added: ActivityItem = {
+  id: 'ac-1',
+  kind: 'ADDED_TO_WORKSPACE',
+  audience: 'ACCOUNT',
+  headline: 'Ada Lovelace added you to “Olefins Unit” as Staff',
+  href: '/plants/ws-1',
+  workspaceName: 'Olefins Unit',
+  createdAt: '2026-10-30T00:00:00.000Z',
+  unread: true,
+}
+const deletedWs: ActivityItem = {
+  id: 'ac-2',
+  kind: 'WORKSPACE_DELETED',
+  audience: 'ADMIN',
+  headline: 'Ada Lovelace deleted the workspace “Old Unit”',
+  href: null,
+  workspaceName: 'Old Unit',
+  createdAt: '2026-10-29T00:00:00.000Z',
+  unread: false,
+}
+
+/** The row itself, not its Remove button (whose label repeats the text). */
+function mainRow(text: RegExp) {
+  const row = screen
+    .getAllByRole('menuitem')
+    .find(
+      r =>
+        text.test(r.textContent ?? '') &&
+        !(r.getAttribute('aria-label') ?? '').startsWith('Remove'),
+    )
+  if (!row) throw new Error(`no row matching ${text}`)
+  return row
+}
+
+describe('NavbarNotifications — platform activity', () => {
+  beforeEach(() => {
+    accountHook.items = []
+    accountHook.unreadCount = 0
+    accountHook.markAllRead = vi.fn()
+    hook.unreadCount = 0
+    hook.items = []
+    hook.loadItems = vi.fn().mockResolvedValue([])
+    for (const k of [
+      'markAllRead',
+      'dismiss',
+      'clearAll',
+      'muteModel',
+    ] as const)
+      hook[k] = vi.fn()
+  })
+
+  it('lists platform events under Activity, linking where there is somewhere to go', async () => {
+    activityHook.items = [added, deletedWs]
+    await open()
+    expect(screen.getByRole('region', { name: 'Activity' })).toBeInTheDocument()
+    const link = mainRow(/added you to “Olefins Unit” as Staff/)
+    expect(link).toHaveAttribute('href', '/plants/ws-1')
+    // A deleted workspace has nowhere to open: a row, not a link.
+    const gone = mainRow(/deleted the workspace “Old Unit”/)
+    expect(gone.tagName).not.toBe('A')
+  })
+
+  it('an admin sees which events are platform-wide', async () => {
+    activityHook.items = [added, deletedWs]
+    await open()
+    expect(screen.getAllByText('Admin')).toHaveLength(1)
+    expect(
+      within(mainRow(/deleted the workspace/)).getByText('Admin'),
+    ).toBeInTheDocument()
+  })
+
+  it('counts every source in the badge', () => {
+    hook.unreadCount = 1
+    accountHook.unreadCount = 1
+    activityHook.unreadCount = 3
+    render(
+      <TooltipProvider>
+        <NavbarNotifications />
+      </TooltipProvider>,
+    )
+    expect(screen.getByText('5')).toBeInTheDocument()
+  })
+
+  it('interleaves platform and model lifecycle events newest first under one Activity', async () => {
+    const retrained: NotificationEventItem = {
+      ...item,
+      id: 'ev-9',
+      modelName: 'Soft Sensor C',
+      axis: 'DEPLOY',
+      kind: 'RETRAIN_SUCCEEDED',
+      severity: 'INFO',
+      createdAt: '2026-10-31T00:00:00.000Z',
+    }
+    hook.items = [retrained]
+    hook.loadItems = vi.fn().mockResolvedValue([retrained])
+    activityHook.items = [added]
+    await open()
+    const section = screen.getByRole('region', { name: 'Activity' })
+    const rows = within(section).getAllByRole('menuitem')
+    const text = rows.map(r => r.textContent ?? '')
+    expect(text.findIndex(t => /Soft Sensor C/.test(t))).toBeLessThan(
+      text.findIndex(t => /added you/.test(t)),
+    )
+  })
+
+  it('opening marks read up to the newest event in EITHER list, once', async () => {
+    const older: NotificationEventItem = {
+      ...item,
+      createdAt: '2026-10-08T02:00:00.000Z',
+    }
+    hook.items = [older]
+    hook.loadItems = vi.fn().mockResolvedValue([older])
+    activityHook.items = [added]
+    activityHook.loadItems = vi.fn().mockResolvedValue([added])
+    await open()
+    await vi.waitFor(() =>
+      // The platform event (10-30) is newer than the model one (10-08).
+      expect(hook.markAllRead).toHaveBeenCalledWith('2026-10-30T00:00:00.000Z'),
+    )
+    expect(hook.markAllRead).toHaveBeenCalledTimes(1)
+    expect(activityHook.acknowledge).toHaveBeenCalledTimes(1)
+  })
+
+  it('with only platform events, opening still marks them read', async () => {
+    activityHook.items = [added]
+    activityHook.loadItems = vi.fn().mockResolvedValue([added])
+    await open()
+    await vi.waitFor(() =>
+      expect(hook.markAllRead).toHaveBeenCalledWith('2026-10-30T00:00:00.000Z'),
+    )
+  })
+
+  it('Clear all shows for platform events alone, and clears up to the newest across both', async () => {
+    activityHook.items = [added]
+    const user = await open()
+    await user.click(screen.getByRole('menuitem', { name: 'Clear all' }))
+    expect(hook.clearAll).toHaveBeenCalledWith('2026-10-30T00:00:00.000Z')
+    expect(activityHook.clearLocal).toHaveBeenCalledTimes(1)
+  })
+
+  it('X removes the platform row', async () => {
+    activityHook.items = [added]
+    const user = await open()
+    await user.click(
+      screen.getByRole('menuitem', { name: /Remove notification: Ada/ }),
+    )
+    expect(activityHook.dismiss).toHaveBeenCalledWith(added)
+    expect(hook.dismiss).not.toHaveBeenCalled()
+  })
+
+  it('says "Nothing new." only when every source is empty', async () => {
+    await open()
+    expect(screen.getByText('Nothing new.')).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Clear all' })).toBeNull()
+  })
+
+  it('does not say "Nothing new." when only platform activity is present', async () => {
+    activityHook.items = [added]
+    await open()
+    expect(screen.queryByText('Nothing new.')).toBeNull()
+  })
+
+  it('no button is nested inside any platform row', async () => {
+    activityHook.items = [added, deletedWs]
+    await open()
+    for (const row of screen.getAllByRole('menuitem'))
+      expect(row.querySelector('button')).toBeNull()
   })
 })

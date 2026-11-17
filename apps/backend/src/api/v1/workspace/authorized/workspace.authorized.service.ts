@@ -8,6 +8,12 @@ import {
   loadWorkspaceLimits,
 } from '@/lib/workspace-limits';
 import { PrismaService } from '@softsensor/prisma';
+import {
+  activityNames,
+  noteIfAtLimit,
+  recordActivityWith,
+} from '@/lib/activity';
+import { ACTIVITY, changedWorkspaceFields } from '@/lib/activity-events';
 import { deriveDeployStatuses, overlayDeployStatus } from '@/lib/deploy-status';
 import { writeFile, mkdir } from 'fs/promises';
 import { extname, join } from 'path';
@@ -338,6 +344,32 @@ export class WorkspaceAuthorizedService {
       }),
     ]);
 
+    // After the commit, best-effort. Soft delete keeps the members, so the
+    // WORKSPACE row still reaches them; admins get their own copy.
+    await recordActivityWith(this.prisma, async () => {
+      const n = await activityNames(this.prisma, id, [userId]);
+      const payload = {
+        workspaceName: n.workspaceName,
+        actorName: n.person(userId),
+      };
+      return [
+        {
+          kind: ACTIVITY.WORKSPACE_DELETED,
+          audience: 'WORKSPACE',
+          workspaceId: id,
+          actorId: userId,
+          payload,
+        },
+        {
+          kind: ACTIVITY.WORKSPACE_DELETED,
+          audience: 'ADMIN',
+          workspaceId: id,
+          actorId: userId,
+          payload,
+        },
+      ];
+    });
+
     return {
       statusCode: 200,
       message: 'Workspace deleted',
@@ -420,6 +452,43 @@ export class WorkspaceAuthorizedService {
       });
     });
 
+    await recordActivityWith(this.prisma, async () => {
+      const n = await activityNames(this.prisma, workspaceId, [
+        actorId,
+        target.id,
+      ]);
+      return [
+        {
+          kind: ACTIVITY.ADDED_TO_WORKSPACE,
+          audience: 'ACCOUNT',
+          userId: target.id,
+          workspaceId,
+          actorId,
+          payload: {
+            workspaceName: n.workspaceName,
+            actorName: n.person(actorId),
+            role: dto.role,
+          },
+        },
+        {
+          kind: ACTIVITY.MEMBER_JOINED,
+          audience: 'WORKSPACE',
+          workspaceId,
+          managersOnly: true,
+          actorId,
+          // They have their own "added you" — not also "X joined".
+          hiddenFrom: [target.id],
+          payload: {
+            workspaceName: n.workspaceName,
+            actorName: n.person(actorId),
+            targetName: n.person(target.id),
+            role: dto.role,
+          },
+        },
+      ];
+    });
+    await noteIfAtLimit(this.prisma, workspaceId, 'members', actorId);
+
     return {
       statusCode: 201,
       message: 'Member invited successfully',
@@ -493,6 +562,24 @@ export class WorkspaceAuthorizedService {
       },
     });
 
+    await recordActivityWith(this.prisma, async () => {
+      const n = await activityNames(this.prisma, workspaceId, [actorId]);
+      return [
+        {
+          kind: ACTIVITY.WORKSPACE_ROLE_CHANGED,
+          audience: 'ACCOUNT',
+          userId: member.userId,
+          workspaceId,
+          actorId,
+          payload: {
+            workspaceName: n.workspaceName,
+            actorName: n.person(actorId),
+            role: dto.role,
+          },
+        },
+      ];
+    });
+
     return {
       statusCode: 200,
       message: 'Member role updated',
@@ -532,6 +619,44 @@ export class WorkspaceAuthorizedService {
     }
 
     await this.prisma.workspaceMember.delete({ where: { id: memberId } });
+
+    // The removed member is no longer one, so their notice is ACCOUNT. A
+    // member leaving on their own tells only the managers.
+    const left = member.userId === actorId;
+    await recordActivityWith(this.prisma, async () => {
+      const n = await activityNames(this.prisma, workspaceId, [
+        actorId,
+        member.userId,
+      ]);
+      const payload = {
+        workspaceName: n.workspaceName,
+        actorName: n.person(actorId),
+        targetName: n.person(member.userId),
+      };
+      return [
+        ...(left
+          ? []
+          : [
+              {
+                kind: ACTIVITY.REMOVED_FROM_WORKSPACE,
+                audience: 'ACCOUNT' as const,
+                userId: member.userId,
+                workspaceId,
+                actorId,
+                payload,
+              },
+            ]),
+        {
+          kind: left ? ACTIVITY.MEMBER_LEFT : ACTIVITY.MEMBER_REMOVED,
+          audience: 'WORKSPACE',
+          workspaceId,
+          managersOnly: true,
+          actorId,
+          hiddenFrom: [member.userId],
+          payload,
+        },
+      ];
+    });
 
     return {
       statusCode: 200,
@@ -594,6 +719,23 @@ export class WorkspaceAuthorizedService {
         },
       }),
     ]);
+
+    await recordActivityWith(this.prisma, async () => {
+      const n = await activityNames(this.prisma, id, [user.id]);
+      return [
+        {
+          kind: ACTIVITY.WORKSPACE_UPDATED,
+          audience: 'WORKSPACE',
+          workspaceId: id,
+          actorId: user.id,
+          payload: {
+            workspaceName: n.workspaceName,
+            actorName: n.person(user.id),
+            changed: changedWorkspaceFields({ name, color, icon, description }),
+          },
+        },
+      ];
+    });
 
     return {
       statusCode: 200,

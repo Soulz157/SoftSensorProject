@@ -10,6 +10,8 @@ import {
   ResetPasswordRequestDto,
 } from './dto/auth.public.dto';
 import { AppException } from '@softsensor/common';
+import { recordActivity } from '@/lib/activity';
+import { ACTIVITY, personName } from '@/lib/activity-events';
 import { REFRESH_TOKEN_TTL_MS } from '@/config/cookie.config';
 import { env } from '@/config/env.config';
 import { MailAuthorizedService } from '../../mail/authorized/mail.authorized.service';
@@ -72,6 +74,16 @@ export class AuthPublicService {
     }
 
     await this.subscribeToFreePlan(user.id);
+
+    // For the admins: a name only — the e-mail stays out of the bell.
+    await recordActivity(this.prisma, [
+      {
+        kind: ACTIVITY.USER_REGISTERED,
+        audience: 'ADMIN',
+        payload: { targetName: personName(user, 'A new user') },
+        dedupeKey: `registered:${user.id}`,
+      },
+    ]);
 
     return {
       statusCode: 201,

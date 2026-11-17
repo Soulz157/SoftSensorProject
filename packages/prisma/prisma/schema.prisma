@@ -128,6 +128,10 @@ model User {
   notificationReadMarker NotificationReadMarker?
   notificationUserMutes  NotificationUserMute[]
   notificationDismissals NotificationDismissal[]
+  /// The bell's platform activity: events addressed to this user alone, and
+  /// the ones they hid.
+  activityEvents         ActivityEvent[]
+  activityDismissals     ActivityDismissal[]
   healthAcks             ModelHealthAck[]
   healthNotes            ModelHealthNote[]
   healthShelves          ModelHealthShelve[]
@@ -184,6 +188,7 @@ model Workspace {
   /// (workspace channels + per-channel per-model mute, not per-model channels).
   notificationChannels NotificationChannel[]
   notificationEvents   NotificationEvent[]
+  activityEvents       ActivityEvent[]
 
   @@index([ownerId])
 }
@@ -2831,4 +2836,80 @@ model PlantMaintenanceWindow {
 
   @@index([plantId, endsAt])
   @@index([endsAt])
+}
+
+/// Who a platform-activity event is for. Decided at READ time against the
+/// reader (like NotificationEvent), so one row serves everyone it concerns.
+enum ActivityAudience {
+  /// One user: `userId` (their plan, their own membership changes).
+  ACCOUNT
+  /// The members of `workspaceId` — all of them, or only its managers
+  /// (owner and non-VIEWER members) when `managersOnly`.
+  WORKSPACE
+  /// Platform admins.
+  ADMIN
+}
+
+/// The navbar bell's platform activity: plans, workspaces, members, data
+/// sources, quotas — never model health, which lives on the Overview, the
+/// sidebar and the model's Monitoring tab. One row per event and audience;
+/// written best-effort AFTER the action it reports has committed, so a
+/// failed write can never undo or fail that action.
+model ActivityEvent {
+  id String @id @default(uuid())
+
+  /// Catalogue: apps/backend/src/lib/activity-events.ts.
+  kind     String
+  audience ActivityAudience
+
+  /// ACCOUNT: the one reader.
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// WORKSPACE: whose members read it. Also kept on ADMIN rows for the link.
+  /// SetNull: the payload already names the workspace, and an admin's record
+  /// of a deleted workspace should outlive it.
+  workspaceId  String?
+  workspace    Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  managersOnly Boolean    @default(false)
+
+  /// Who did it; never shown the event about their own action. Null for
+  /// system events (plan expiry, quota).
+  actorId String?
+
+  /// Users who must not see this row although its audience covers them: the
+  /// actor, and the person it is about when they get their own ACCOUNT copy
+  /// ("you were added" — not also "Ada joined"). A plain array (never NULL),
+  /// so "not mine" filters exactly.
+  hiddenFrom String[] @default([])
+
+  /// Names only (no e-mail): workspace, actor, target, plan, counts.
+  payload Json
+
+  /// Set for events that must not repeat (a plan threshold, a quota).
+  dedupeKey String? @unique
+
+  createdAt DateTime @default(now())
+
+  dismissals ActivityDismissal[]
+
+  @@index([audience, createdAt])
+  @@index([userId, createdAt])
+  @@index([workspaceId, createdAt])
+  @@index([createdAt])
+}
+
+/// Per-user removal of ONE activity event from the bell (the row's X).
+/// Read state and "Clear all" are shared with the model events through
+/// NotificationReadMarker, so the bell has one watermark.
+model ActivityDismissal {
+  userId  String
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eventId String
+  event   ActivityEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@id([userId, eventId])
+  @@index([eventId])
 }

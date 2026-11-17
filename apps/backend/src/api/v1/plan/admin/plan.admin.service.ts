@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '@softsensor/prisma';
+import { recordActivity } from '@/lib/activity';
+import { ACTIVITY } from '@/lib/activity-events';
 import { AppException } from '@softsensor/common';
 import type { AssignPlanDto, CreatePlanDto } from './dto/plan.admin.dto';
 
@@ -77,6 +79,17 @@ export class PlanAdminService {
         },
         include: { plan: true },
       }),
+    ]);
+
+    // The user hears it in their bell; the admin who did it does not.
+    await recordActivity(this.prisma, [
+      {
+        kind: ACTIVITY.PLAN_ASSIGNED,
+        audience: 'ACCOUNT',
+        userId,
+        payload: { planName: plan.name },
+        dedupeKey: `plan:${subscription.id}`,
+      },
     ]);
 
     return {

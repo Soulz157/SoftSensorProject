@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
 import { assertWorkspaceCapacity } from '@/lib/workspace-limits';
+import { noteIfAtLimit } from '@/lib/activity';
 import { getRunManifest } from '@/lib/python-preprocess-client';
 import { buildModelVersionData } from '@/lib/model-version-from-run';
 import { ModelConfigSchema } from '@/api/v1/model/authorized/dto/model.authorized.dto';
@@ -691,6 +692,10 @@ export class ModelDraftAuthorizedService {
 
         return { model: created, version };
       });
+
+      // AFTER Save has committed, outside its transaction: the persistence
+      // boundary stays exactly as it was. Never throws.
+      await noteIfAtLimit(this.prisma, draft.workspaceId, 'models', user.id);
 
       return {
         statusCode: 201,

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { assertWorkspaceCapacity } from '@/lib/workspace-limits';
+import { noteIfAtLimit } from '@/lib/activity';
 import { AppException } from '@softsensor/common';
 import { PrismaService } from '@softsensor/prisma';
 import { z } from 'zod';
@@ -256,6 +257,8 @@ export class ModelAuthorizedService {
         include: NODE_INCLUDE,
       });
     });
+    // After the commit; never throws (the bell's "workspace is full").
+    await noteIfAtLimit(this.prisma, dto.workspaceId, 'models', userId);
     return {
       statusCode: 201,
       message: 'Model created',

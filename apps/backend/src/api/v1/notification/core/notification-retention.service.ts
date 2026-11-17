@@ -58,6 +58,16 @@ export class NotificationRetentionService
       if (result.count > 0) {
         this.log.log(`retention sweep deleted ${result.count} event(s)`);
       }
+      // The bell's platform activity ages out on the same rule (its
+      // dismissals cascade with it).
+      const activity = await this.prisma.activityEvent.deleteMany({
+        where: { createdAt: { lt: cutoff } },
+      });
+      if (activity.count > 0) {
+        this.log.log(
+          `retention sweep deleted ${activity.count} activity event(s)`,
+        );
+      }
     } catch (err) {
       this.log.warn(`retention sweep failed: ${(err as Error).message}`);
     } finally {

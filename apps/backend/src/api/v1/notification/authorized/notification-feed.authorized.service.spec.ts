@@ -65,6 +65,26 @@ describe('NotificationFeedAuthorizedService (MODEL-SERVE-022-T07/V08)', () => {
       });
     });
 
+    it('the bell carries model LIFECYCLE only — health stays off it, in the list and the count alike', async () => {
+      const prisma = buildPrisma();
+      const service = new NotificationFeedAuthorizedService(prisma as never);
+      await service.listEventsService(user(), undefined, undefined);
+      await service.unreadCountService(user());
+      const listWhere = (
+        prisma.notificationEvent.findMany.mock.calls as unknown[][]
+      )[0][0] as { where: { kind: { in: string[] } } };
+      const countWhere = (
+        prisma.notificationEvent.count.mock.calls as unknown[][]
+      )[0][0] as { where: { kind: { in: string[] } } };
+      for (const where of [listWhere.where, countWhere.where]) {
+        expect(where.kind.in).toEqual(
+          expect.arrayContaining(['RETRAIN_SUCCEEDED', 'PREFLIGHT_FAILED']),
+        );
+        expect(where.kind.in).not.toContain('MONITORING_ALERT');
+        expect(where.kind.in).not.toContain('SENSOR_FROZEN');
+      }
+    });
+
     it('an ADMIN gets the unrestricted workspace filter', async () => {
       const prisma = buildPrisma();
       const service = new NotificationFeedAuthorizedService(prisma as never);

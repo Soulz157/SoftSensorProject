@@ -61,6 +61,7 @@ export interface FeedHandled {
   by: string | null;
   until: string | null;
 }
+import { BELL_MODEL_KINDS } from '@/lib/activity-events';
 import {
   notificationHeadline,
   VERSIONED_KINDS,
@@ -103,6 +104,11 @@ export class NotificationFeedAuthorizedService {
     user: Auth.UserPayload,
   ): PrismaTypes.NotificationEventWhereInput {
     return {
+      // The bell carries model LIFECYCLE only (deployed, stopped, promoted,
+      // retrained). Health — critical, warning, frozen, recovered — lives on
+      // the Overview, the sidebar and the Monitoring tab, and still goes to
+      // Teams / e-mail; it no longer lands in the bell.
+      kind: { in: BELL_MODEL_KINDS },
       workspace: this.workspaceWhere(user),
       model: { notificationUserMutes: { none: { userId: user.id } } },
       dismissals: { none: { userId: user.id } },

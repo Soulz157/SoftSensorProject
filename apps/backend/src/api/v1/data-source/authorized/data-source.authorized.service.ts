@@ -7,6 +7,8 @@ import {
 import { AppException } from '@softsensor/common';
 import { encryptSecret } from '@/lib/crypto';
 import { dataSourceAccessWhere } from '@/lib/data-source-access';
+import { activityNames, recordActivityWith } from '@/lib/activity';
+import { ACTIVITY } from '@/lib/activity-events';
 import type {
   CreateDataSourceDto,
   UpdateDataSourceDto,
@@ -98,6 +100,57 @@ export class DataSourceAuthorizedService {
     };
   }
 
+  /**
+   * The bell: a source moved into or out of a workspace. After the write has
+   * committed, best-effort; nothing when the workspace did not change.
+   */
+  private async recordShareChange(
+    actorId: string,
+    sourceName: string,
+    from: string | null,
+    to: string | null,
+  ): Promise<void> {
+    if (from === to) return;
+    await recordActivityWith(this.prisma, async () => {
+      const [fromNames, toNames] = await Promise.all([
+        from ? activityNames(this.prisma, from, [actorId]) : null,
+        to ? activityNames(this.prisma, to, [actorId]) : null,
+      ]);
+      return [
+        ...(from && fromNames
+          ? [
+              {
+                kind: ACTIVITY.DATA_SOURCE_UNSHARED,
+                audience: 'WORKSPACE' as const,
+                workspaceId: from,
+                actorId,
+                payload: {
+                  workspaceName: fromNames.workspaceName,
+                  actorName: fromNames.person(actorId),
+                  sourceName,
+                },
+              },
+            ]
+          : []),
+        ...(to && toNames
+          ? [
+              {
+                kind: ACTIVITY.DATA_SOURCE_SHARED,
+                audience: 'WORKSPACE' as const,
+                workspaceId: to,
+                actorId,
+                payload: {
+                  workspaceName: toNames.workspaceName,
+                  actorName: toNames.person(actorId),
+                  sourceName,
+                },
+              },
+            ]
+          : []),
+      ];
+    });
+  }
+
   async createDataSourceService(
     userId: string,
     dto: CreateDataSourceDto,
@@ -122,6 +175,7 @@ export class DataSourceAuthorizedService {
       },
       include: { createdBy: { select: { firstName: true, lastName: true } } },
     });
+    await this.recordShareChange(userId, item.name, null, item.workspaceId);
     return {
       statusCode: 201,
       message: 'Data source created successfully',
@@ -171,6 +225,12 @@ export class DataSourceAuthorizedService {
       },
       include: { createdBy: { select: { firstName: true, lastName: true } } },
     });
+    await this.recordShareChange(
+      userId,
+      item.name,
+      existing.workspaceId,
+      item.workspaceId,
+    );
     return {
       statusCode: 200,
       message: 'Data source updated successfully',
@@ -189,6 +249,12 @@ export class DataSourceAuthorizedService {
       });
     }
     await this.prisma.dataSource.delete({ where: { id } });
+    await this.recordShareChange(
+      userId,
+      existing.name,
+      existing.workspaceId,
+      null,
+    );
     return {
       statusCode: 200,
       message: 'Data source deleted successfully',
