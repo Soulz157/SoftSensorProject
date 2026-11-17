@@ -413,6 +413,80 @@ describe('InferenceWindowAuthorizedService.putScheduleService — D5 enable-time
     expect(prisma.inferenceSchedule.upsert).not.toHaveBeenCalled();
   });
 
+  describe('the failed-deploy notification carries the tags as a list', () => {
+    async function refuseWith(preflight: Record<string, unknown>) {
+      const prisma = buildPrisma({
+        model: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'model-1',
+            workspaceId: 'ws-1',
+            name: 'Soft Sensor C',
+            workspace: { id: 'ws-1', name: 'Plant A' },
+            data: {},
+          }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        modelVersion: {
+          findFirst: jest
+            .fn()
+            .mockResolvedValue({ id: 'version-1', sourceDatasetId: 'ds-1' }),
+        },
+        dataset: {
+          findUnique: jest.fn().mockResolvedValue({
+            sourceIds: ['src-a'],
+            pipelineConfig: {
+              sourceFetchConfigs: { 'src-a': { intervalTime: '1m' } },
+              baseTags: ['tag1'],
+            },
+          }),
+        },
+      });
+      const notifications = buildNotifications();
+      const service = makeService(
+        prisma,
+        buildDescriptor(),
+        buildTruthSweeper(),
+        buildMonitoring(),
+        buildInputStatus({
+          preflightSourceService: jest.fn().mockResolvedValue(preflight),
+        }),
+        buildScheduler(),
+        buildLivePredict(),
+        notifications,
+      );
+      await expect(
+        service.putScheduleService('model-1', { enabled: true }, user),
+      ).rejects.toMatchObject({ statusCode: 422 });
+      // The notification is fire-and-forget: let it settle.
+      await new Promise((r) => setImmediate(r));
+      return notifications.enqueueDiscrete.mock.calls[0]?.[0] as
+        | { event: string; rawDetailSuffix: string }
+        | undefined;
+    }
+
+    it('one tag per line when the preflight named tags; the API error stays the flat sentence', async () => {
+      const call = await refuseWith({
+        ok: false,
+        reason: 'PI returned nothing for: A, B.',
+        reasonParts: {
+          lead: 'PI returned nothing for:',
+          tags: ['A', 'B'],
+          tail: null,
+        },
+      });
+      expect(call?.event).toBe('PREFLIGHT_FAILED');
+      expect(call?.rawDetailSuffix).toBe('PI returned nothing for:\n• A\n• B');
+    });
+
+    it('a refusal with no tag list notifies with the plain sentence, as before', async () => {
+      const call = await refuseWith({
+        ok: false,
+        reason: 'Cannot reach the data source.',
+      });
+      expect(call?.rawDetailSuffix).toBe('Cannot reach the data source.');
+    });
+  });
+
   it('probes the source the caller actually chose, not the one already on the row', async () => {
     // Probing one source and enabling another is the silently-wrong-but-
     // still-returns-an-answer class this whole feature exists to close.

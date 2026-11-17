@@ -43,6 +43,17 @@ import { readLiveSourceOverride } from '@/lib/live-source-override';
 /** PI's own quality vocabulary, mapped into this system's display terms.
  *  `UNKNOWN` means PI returned nothing for the tag (or was unreachable) —
  *  never "assume Good". */
+/**
+ * The preflight's verdict. `reason` is the flat sentence (the API error, the
+ * toast, the stored `preflightReason`); `reasonParts` is the SAME content with
+ * the tag list pulled out, for the notification to draw as a list.
+ */
+export interface PreflightResult {
+  ok: boolean | null;
+  reason: string | null;
+  reasonParts?: { lead: string; tags: string[]; tail: string | null };
+}
+
 /** DataSource types the inference scheduler can fetch a window from. */
 export const SCHEDULABLE_SOURCE_TYPES: readonly string[] = ['aveva', 'sql'];
 
@@ -163,7 +174,7 @@ export class ModelInputStatusAuthorizedService {
     // MODEL-SERVE-037-T04. The binding being STARTED, not the stored one: a
     // live source override probes the PI tags its columns map to.
     columnTagMap?: Record<string, string>,
-  ): Promise<{ ok: boolean | null; reason: string | null }> {
+  ): Promise<PreflightResult> {
     const source = await this.prisma.dataSource.findUnique({
       where: { id: sourceId },
       select: { type: true },
@@ -223,6 +234,16 @@ export class ModelInputStatusAuthorizedService {
           `this model's dataset nor recorded in its feature spec (${shown}${more}), ` +
           'so scheduled inference could not rebuild them from PI. Re-save the ' +
           'dataset so its feature spec records them, then retrain.',
+        // The notification lists EVERY column, one per line (the flat text
+        // above keeps its "first five and N more" for the toast).
+        reasonParts: {
+          lead:
+            `${unrecorded.length} feature column(s) are neither a base tag of ` +
+            "this model's dataset nor recorded in its feature spec, so " +
+            'scheduled inference could not rebuild them from PI.',
+          tags: unrecorded,
+          tail: 'Re-save the dataset so its feature spec records them, then retrain.',
+        },
       };
     }
 
@@ -238,6 +259,13 @@ export class ModelInputStatusAuthorizedService {
           'PI is reachable but returned no current reading for any of this ' +
           `model's ${features.length} feature column(s): ` +
           `${features.map((f) => f.column).join(', ')}.`,
+        reasonParts: {
+          lead:
+            'PI is reachable but returned no current reading for any of this ' +
+            `model's ${features.length} feature column(s):`,
+          tags: features.map((f) => f.column),
+          tail: null,
+        },
       };
     }
 
@@ -254,6 +282,11 @@ export class ModelInputStatusAuthorizedService {
           'PI returned no current reading for these mapped tags: ' +
           unread.map((c) => `${c} → ${map[c] ?? c}`).join(', ') +
           '. Check the column-to-tag mapping.',
+        reasonParts: {
+          lead: 'PI returned no current reading for these mapped tags:',
+          tags: unread.map((c) => `${c} → ${map[c] ?? c}`),
+          tail: 'Check the column-to-tag mapping.',
+        },
       };
     }
 

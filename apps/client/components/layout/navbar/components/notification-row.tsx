@@ -149,13 +149,37 @@ export function NotificationRow({
                   <div key={field.label} className="contents">
                     <dt className="text-muted-foreground">{field.label}</dt>
                     <dd
-                      title={field.value}
+                      title={field.tags ? undefined : field.value}
                       className={cn(
                         'min-w-0 break-words',
-                        field.label === 'Reason' && 'line-clamp-2',
+                        // A plain reason keeps its two-line clamp; one with a
+                        // tag list shows the sentence and every tag.
+                        field.label === 'Reason' &&
+                          !field.tags &&
+                          'line-clamp-2',
                       )}
                     >
                       {field.value}
+                      {field.tags && (
+                        <ul
+                          aria-label={`${field.label}: ${field.tags.length} tags`}
+                          className="mt-1 flex max-h-32 flex-wrap gap-1 overflow-y-auto"
+                        >
+                          {field.tags.map(tag => (
+                            <li
+                              key={tag}
+                              className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] break-all"
+                            >
+                              {tag}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {field.note && (
+                        <span className="mt-1 block text-muted-foreground">
+                          {field.note}
+                        </span>
+                      )}
                     </dd>
                   </div>
                 ))}

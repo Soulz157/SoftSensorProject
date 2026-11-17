@@ -362,6 +362,53 @@ describe("NavbarNotifications — the alert's format (MODEL-SERVE-039)", () => {
     ).toHaveAttribute('href', '/models/m-1?tab=monitoring')
   })
 
+  it('a Reason with a tag list shows the sentence, then one chip per tag — not a comma sentence', async () => {
+    const tags = [
+      'AI001A2.PV',
+      'FI001.PV',
+      'Reflux_ratio_per_total_feed_of_Quench_oil_tower',
+    ]
+    hook.items = [
+      {
+        ...deployFailed,
+        reasonText: [
+          "PI is reachable but returned no current reading for any of this model's 3 feature column(s):",
+          ...tags.map(t => `• ${t}`),
+          'Check the mapping.',
+        ].join('\n'),
+      },
+    ]
+    const user = await open()
+    await user.click(
+      screen.getByRole('menuitem', {
+        name: /Lab Quality-1 Soft Sensor: deploy failed/,
+      }),
+    )
+    expect(
+      screen.getByText(/returned no current reading for any of this model/),
+    ).toBeInTheDocument()
+    const list = screen.getByRole('list', { name: 'Reason: 3 tags' })
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map(li => li.textContent),
+    ).toEqual(tags)
+    // What follows the list stays visible under it.
+    expect(screen.getByText('Check the mapping.')).toBeInTheDocument()
+    // No leftover bullet glyphs in the sentence.
+    expect(screen.queryByText(/•/)).toBeNull()
+  })
+
+  it('a plain Reason is unchanged: no chips', async () => {
+    const user = await open()
+    await user.click(
+      screen.getByRole('menuitem', {
+        name: /Lab Quality-1 Soft Sensor: deploy failed/,
+      }),
+    )
+    expect(screen.queryByRole('list', { name: /Reason/ })).toBeNull()
+  })
+
   it('clicking again folds it back, and other rows stay folded', async () => {
     const user = await open()
     const name = /Lab Quality-1 Soft Sensor: deploy failed/

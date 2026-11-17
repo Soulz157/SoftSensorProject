@@ -1,3 +1,4 @@
+import { readTagBlock } from '@/lib/notification-tags'
 import {
   notificationEventDetail,
   notificationToastTitle,
@@ -74,6 +75,19 @@ export function rowSummary(item: NotificationEventItem): string {
 export interface RowField {
   label: string
   value: string
+  /** A tag list the field carried (Reason / Frozen), one entry per tag: drawn
+   *  as chips under `value` instead of a comma sentence. */
+  tags?: string[]
+  /** What follows the tag list, if anything. */
+  note?: string | null
+}
+
+/** A Reason / Frozen field: the sentence, and its tag list when it has one. */
+function textField(label: string, text: string): RowField {
+  const block = readTagBlock(text)
+  return block && block.tags.length > 0
+    ? { label, value: block.lead, tags: block.tags, note: block.tail }
+    : { label, value: text }
 }
 
 /** The label/value lines shown when a row is expanded, in the alert's
@@ -97,8 +111,8 @@ export function rowFields(item: NotificationEventItem): RowField[] {
       value: item.detailText ?? notificationEventDetail(item),
     })
   }
-  if (item.reasonText) fields.push({ label: 'Reason', value: item.reasonText })
-  if (item.frozenText) fields.push({ label: 'Frozen', value: item.frozenText })
+  if (item.reasonText) fields.push(textField('Reason', item.reasonText))
+  if (item.frozenText) fields.push(textField('Frozen', item.frozenText))
   return fields
 }
 

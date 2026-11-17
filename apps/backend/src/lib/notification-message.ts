@@ -1,3 +1,9 @@
+import {
+  TAG_BULLET,
+  inColumns,
+  readTagBlock,
+  writeTagBlock,
+} from './notification-tags';
 import { env } from '@/config/env.config';
 import { redactUrls } from './redact-urls';
 import type { HealthReason, HealthStatus } from './model-health';
@@ -173,14 +179,19 @@ export function buildNotificationMessage(
   }
 
   if (input.frozenColumns && input.frozenColumns.length > 0) {
-    const cols = input.frozenColumns
-      .map((f) =>
-        f.flatMinutes !== null
-          ? `${f.column} (flat ${f.flatMinutes}min)`
-          : f.column,
-      )
-      .join(', ');
-    lines.push(`Frozen: ${cols}`);
+    const n = input.frozenColumns.length;
+    // One tag per line: a model can have a dozen frozen inputs, and a comma
+    // sentence of them is exactly what nobody can scan.
+    lines.push(
+      `Frozen: ${writeTagBlock(
+        `${n} tag${n === 1 ? '' : 's'} not moving`,
+        input.frozenColumns.map((f) =>
+          f.flatMinutes !== null
+            ? `${f.column} (flat ${f.flatMinutes}min)`
+            : f.column,
+        ),
+      )}`,
+    );
   }
 
   lines.push(`Timestamp: ${formatTimestamp(input.at)}`);
@@ -281,18 +292,89 @@ export function monitoringTransitionDetail(
  * Adaptive Card inside an `attachments` array is the documented, supported
  * body for that trigger.
  */
+/** Tags per Teams row group: three columns read as a table, not a wall. */
+const TAG_COLUMNS = 3;
+
+/** A titled grid of tags for an Adaptive Card: a ColumnSet of three columns,
+ *  one monospace TextBlock per tag (a line break inside one TextBlock is not
+ *  reliable across Teams clients, so each tag is its own block). */
+function teamsTagSection(section: {
+  title: string;
+  tags: string[];
+  note: string | null;
+}): unknown[] {
+  return [
+    {
+      type: 'TextBlock',
+      text: section.title,
+      weight: 'Bolder',
+      size: 'Small',
+      spacing: 'Medium',
+      separator: true,
+    },
+    {
+      type: 'ColumnSet',
+      columns: inColumns(section.tags, TAG_COLUMNS).map((col) => ({
+        type: 'Column',
+        width: 'stretch',
+        items: col.map((tag) => ({
+          type: 'TextBlock',
+          text: tag,
+          fontType: 'Monospace',
+          size: 'Small',
+          wrap: true,
+          spacing: 'None',
+        })),
+      })),
+    },
+    ...(section.note
+      ? [
+          {
+            type: 'TextBlock',
+            text: section.note,
+            wrap: true,
+            isSubtle: true,
+            spacing: 'Small',
+          },
+        ]
+      : []),
+  ];
+}
+
 export function renderTeamsCard(msg: RenderedMessage): unknown {
   if (msg.daily) return renderTeamsDailyCard(msg, msg.daily);
   if (msg.digest) return renderTeamsDigestCard(msg, msg.digest);
   const f = parseNotificationBody(msg.bodyText);
+  // A tag list in the Reason or Frozen field is drawn as a grid below the
+  // facts instead of one long comma sentence inside a fact row.
+  const reasonBlock = f.reason ? readTagBlock(f.reason) : null;
+  const frozenBlock = f.frozen ? readTagBlock(f.frozen) : null;
+  const tagSections = [
+    reasonBlock && {
+      title: `🏷️ Tags (${reasonBlock.tags.length})`,
+      tags: reasonBlock.tags,
+      note: reasonBlock.tail,
+    },
+    frozenBlock && {
+      title: `❄️ Frozen tags (${frozenBlock.tags.length})`,
+      tags: frozenBlock.tags,
+      note: frozenBlock.tail,
+    },
+  ].filter((x): x is { title: string; tags: string[]; note: string | null } =>
+    Boolean(x),
+  );
   const facts = [
     f.workspace && { title: '🏭 Workspace', value: f.workspace },
     f.detail && {
       title: '🔀 What changed',
       value: f.detail.replace(/ -> /g, ' → '),
     },
-    f.reason && { title: '📌 Reason', value: f.reason },
-    f.frozen && { title: '❄️ Frozen', value: f.frozen },
+    reasonBlock
+      ? { title: '📌 Reason', value: reasonBlock.lead }
+      : f.reason && { title: '📌 Reason', value: f.reason },
+    frozenBlock
+      ? { title: '❄️ Frozen', value: frozenBlock.lead }
+      : f.frozen && { title: '❄️ Frozen', value: f.frozen },
     msg.hint && { title: '👉 Next', value: msg.hint },
     f.timestamp && { title: '🕒 Time', value: f.timestamp },
   ].filter((x): x is { title: string; value: string } => Boolean(x));
@@ -320,6 +402,7 @@ export function renderTeamsCard(msg: RenderedMessage): unknown {
             facts.length > 0
               ? { type: 'FactSet', facts }
               : { type: 'TextBlock', text: msg.bodyText, wrap: true },
+            ...tagSections.flatMap(teamsTagSection),
           ],
           actions: [
             {
@@ -344,6 +427,50 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** A run of tag lines as a 3-column table (inline styles: e-mail clients strip
+ *  <style>). Table cells, not CSS columns, which Outlook ignores. */
+function tagTableHtml(tags: string[]): string {
+  const cols = inColumns(tags, TAG_COLUMNS);
+  const rows = Math.max(...cols.map((c) => c.length));
+  const cell = (tag: string | undefined) =>
+    `<td style="padding:2px 18px 2px 0;font-family:Consolas,Menlo,monospace;font-size:13px;vertical-align:top">${
+      tag ? escapeHtml(tag) : ''
+    }</td>`;
+  const body = Array.from(
+    { length: rows },
+    (_, r) => `<tr>${cols.map((c) => cell(c[r])).join('')}</tr>`,
+  ).join('');
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 8px 12px;border-collapse:collapse">${body}</table>`;
+}
+
+/** The plain-text body as HTML: lines as before, but each run of "• tag"
+ *  lines becomes a table so a long tag list is a grid, not a column of 21. */
+function renderBodyHtml(bodyText: string): string {
+  const out: string[] = [];
+  let tags: string[] = [];
+  let text: string[] = [];
+  const flushText = () => {
+    if (text.length > 0) out.push(`<p>${text.join('<br/>')}</p>`);
+    text = [];
+  };
+  const flushTags = () => {
+    if (tags.length > 0) out.push(tagTableHtml(tags));
+    tags = [];
+  };
+  for (const line of bodyText.split('\n')) {
+    if (line.startsWith(TAG_BULLET)) {
+      flushText();
+      tags.push(line.slice(TAG_BULLET.length).trim());
+    } else {
+      flushTags();
+      text.push(escapeHtml(line));
+    }
+  }
+  flushTags();
+  flushText();
+  return out.join('');
+}
+
 export function renderEmail(msg: RenderedMessage): {
   html: string;
   text: string;
@@ -360,10 +487,9 @@ export function renderEmail(msg: RenderedMessage): {
       html: renderDigestHtml(msg.title, msg.digest),
     };
   }
-  const htmlBody = escapeHtml(msg.bodyText).replace(/\n/g, '<br/>');
   return {
     text: msg.bodyText,
-    html: `<p><strong>${escapeHtml(msg.title)}</strong></p><p>${htmlBody}</p>`,
+    html: `<p><strong>${escapeHtml(msg.title)}</strong></p>${renderBodyHtml(msg.bodyText)}`,
   };
 }
 

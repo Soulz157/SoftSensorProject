@@ -129,4 +129,27 @@ describe('handledLabel (MODEL-HEALTH-V2)', () => {
       }),
     ).toBe('Plant maintenance until 25 Nov 06:00')
   })
+  it('a Reason or Frozen with a tag list splits into the sentence, the tags, and what follows', () => {
+    const fields = rowFields({
+      ...alert,
+      reasonText: ['Lead:', '• A', '• B', 'Re-save.'].join('\n'),
+      frozenText: [
+        '2 tags not moving',
+        '• TI-101 (flat 90min)',
+        '• TI-102',
+      ].join('\n'),
+    })
+    expect(fields.find(f => f.label === 'Reason')).toEqual({
+      label: 'Reason',
+      value: 'Lead:',
+      tags: ['A', 'B'],
+      note: 'Re-save.',
+    })
+    expect(fields.find(f => f.label === 'Frozen')).toEqual({
+      label: 'Frozen',
+      value: '2 tags not moving',
+      tags: ['TI-101 (flat 90min)', 'TI-102'],
+      note: null,
+    })
+  })
 })

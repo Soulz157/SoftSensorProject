@@ -469,7 +469,8 @@ describe('parseNotificationBody — the bell reads the alert back (MODEL-SERVE-0
       frozenColumns: [{ column: 'TI-101', flatMinutes: 90 }],
     });
     const parsed = parseNotificationBody(msg.bodyText);
-    expect(parsed.frozen).toBe('TI-101 (flat 90min)');
+    // A tag block: the count, then one tag per line.
+    expect(parsed.frozen).toBe('1 tag not moving\n• TI-101 (flat 90min)');
     expect(parsed.reason).toBeNull();
   });
 
@@ -587,5 +588,161 @@ describe('buildDataSourceMessage', () => {
         renderTeamsCard({ title: 't', bodyText: 'b', modelUrl: 'u' }),
       ),
     ).toContain('Open model');
+  });
+});
+
+describe('tag lists in a notification (one per line, drawn as a grid)', () => {
+  const TAGS = [
+    'AI001A2.PV',
+    'AI001B2.PV',
+    'AI206.PV',
+    'FI001.PV',
+    'FI003.PV',
+    'FIC107R.PV',
+    'FIC114A.PV',
+    'Reflux_ratio_per_total_feed_of_Quench_oil_tower',
+  ];
+  const LEAD =
+    "PI is reachable but returned no current reading for any of this model's 8 feature column(s):";
+  const base = {
+    modelId: 'm-1',
+    modelName: 'Soft Sensor C',
+    workspaceName: 'Plant A',
+    axis: 'DEPLOY' as const,
+    title: 'Deploy failed',
+    detail: 'running -> error (deploy failed)',
+    severity: 'CRITICAL' as const,
+    at: new Date('2026-11-17T01:00:00Z'),
+  };
+  const msg = () =>
+    buildNotificationMessage({
+      ...base,
+      rawDetailSuffix: [LEAD, ...TAGS.map((t) => `• ${t}`)].join('\n'),
+    });
+
+  it('the stored body keeps every tag on its own line (readable even as plain text)', () => {
+    const lines = msg().bodyText.split('\n');
+    expect(lines).toContain(`Reason: ${LEAD}`);
+    for (const t of TAGS) expect(lines).toContain(`• ${t}`);
+  });
+
+  it('the bell parse still reads the whole Reason, tags included', () => {
+    const parsed = parseNotificationBody(msg().bodyText);
+    expect(parsed.reason?.split('\n')).toEqual([
+      LEAD,
+      ...TAGS.map((t) => `• ${t}`),
+    ]);
+  });
+
+  it('Teams: the Reason fact is just the sentence; the tags are a three-column grid beneath', () => {
+    const card = renderTeamsCard(msg()) as {
+      attachments: {
+        content: { body: Array<Record<string, unknown>> };
+      }[];
+    };
+    const body = card.attachments[0].content.body;
+    const facts = (
+      body.find((b) => b.type === 'FactSet') as {
+        facts: { title: string; value: string }[];
+      }
+    ).facts;
+    expect(facts.find((f) => f.title === '📌 Reason')?.value).toBe(LEAD);
+    expect(JSON.stringify(facts)).not.toContain('AI001A2.PV');
+
+    expect(body.some((b) => b.text === '🏷️ Tags (8)')).toBe(true);
+    const grid = body.find((b) => b.type === 'ColumnSet') as {
+      columns: { items: { text: string; fontType: string }[] }[];
+    };
+    expect(grid.columns).toHaveLength(3);
+    // Every tag once, in reading order down the columns, each its own block.
+    expect(grid.columns.flatMap((c) => c.items.map((i) => i.text))).toEqual(
+      TAGS,
+    );
+    expect(grid.columns[0].items[0].fontType).toBe('Monospace');
+  });
+
+  it('Teams: a plain-sentence Reason is unchanged — one fact, no grid', () => {
+    const card = renderTeamsCard(
+      buildNotificationMessage({
+        ...base,
+        rawDetailSuffix: 'Cannot reach the data source.',
+      }),
+    ) as {
+      attachments: { content: { body: Array<Record<string, unknown>> } }[];
+    };
+    const body = card.attachments[0].content.body;
+    expect(body.some((b) => b.type === 'ColumnSet')).toBe(false);
+    expect(JSON.stringify(body)).toContain('Cannot reach the data source.');
+  });
+
+  it('Teams: text after the list (what to do next) stays under the grid', () => {
+    const card = renderTeamsCard(
+      buildNotificationMessage({
+        ...base,
+        rawDetailSuffix: ['Lead:', '• A', '• B', 'Re-save the dataset.'].join(
+          '\n',
+        ),
+      }),
+    ) as {
+      attachments: { content: { body: Array<Record<string, unknown>> } }[];
+    };
+    const body = card.attachments[0].content.body;
+    const gridAt = body.findIndex((b) => b.type === 'ColumnSet');
+    expect(body[gridAt + 1]).toMatchObject({ text: 'Re-save the dataset.' });
+  });
+
+  it('Teams: frozen tags get their own grid, with how long each has been flat', () => {
+    const card = renderTeamsCard(
+      buildNotificationMessage({
+        ...base,
+        axis: 'MONITORING',
+        detail: 'normal -> frozen',
+        frozenColumns: [
+          { column: 'TI101', flatMinutes: 90 },
+          { column: 'TI102', flatMinutes: null },
+        ],
+      }),
+    ) as {
+      attachments: { content: { body: Array<Record<string, unknown>> } }[];
+    };
+    const body = card.attachments[0].content.body;
+    expect(body.some((b) => b.text === '❄️ Frozen tags (2)')).toBe(true);
+    const texts = JSON.stringify(body);
+    expect(texts).toContain('TI101 (flat 90min)');
+    expect(texts).toContain('TI102');
+  });
+
+  it('e-mail: the tags are a table, the sentence a paragraph, and nothing is injected', () => {
+    const out = renderEmail(
+      buildNotificationMessage({
+        ...base,
+        rawDetailSuffix: ['Lead:', '• <script>x</script>', '• B'].join('\n'),
+      }),
+    );
+    expect(out.html).toContain('<table');
+    expect(out.html).toContain('&lt;script&gt;');
+    expect(out.html).not.toContain('<script>');
+    // The text part stays a plain, bulleted list.
+    expect(out.text).toContain('• B');
+  });
+
+  it('e-mail: a message with no tag list renders as before (no table)', () => {
+    const out = renderEmail(
+      buildNotificationMessage({ ...base, rawDetailSuffix: 'Plain reason.' }),
+    );
+    expect(out.html).not.toContain('<table');
+    expect(out.html).toContain('Plain reason.');
+  });
+
+  it('e-mail: the 21-tag message becomes seven rows of three', () => {
+    const many = Array.from({ length: 21 }, (_, i) => `TAG_${i + 1}`);
+    const out = renderEmail(
+      buildNotificationMessage({
+        ...base,
+        rawDetailSuffix: ['Lead:', ...many.map((t) => `• ${t}`)].join('\n'),
+      }),
+    );
+    expect(out.html.match(/<tr>/g)).toHaveLength(7);
+    for (const t of many) expect(out.html).toContain(t);
   });
 });

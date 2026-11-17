@@ -1,3 +1,4 @@
+import { writeTagBlock } from '@/lib/notification-tags';
 import { logEntry } from '@/lib/workspace-log';
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
@@ -1169,7 +1170,15 @@ export class InferenceWindowAuthorizedService {
         modelId,
         'PREFLIGHT_FAILED',
         'running -> error (deploy failed)',
-        preflight.reason,
+        // Tags one per line when there are any (Teams / e-mail / bell draw
+        // them as a list); the flat sentence otherwise.
+        preflight.reasonParts && preflight.reasonParts.tags.length > 0
+          ? writeTagBlock(
+              preflight.reasonParts.lead,
+              preflight.reasonParts.tags,
+              preflight.reasonParts.tail,
+            )
+          : preflight.reason,
       );
       throw new AppException({
         statusCode: 422,
