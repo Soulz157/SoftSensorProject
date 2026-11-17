@@ -1,3 +1,4 @@
+import { logEntry } from '@/lib/workspace-log';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
@@ -205,23 +206,33 @@ export class NotificationChannelAuthorizedService {
     if (dto.kind === 'EMAIL' && dto.recipientUserIds) {
       await this.assertRecipientsAreMembers(workspaceId, dto.recipientUserIds);
     }
-    const channel = await this.prisma.notificationChannel.create({
-      data: {
+    const channel = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.notificationChannel.create({
+        data: {
+          workspaceId,
+          kind: dto.kind,
+          name: dto.name,
+          encryptedTarget:
+            dto.kind === 'TEAMS_WORKFLOW' && dto.target
+              ? encryptSecret(dto.target)
+              : null,
+          recipientUserIds: dto.recipientUserIds ?? [],
+          enabled: dto.enabled ?? true,
+          minSeverity: dto.minSeverity ?? 'WARNING',
+          events: dto.events ?? DEFAULT_ON_EVENT_KINDS,
+          cooldownMinutes: dto.cooldownMinutes ?? 0,
+          focusModelIds: dto.focusModelIds,
+          createdById: user.id,
+        },
+      });
+      // Name only: never the Teams URL or the recipients.
+      await logEntry(tx, {
         workspaceId,
-        kind: dto.kind,
-        name: dto.name,
-        encryptedTarget:
-          dto.kind === 'TEAMS_WORKFLOW' && dto.target
-            ? encryptSecret(dto.target)
-            : null,
-        recipientUserIds: dto.recipientUserIds ?? [],
-        enabled: dto.enabled ?? true,
-        minSeverity: dto.minSeverity ?? 'WARNING',
-        events: dto.events ?? DEFAULT_ON_EVENT_KINDS,
-        cooldownMinutes: dto.cooldownMinutes ?? 0,
-        focusModelIds: dto.focusModelIds,
-        createdById: user.id,
-      },
+        userId: user.id,
+        action: 'CHANNEL_CREATED',
+        details: { subject: created.name },
+      });
+      return created;
     });
     return {
       statusCode: 201,
@@ -265,21 +276,39 @@ export class NotificationChannelAuthorizedService {
         type: 'ERROR',
       });
     }
-    const updated = await this.prisma.notificationChannel.update({
-      where: { id: channelId },
-      data: {
-        name: dto.name,
-        encryptedTarget:
-          existing.kind === 'TEAMS_WORKFLOW' && dto.target
-            ? encryptSecret(dto.target)
-            : undefined,
-        recipientUserIds: dto.recipientUserIds,
-        enabled: dto.enabled,
-        minSeverity: dto.minSeverity,
-        events: dto.events,
-        cooldownMinutes: dto.cooldownMinutes,
-        focusModelIds: dto.focusModelIds,
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const next = await tx.notificationChannel.update({
+        where: { id: channelId },
+        data: {
+          name: dto.name,
+          encryptedTarget:
+            existing.kind === 'TEAMS_WORKFLOW' && dto.target
+              ? encryptSecret(dto.target)
+              : undefined,
+          recipientUserIds: dto.recipientUserIds,
+          enabled: dto.enabled,
+          minSeverity: dto.minSeverity,
+          events: dto.events,
+          cooldownMinutes: dto.cooldownMinutes,
+          focusModelIds: dto.focusModelIds,
+        },
+      });
+      await logEntry(tx, {
+        workspaceId,
+        userId: user.id,
+        action: 'CHANNEL_UPDATED',
+        details: {
+          subject: next.name,
+          ...(existing.name !== next.name
+            ? {
+                changed: [
+                  { field: 'name', from: existing.name, to: next.name },
+                ],
+              }
+            : {}),
+        },
+      });
+      return next;
     });
     return {
       statusCode: 200,
@@ -297,7 +326,7 @@ export class NotificationChannelAuthorizedService {
     await this.assertIsOwner(workspaceId, user.id);
     const existing = await this.prisma.notificationChannel.findFirst({
       where: { id: channelId, workspaceId },
-      select: { id: true },
+      select: { id: true, name: true },
     });
     if (!existing) {
       throw new AppException({
@@ -306,7 +335,15 @@ export class NotificationChannelAuthorizedService {
         type: 'ERROR',
       });
     }
-    await this.prisma.notificationChannel.delete({ where: { id: channelId } });
+    await this.prisma.$transaction([
+      this.prisma.notificationChannel.delete({ where: { id: channelId } }),
+      logEntry(this.prisma, {
+        workspaceId,
+        userId: user.id,
+        action: 'CHANNEL_DELETED',
+        details: { subject: existing.name },
+      }),
+    ]);
     return {
       statusCode: 200,
       message: 'Notification channel deleted',

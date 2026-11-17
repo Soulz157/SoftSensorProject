@@ -10,7 +10,6 @@ import type {
   Workspace,
   WorkspaceDetail,
   WorkspaceLimits,
-  WorkspaceLog,
   WorkspaceMember,
   WorkspaceModel,
   WorkspacePermission,
@@ -42,16 +41,6 @@ export const workspaceService = {
 
   getWorkspaceModels: (id: string): Promise<{ data: WorkspaceModel[] }> =>
     fetchClient(`/api/v1/authorized/workspace/${id}/models`, { method: 'GET' }),
-
-  getWorkspaceLogs: (
-    id: string,
-    params?: { page?: number; limit?: number },
-  ): Promise<{ data: Paginated<WorkspaceLog> }> => {
-    const query = buildQuery({ page: params?.page, limit: params?.limit })
-    return fetchClient(`/api/v1/authorized/workspace/${id}/logs${query}`, {
-      method: 'GET',
-    })
-  },
 
   createWorkspace: async (data: CreateWorkspaceInput): Promise<Workspace> => {
     const res = await fetchClient('/api/v1/admin/workspace/create', {

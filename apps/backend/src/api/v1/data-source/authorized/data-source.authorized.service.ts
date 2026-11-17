@@ -1,3 +1,4 @@
+import { logEntry } from '@/lib/workspace-log';
 import { Injectable } from '@nestjs/common';
 import {
   PrismaService,
@@ -101,6 +102,43 @@ export class DataSourceAuthorizedService {
   }
 
   /**
+   * The workspace log's side of a share change: shared INTO the new
+   * workspace, removed FROM the old one — each workspace's own trail. Returns
+   * the writes so the caller puts them in the same transaction as the change.
+   */
+  private shareLogs(
+    db: Pick<PrismaService, 'workspaceLog'>,
+    userId: string,
+    name: string,
+    from: string | null,
+    to: string | null,
+  ) {
+    if (from === to) return [];
+    return [
+      ...(from
+        ? [
+            logEntry(db, {
+              workspaceId: from,
+              userId,
+              action: 'DATA_SOURCE_UNSHARED' as const,
+              details: { subject: name },
+            }),
+          ]
+        : []),
+      ...(to
+        ? [
+            logEntry(db, {
+              workspaceId: to,
+              userId,
+              action: 'DATA_SOURCE_SHARED' as const,
+              details: { subject: name },
+            }),
+          ]
+        : []),
+    ];
+  }
+
+  /**
    * The bell: a source moved into or out of a workspace. After the write has
    * committed, best-effort; nothing when the workspace did not change.
    */
@@ -159,21 +197,27 @@ export class DataSourceAuthorizedService {
     if (dto.workspaceId) {
       await this.assertWorkspaceMember(dto.workspaceId, userId, userRole);
     }
-    const item = await this.prisma.dataSource.create({
-      data: {
-        name: dto.name,
-        type: dto.type,
-        host: dto.host ?? '',
-        username: dto.username ?? '',
-        // Encrypt the user-supplied secret; never store it plaintext.
-        secretCiphertext: encryptSecret(dto.password ?? ''),
-        dbName: dto.dbName ?? '',
-        config: this.toJsonInput(dto.config),
-        status: 'connected',
-        createdById: userId,
-        workspaceId: dto.workspaceId ?? null,
-      },
-      include: { createdBy: { select: { firstName: true, lastName: true } } },
+    const item = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.dataSource.create({
+        data: {
+          name: dto.name,
+          type: dto.type,
+          host: dto.host ?? '',
+          username: dto.username ?? '',
+          // Encrypt the user-supplied secret; never store it plaintext.
+          secretCiphertext: encryptSecret(dto.password ?? ''),
+          dbName: dto.dbName ?? '',
+          config: this.toJsonInput(dto.config),
+          status: 'connected',
+          createdById: userId,
+          workspaceId: dto.workspaceId ?? null,
+        },
+        include: { createdBy: { select: { firstName: true, lastName: true } } },
+      });
+      await Promise.all(
+        this.shareLogs(tx, userId, created.name, null, created.workspaceId),
+      );
+      return created;
     });
     await this.recordShareChange(userId, item.name, null, item.workspaceId);
     return {
@@ -201,29 +245,41 @@ export class DataSourceAuthorizedService {
     if (dto.workspaceId) {
       await this.assertWorkspaceMember(dto.workspaceId, userId, userRole);
     }
-    const item = await this.prisma.dataSource.update({
-      where: { id },
-      data: {
-        ...(dto.name !== undefined && { name: dto.name }),
-        ...(dto.type !== undefined && { type: dto.type }),
-        ...(dto.host !== undefined && { host: dto.host }),
-        ...(dto.username !== undefined && { username: dto.username }),
-        // Re-encrypt only when a new secret is provided; a blank/omitted
-        // password leaves the stored ciphertext untouched.
-        ...(dto.password !== undefined &&
-          dto.password !== '' && {
-            secretCiphertext: encryptSecret(dto.password),
+    const item = await this.prisma.$transaction(async (tx) => {
+      const next = await tx.dataSource.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined && { name: dto.name }),
+          ...(dto.type !== undefined && { type: dto.type }),
+          ...(dto.host !== undefined && { host: dto.host }),
+          ...(dto.username !== undefined && { username: dto.username }),
+          // Re-encrypt only when a new secret is provided; a blank/omitted
+          // password leaves the stored ciphertext untouched.
+          ...(dto.password !== undefined &&
+            dto.password !== '' && {
+              secretCiphertext: encryptSecret(dto.password),
+            }),
+          ...(dto.dbName !== undefined && { dbName: dto.dbName }),
+          ...(dto.config !== undefined && {
+            config: this.toJsonInput(dto.config),
           }),
-        ...(dto.dbName !== undefined && { dbName: dto.dbName }),
-        ...(dto.config !== undefined && {
-          config: this.toJsonInput(dto.config),
-        }),
-        // null = stop sharing (private to the creator again).
-        ...(dto.workspaceId !== undefined && {
-          workspaceId: dto.workspaceId,
-        }),
-      },
-      include: { createdBy: { select: { firstName: true, lastName: true } } },
+          // null = stop sharing (private to the creator again).
+          ...(dto.workspaceId !== undefined && {
+            workspaceId: dto.workspaceId,
+          }),
+        },
+        include: { createdBy: { select: { firstName: true, lastName: true } } },
+      });
+      await Promise.all(
+        this.shareLogs(
+          tx,
+          userId,
+          next.name,
+          existing.workspaceId,
+          next.workspaceId,
+        ),
+      );
+      return next;
     });
     await this.recordShareChange(
       userId,
@@ -248,7 +304,16 @@ export class DataSourceAuthorizedService {
         type: 'ERROR',
       });
     }
-    await this.prisma.dataSource.delete({ where: { id } });
+    await this.prisma.$transaction([
+      this.prisma.dataSource.delete({ where: { id } }),
+      ...this.shareLogs(
+        this.prisma,
+        userId,
+        existing.name,
+        existing.workspaceId,
+        null,
+      ),
+    ]);
     await this.recordShareChange(
       userId,
       existing.name,

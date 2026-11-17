@@ -1,3 +1,4 @@
+import { logEntry } from '@/lib/workspace-log';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService, PrismaTypes, PrismaModels } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
@@ -202,7 +203,7 @@ export class ModelRetrainAuthorizedService {
   ) {
     const model = await this.prisma.model.findUnique({
       where: { id: modelId },
-      select: { id: true, workspaceId: true },
+      select: { id: true, workspaceId: true, name: true },
     });
     if (!model) {
       throw new AppException({
@@ -365,7 +366,7 @@ export class ModelRetrainAuthorizedService {
     dto: TriggerRetrainDto,
     user: Auth.UserPayload,
   ) {
-    await this.assertModelAccess(modelId, user);
+    const model = await this.assertModelAccess(modelId, user);
 
     const incumbent = await this.prisma.modelVersion.findFirst({
       where: { modelId, stage: 'PRODUCTION' },
@@ -572,45 +573,55 @@ export class ModelRetrainAuthorizedService {
 
     let job: PrismaModels.ModelCandidateJobModel;
     try {
-      job = await this.prisma.modelCandidateJob.create({
-        data: {
-          modelId,
-          sourceVersionId: incumbent.id,
-          idempotencyKey: dto.idempotencyKey ?? null,
-          targetY: sourceRun.targetY,
-          goldArtifactId: trainingArtifactId,
-          // MODEL-FLOW-024. Inherited from the incumbent's own job, so the
-          // chain of retrains keeps its figures (a retrain job's row is the
-          // next retrain's `sourceRun.candidateJobId` target). Omitted, not
-          // nulled, when there was nothing to inherit.
-          ...(inheritedSize
-            ? {
-                sizedRowCount: inheritedSize.rows ?? null,
-                sizedDistinctLabelled: inheritedSize.distinctLabelled ?? null,
-              }
-            : {}),
-          trainTestSplit: trainRatio,
-          cvFolds: dto.cvFolds ?? null,
-          ...(criteriaJson ? { acceptanceCriteria: criteriaJson } : {}),
-          kind: 'HYPERPARAMETER_SEARCH',
-          candidates: candidatesJson,
-          totalRuns: candidates.length,
-          createdById: user.id,
-          status: 'QUEUED',
-          ...(augmentedArtifact && augmentCtx
-            ? {
-                // The strategy actually requested, not a hardcoded literal —
-                // NEW_DATA_ONLY must not be recorded as AUGMENT_DATA, or the
-                // comparison UI would claim the candidate trained on the
-                // incumbent's rows when it deliberately did not.
-                retrainStrategy: dto.strategy,
-                baseDatasetVersionId: augmentCtx.baseDatasetVersionId,
-                additionalDatasetVersionId: augmentCtx.newDatasetVersionId,
-                combinedArtifactId: augmentedArtifact.combinedFinalArtifactId,
-              }
-            : {}),
-        },
-      });
+      const [created] = await this.prisma.$transaction([
+        this.prisma.modelCandidateJob.create({
+          data: {
+            modelId,
+            sourceVersionId: incumbent.id,
+            idempotencyKey: dto.idempotencyKey ?? null,
+            targetY: sourceRun.targetY,
+            goldArtifactId: trainingArtifactId,
+            // MODEL-FLOW-024. Inherited from the incumbent's own job, so the
+            // chain of retrains keeps its figures (a retrain job's row is the
+            // next retrain's `sourceRun.candidateJobId` target). Omitted, not
+            // nulled, when there was nothing to inherit.
+            ...(inheritedSize
+              ? {
+                  sizedRowCount: inheritedSize.rows ?? null,
+                  sizedDistinctLabelled: inheritedSize.distinctLabelled ?? null,
+                }
+              : {}),
+            trainTestSplit: trainRatio,
+            cvFolds: dto.cvFolds ?? null,
+            ...(criteriaJson ? { acceptanceCriteria: criteriaJson } : {}),
+            kind: 'HYPERPARAMETER_SEARCH',
+            candidates: candidatesJson,
+            totalRuns: candidates.length,
+            createdById: user.id,
+            status: 'QUEUED',
+            ...(augmentedArtifact && augmentCtx
+              ? {
+                  // The strategy actually requested, not a hardcoded literal —
+                  // NEW_DATA_ONLY must not be recorded as AUGMENT_DATA, or the
+                  // comparison UI would claim the candidate trained on the
+                  // incumbent's rows when it deliberately did not.
+                  retrainStrategy: dto.strategy,
+                  baseDatasetVersionId: augmentCtx.baseDatasetVersionId,
+                  additionalDatasetVersionId: augmentCtx.newDatasetVersionId,
+                  combinedArtifactId: augmentedArtifact.combinedFinalArtifactId,
+                }
+              : {}),
+          },
+        }),
+        // The workspace log, in the same transaction as the job it records.
+        logEntry(this.prisma, {
+          workspaceId: model.workspaceId,
+          userId: user.id,
+          action: 'RETRAIN_TRIGGERED',
+          details: { subject: model.name },
+        }),
+      ]);
+      job = created;
     } catch (err) {
       if (
         dto.idempotencyKey &&
@@ -990,13 +1001,30 @@ export class ModelRetrainAuthorizedService {
     jobId: string,
     user: Auth.UserPayload,
   ) {
-    await this.assertModelAccess(modelId, user);
+    const model = await this.assertModelAccess(modelId, user);
     const { canceled } = await this.candidateJobs.cancelModelJobService(
       modelId,
       jobId,
       user.id,
       user.role,
     );
+    if (canceled) {
+      // The cancel stops a container, so it cannot share a database
+      // transaction with this row: written right after, and a failure here is
+      // logged loudly rather than undoing a cancel that has happened.
+      try {
+        await logEntry(this.prisma, {
+          workspaceId: model.workspaceId,
+          userId: user.id,
+          action: 'RETRAIN_CANCELLED',
+          details: { subject: model.name },
+        });
+      } catch (err) {
+        this.log.error(
+          `workspace log write failed for retrain cancel on ${modelId}: ${(err as Error).message}`,
+        );
+      }
+    }
     const fetched = await this.getRetrainJobService(modelId, jobId, user);
     return {
       ...fetched,

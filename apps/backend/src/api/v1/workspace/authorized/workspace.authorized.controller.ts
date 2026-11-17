@@ -22,6 +22,7 @@ import {
 import { JwtAccessGuard } from '@/guards/jwt-access.guard';
 import { Users } from '@/common/decorators/user.decorator';
 import { UpdateWorkspaceRequestDto } from '../admin/dto/workspace.admin.dto';
+import { WorkspaceLogAuthorizedService } from './workspace-log.authorized.service';
 import { WorkspaceDataIntakeAuthorizedService } from './workspace-data-intake.authorized.service';
 import { DataIntakeQueryDto } from './dto/workspace-data-intake.dto';
 
@@ -33,6 +34,7 @@ export class WorkspaceAuthorizedController {
   constructor(
     private readonly workspaceAuthorizedService: WorkspaceAuthorizedService,
     private readonly dataIntakeService: WorkspaceDataIntakeAuthorizedService,
+    private readonly logService: WorkspaceLogAuthorizedService,
   ) {}
 
   @Get('/')
@@ -92,18 +94,15 @@ export class WorkspaceAuthorizedController {
 
   @Get('/:id/logs')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Get activity logs for a workspace' })
+  @ApiOperation({
+    summary: 'Who did what in a workspace (owners, staff and admins)',
+  })
   async getWorkspaceLogs(
     @Param('id') id: string,
     @Users() user: Auth.UserPayload,
     @Query() query: GetLogsQueryDto,
   ) {
-    return this.workspaceAuthorizedService.getWorkspaceLogs(
-      id,
-      user.id,
-      user.role,
-      query,
-    );
+    return this.logService.listService(id, user, query);
   }
 
   @Get('/:id/members')

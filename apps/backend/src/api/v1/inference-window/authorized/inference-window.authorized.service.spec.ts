@@ -75,6 +75,9 @@ function buildPrisma(overrides: Record<string, unknown> = {}) {
     // callback. Same shape model-run.authorized.service.spec.ts already
     // uses for its own array-form $transaction calls.
     $transaction: jest.fn((ops: unknown[]) => Promise.all(ops)),
+    // Start, stop, settings and backfill each write their workspace-log row
+    // in that same transaction.
+    workspaceLog: { create: jest.fn().mockResolvedValue({}) },
     ...overrides,
   };
 }

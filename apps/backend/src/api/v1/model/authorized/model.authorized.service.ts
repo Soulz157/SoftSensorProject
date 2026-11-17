@@ -1,3 +1,4 @@
+import { logEntry } from '@/lib/workspace-log';
 import { Injectable } from '@nestjs/common';
 import { assertWorkspaceCapacity } from '@/lib/workspace-limits';
 import { noteIfAtLimit } from '@/lib/activity';
@@ -245,7 +246,7 @@ export class ModelAuthorizedService {
     const model = await this.prisma.$transaction(async (tx) => {
       // MODEL-SERVE-035: refuse when the workspace is at its model limit.
       await assertWorkspaceCapacity(tx, dto.workspaceId, 'models');
-      return tx.model.create({
+      const created = await tx.model.create({
         data: {
           workspaceId: dto.workspaceId,
           name: dto.name,
@@ -256,6 +257,13 @@ export class ModelAuthorizedService {
         },
         include: NODE_INCLUDE,
       });
+      await logEntry(tx, {
+        workspaceId: dto.workspaceId,
+        userId,
+        action: 'MODEL_ADDED',
+        details: { subject: created.name },
+      });
+      return created;
     });
     // After the commit; never throws (the bell's "workspace is full").
     await noteIfAtLimit(this.prisma, dto.workspaceId, 'models', userId);
@@ -361,16 +369,36 @@ export class ModelAuthorizedService {
       ...editFields,
     };
 
-    const updated = await this.prisma.model.update({
-      where: { id: modelId },
-      data: {
-        ...(dto.name !== undefined && { name: dto.name }),
-        ...('nodeId' in dto && { nodesId: dto.nodeId ?? null }),
-        ...('datasetId' in dto && { datasetId: dto.datasetId ?? null }),
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        data: JSON.parse(JSON.stringify(newData)),
-      },
-      include: NODE_INCLUDE,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const next = await tx.model.update({
+        where: { id: modelId },
+        data: {
+          ...(dto.name !== undefined && { name: dto.name }),
+          ...('nodeId' in dto && { nodesId: dto.nodeId ?? null }),
+          ...('datasetId' in dto && { datasetId: dto.datasetId ?? null }),
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          data: JSON.parse(JSON.stringify(newData)),
+        },
+        include: NODE_INCLUDE,
+      });
+      await logEntry(tx, {
+        workspaceId: existing.workspaceId,
+        userId,
+        action: 'MODEL_UPDATED',
+        details: {
+          subject: next.name,
+          // WHAT was edited (labels, never the values: a config can be large).
+          detail: `(${editedLabels.join(', ').toLowerCase()})`,
+          ...(existing.name !== next.name
+            ? {
+                changed: [
+                  { field: 'name', from: existing.name, to: next.name },
+                ],
+              }
+            : {}),
+        },
+      });
+      return next;
     });
     const status = await this.deployStatusFor(modelId);
     return {
@@ -459,6 +487,13 @@ export class ModelAuthorizedService {
         }),
       ),
       this.prisma.model.delete({ where: { id: modelId } }),
+      // Name read before the delete, so the trail still says which model.
+      logEntry(this.prisma, {
+        workspaceId: existing.workspaceId,
+        userId,
+        action: 'MODEL_REMOVED',
+        details: { subject: existing.name },
+      }),
     ]);
     return {
       statusCode: 200,

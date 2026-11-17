@@ -32,7 +32,9 @@ function build(
   const update = jest.fn(({ data }: { data: Record<string, unknown> }) =>
     Promise.resolve({ ...target, ...data }),
   );
-  const prisma = {
+  const logCreate = jest.fn((args: unknown) => Promise.resolve(args));
+  const prisma: Record<string, unknown> = {
+    workspaceLog: { create: logCreate },
     workspace: {
       findUnique: jest.fn().mockResolvedValue({ ownerId: 'someone-else' }),
     },
@@ -47,8 +49,14 @@ function build(
       update,
     },
   };
+  // Both forms: the role change and invite write their log in a transaction.
+  prisma.$transaction = jest.fn((arg: unknown) =>
+    typeof arg === 'function'
+      ? (arg as (t: unknown) => unknown)(prisma)
+      : Promise.all(arg as unknown[]),
+  );
   const service = new WorkspaceAuthorizedService(prisma as never);
-  return { service, update };
+  return { service, update, logCreate };
 }
 
 const viewer = (permissions: string[] = []): Member => ({
@@ -216,6 +224,7 @@ describe('WorkspaceAuthorizedService.inviteMember — delegated invite', () => {
         }),
       },
       user: { findUnique: jest.fn().mockResolvedValue({ id: 'invitee' }) },
+      workspaceLog: { create: jest.fn() },
       workspaceMember: {
         findUnique: jest.fn(
           (args: { where: { workspaceId_userId: { userId: string } } }) =>

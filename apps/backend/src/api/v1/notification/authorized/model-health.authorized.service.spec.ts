@@ -51,7 +51,12 @@ function build(opts: {
       ]),
       findFirst: jest.fn().mockResolvedValue({ id: 'ev-open' }),
     },
-    modelHealthAck: { upsert: jest.fn().mockResolvedValue({ id: 'ack-1' }) },
+    modelHealthAck: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      upsert: jest.fn().mockResolvedValue({ id: 'ack-1' }),
+    },
+    // The trail's row is written in the same transaction as each action.
+    workspaceLog: { create: jest.fn().mockResolvedValue({}) },
     modelHealthNote: { create: jest.fn().mockResolvedValue({ id: 'n-1' }) },
     modelHealthShelve: {
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -62,8 +67,10 @@ function build(opts: {
     },
     $transaction: jest.fn(),
   };
-  prisma.$transaction.mockImplementation(
-    (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma),
+  prisma.$transaction.mockImplementation((arg: unknown) =>
+    typeof arg === 'function'
+      ? (arg as (tx: typeof prisma) => Promise<unknown>)(prisma)
+      : Promise.all(arg as unknown[]),
   );
   return {
     prisma,

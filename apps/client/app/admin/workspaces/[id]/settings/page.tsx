@@ -58,6 +58,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { workspaceService } from '@/services/workspace'
+import { WorkspaceActivityLog } from '@/components/workspace/workspace-activity-log'
 import { workspaceColors, workspaceIcons } from '@/store/workspace'
 import { useAdminWorkspaceSettings } from '@/hooks/admin/use-admin-workspace-settings'
 import type { AdminWorkspace, WorkspaceMember, WorkspaceRole } from '@/types'
@@ -648,6 +649,9 @@ export default function WorkspaceSettingsPage() {
             </Card>
           </div>
         </div>
+
+        {/* Who did what here: an admin reads any workspace's trail. */}
+        <WorkspaceActivityLog workspaceId={workspaceId} />
       </div>
 
       {/* Invite Dialog */}

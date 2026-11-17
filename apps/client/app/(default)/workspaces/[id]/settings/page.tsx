@@ -21,8 +21,10 @@ import { useSession } from 'next-auth/react'
 import { useWorkspaceMembers } from '@/hooks/workspace/use-workspace-members'
 import { useWorkspaces } from '@/hooks/workspace/use-workspaces'
 import { isNotificationsDenied } from '@/lib/workspace-access'
+import { isActivityLogDenied } from '@/lib/workspace-log'
+import { WorkspaceActivityLog } from '@/components/workspace/workspace-activity-log'
 
-export type SettingsTab = 'info' | 'members' | 'notifications'
+export type SettingsTab = 'info' | 'members' | 'notifications' | 'activity'
 
 export default function WorkspaceSettingsPage({
   params,
@@ -48,8 +50,21 @@ export default function WorkspaceSettingsPage({
       workspaces.find(w => w.id === id)?.ownerId === session.user.id,
     isAdmin: session?.user?.role === 'ADMIN',
   })
+  // The log names who changed whose role: owners, staff and admins only. Same
+  // "hidden only when KNOWN" rule — the server stays the authority.
+  const activityDenied = isActivityLogDenied({
+    member: currentMember,
+    membersLoading,
+    isWorkspaceCreator:
+      !!session?.user?.id &&
+      workspaces.find(w => w.id === id)?.ownerId === session.user.id,
+    isAdmin: session?.user?.role === 'ADMIN',
+  })
   const tab: SettingsTab =
-    activeTab === 'notifications' && notificationsDenied ? 'info' : activeTab
+    (activeTab === 'notifications' && notificationsDenied) ||
+    (activeTab === 'activity' && activityDenied)
+      ? 'info'
+      : activeTab
 
   if (wsLoading) {
     return (
@@ -131,6 +146,7 @@ px-4 py-2 rounded-md bg-primary text-white hover:bg-primary/90"
             onTabChange={setActiveTab}
             workspaceId={id}
             showNotifications={!notificationsDenied}
+            showActivityLog={!activityDenied}
           />
 
           <div className="flex-1">
@@ -141,6 +157,7 @@ px-4 py-2 rounded-md bg-primary text-white hover:bg-primary/90"
             {tab === 'notifications' && (
               <NotificationChannels workspaceId={id} />
             )}
+            {tab === 'activity' && <WorkspaceActivityLog workspaceId={id} />}
           </div>
         </div>
       </div>

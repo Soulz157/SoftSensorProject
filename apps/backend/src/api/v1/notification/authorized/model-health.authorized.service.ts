@@ -1,3 +1,4 @@
+import { logEntry } from '@/lib/workspace-log';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
@@ -149,19 +150,36 @@ export class ModelHealthAuthorizedService {
     const model = await this.manageableModel(modelId, user);
     const problem = await this.openProblem(model.id, model.name);
     if (!problem) throw conflict('There is no open alert to acknowledge.');
-    const ack = await this.prisma.modelHealthAck.upsert({
+    // Already acknowledged: the first person keeps it — and only that first
+    // acknowledgement is an action worth a line in the trail.
+    const already = await this.prisma.modelHealthAck.findUnique({
       where: { episodeEventId: problem.episodeId },
-      create: {
-        modelId,
-        episodeEventId: problem.episodeId,
-        userId: user.id,
-        severity: problem.severity,
-        reason: problem.reason,
-      },
-      // Already acknowledged: the first person keeps it.
-      update: {},
-      select: { id: true, createdAt: true, episodeEventId: true },
+      select: { id: true },
     });
+    const [ack] = await this.prisma.$transaction([
+      this.prisma.modelHealthAck.upsert({
+        where: { episodeEventId: problem.episodeId },
+        create: {
+          modelId,
+          episodeEventId: problem.episodeId,
+          userId: user.id,
+          severity: problem.severity,
+          reason: problem.reason,
+        },
+        update: {},
+        select: { id: true, createdAt: true, episodeEventId: true },
+      }),
+      ...(already
+        ? []
+        : [
+            logEntry(this.prisma, {
+              workspaceId: model.workspaceId,
+              userId: user.id,
+              action: 'ALERT_ACKNOWLEDGED' as const,
+              details: { subject: model.name },
+            }),
+          ]),
+    ]);
     return {
       statusCode: 201,
       message: 'Alert acknowledged',
@@ -186,15 +204,24 @@ export class ModelHealthAuthorizedService {
         throw badRequest('There is no open alert; pick the episode to note.');
       }
     }
-    const note = await this.prisma.modelHealthNote.create({
-      data: {
-        modelId,
-        episodeEventId: episodeId,
+    // The note's TEXT stays on the note; the trail only says one was written.
+    const [note] = await this.prisma.$transaction([
+      this.prisma.modelHealthNote.create({
+        data: {
+          modelId,
+          episodeEventId: episodeId,
+          userId: user.id,
+          body: dto.body,
+        },
+        select: { id: true, createdAt: true, episodeEventId: true },
+      }),
+      logEntry(this.prisma, {
+        workspaceId: model.workspaceId,
         userId: user.id,
-        body: dto.body,
-      },
-      select: { id: true, createdAt: true, episodeEventId: true },
-    });
+        action: 'ALERT_NOTE_ADDED',
+        details: { subject: model.name },
+      }),
+    ]);
     return {
       statusCode: 201,
       message: 'Note added',
@@ -216,7 +243,7 @@ export class ModelHealthAuthorizedService {
         where: { modelId, endedAt: null },
         data: { endedAt: now, endReason: 'replaced' },
       });
-      return tx.modelHealthShelve.create({
+      const created = await tx.modelHealthShelve.create({
         data: {
           modelId,
           userId: user.id,
@@ -227,6 +254,16 @@ export class ModelHealthAuthorizedService {
         },
         select: { id: true, endsAt: true, scope: true, category: true },
       });
+      await logEntry(tx, {
+        workspaceId: model.workspaceId,
+        userId: user.id,
+        action: 'ALERT_SHELVED',
+        details: {
+          subject: model.name,
+          detail: `until ${endsAt.toISOString().slice(0, 16).replace('T', ' ')} UTC`,
+        },
+      });
+      return created;
     });
     return {
       statusCode: 201,
@@ -237,12 +274,22 @@ export class ModelHealthAuthorizedService {
   }
 
   async unshelveService(modelId: string, user: User) {
-    await this.manageableModel(modelId, user);
-    const res = await this.prisma.modelHealthShelve.updateMany({
-      where: { modelId, endedAt: null },
-      data: { endedAt: new Date(), endReason: 'lifted' },
+    const model = await this.manageableModel(modelId, user);
+    const res = await this.prisma.$transaction(async (tx) => {
+      const lifted = await tx.modelHealthShelve.updateMany({
+        where: { modelId, endedAt: null },
+        data: { endedAt: new Date(), endReason: 'lifted' },
+      });
+      // Nothing was shelved: no row, no log (the throw rolls this back).
+      if (lifted.count === 0) throw conflict('This model is not shelved.');
+      await logEntry(tx, {
+        workspaceId: model.workspaceId,
+        userId: user.id,
+        action: 'ALERT_UNSHELVED',
+        details: { subject: model.name },
+      });
+      return lifted;
     });
-    if (res.count === 0) throw conflict('This model is not shelved.');
     return {
       statusCode: 200,
       message: 'Shelve lifted',

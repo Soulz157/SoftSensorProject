@@ -143,6 +143,9 @@ describe('ModelRetrainAuthorizedService — MODEL-SERVE-014 additions', () => {
       );
 
     return {
+      // The retrain job and its workspace-log row are written together.
+      $transaction: jest.fn((ops: unknown[]) => Promise.all(ops)),
+      workspaceLog: { create: jest.fn().mockResolvedValue({}) },
       model: {
         findUnique: jest.fn().mockResolvedValue(MODEL),
       },

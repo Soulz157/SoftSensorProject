@@ -1,3 +1,4 @@
+import { logEntry } from '@/lib/workspace-log';
 import { Injectable } from '@nestjs/common';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
@@ -658,6 +659,14 @@ export class ModelDraftAuthorizedService {
         await tx.modelDraft.update({
           where: { id: draftId },
           data: { status: 'SAVED', savedModelId: created.id },
+        });
+        // The workspace log, in the Save Model transaction: the model exists
+        // only if the row saying who saved it does. Not a new commit point.
+        await logEntry(tx, {
+          workspaceId: draft.workspaceId,
+          userId: user.id,
+          action: 'MODEL_ADDED',
+          details: { subject: created.name },
         });
 
         // MODEL-SERVE-001-T03. Save Model creates version 1 in STAGING,

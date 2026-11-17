@@ -23,6 +23,7 @@ function make() {
     workspaceMember: {
       create: jest.fn().mockResolvedValue({ id: 'm-new', userId: 'u-new' }),
     },
+    workspaceLog: { create: jest.fn() },
   };
   const prisma = {
     user: {
@@ -43,7 +44,12 @@ function make() {
       delete: jest.fn(),
     },
     activityEvent: { createMany: jest.fn() },
-    $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+    workspaceLog: { create: jest.fn() },
+    $transaction: jest.fn((arg: unknown) =>
+      typeof arg === 'function'
+        ? (arg as (t: typeof tx) => unknown)(tx)
+        : Promise.all(arg as unknown[]),
+    ),
   };
   const svc = new WorkspaceAuthorizedService(
     prisma as unknown as PrismaService,

@@ -375,6 +375,12 @@ export const env = {
   NOTIFY_EVENT_RETENTION_DAYS: Number(
     process.env.NOTIFY_EVENT_RETENTION_DAYS ?? 90,
   ),
+  // The workspace Activity log is evidence of who did what, so it is kept far
+  // longer than the notification history above. Same safety: `<= 0` skips the
+  // delete rather than wiping the table.
+  WORKSPACE_LOG_RETENTION_DAYS: Number(
+    process.env.WORKSPACE_LOG_RETENTION_DAYS ?? 365,
+  ),
   NOTIFY_RETENTION_SWEEP_INTERVAL_MS: Number(
     process.env.NOTIFY_RETENTION_SWEEP_INTERVAL_MS ?? 6 * 60 * 60 * 1000,
   ),

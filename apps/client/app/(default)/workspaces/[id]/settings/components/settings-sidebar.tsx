@@ -1,6 +1,6 @@
 'use client'
 
-import { Bell, Info, Users } from 'lucide-react'
+import { Bell, History, Info, Users } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { SettingsTab } from '../page'
 import { Button } from '@/components/ui/button'
@@ -29,6 +29,9 @@ interface SettingsSidebarProps {
   /** False hides the Notifications tab — the caller has no
    *  NOTIFICATIONS_VIEW, so it would only show a 403. */
   showNotifications?: boolean
+  /** False hides the Activity log tab — the caller is a Viewer, who gets a
+   *  403 there (the log says who changed whose role). */
+  showActivityLog?: boolean
 }
 
 export function SettingsSidebar({
@@ -36,6 +39,7 @@ export function SettingsSidebar({
   onTabChange,
   workspaceId,
   showNotifications = true,
+  showActivityLog = true,
 }: SettingsSidebarProps) {
   const { data: session } = useSession()
   const { workspaces, refetch } = useWorkspaces()
@@ -63,6 +67,15 @@ export function SettingsSidebar({
             id: 'notifications' as SettingsTab,
             label: 'Notifications',
             icon: <Bell className="h-4 w-4" />,
+          },
+        ]
+      : []),
+    ...(showActivityLog
+      ? [
+          {
+            id: 'activity' as SettingsTab,
+            label: 'Activity log',
+            icon: <History className="h-4 w-4" />,
           },
         ]
       : []),

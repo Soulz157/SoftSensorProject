@@ -32,6 +32,41 @@ enum WorkspaceAction {
   NODE_ADDED
   NODE_REMOVED
   NODE_UPDATED
+  // Members
+  MEMBER_INVITED
+  MEMBER_ROLE_CHANGED
+  MEMBER_REMOVED
+  MEMBER_LEFT
+  MEMBER_MOVED
+  // Canvas
+  PLANT_CREATED
+  PLANT_UPDATED
+  PLANT_DELETED
+  // Data
+  DATASET_CREATED
+  DATASET_UPDATED
+  DATASET_DELETED
+  DATA_SOURCE_SHARED
+  DATA_SOURCE_UNSHARED
+  // Model lifecycle
+  MODEL_STARTED
+  MODEL_STOPPED
+  VERSION_PROMOTED
+  VERSION_ROLLED_BACK
+  VERSION_RENAMED
+  VERSION_REMOVED
+  RETRAIN_TRIGGERED
+  RETRAIN_CANCELLED
+  BACKFILL_RUN
+  // Alerts
+  ALERT_ACKNOWLEDGED
+  ALERT_SHELVED
+  ALERT_UNSHELVED
+  ALERT_NOTE_ADDED
+  // Notification channels
+  CHANNEL_CREATED
+  CHANNEL_UPDATED
+  CHANNEL_DELETED
 }
 
 enum SubscriptionStatus {
@@ -358,12 +393,16 @@ model WorkspaceLog {
   userId      String
   user        User            @relation(fields: [userId], references: [id])
   action      WorkspaceAction
+  /// Structured, names snapshotted at the time (lib/workspace-log.ts) so a
+  /// deleted dataset or renamed model still reads. Never an e-mail address.
   details     Json?
   createdAt   DateTime        @default(now())
 
   @@index([workspaceId])
   @@index([userId])
   @@index([createdAt])
+  /// The Activity log page: one workspace, newest first, paged.
+  @@index([workspaceId, createdAt])
 }
 
 model PasswordResetToken {

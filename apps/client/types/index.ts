@@ -239,29 +239,6 @@ export interface WorkspaceModel {
   updatedAt: string
 }
 
-export type WorkspaceAction =
-  | 'CREATED'
-  | 'UPDATED'
-  | 'DELETED'
-  | 'MODEL_ADDED'
-  | 'MODEL_REMOVED'
-  | 'MODEL_UPDATED'
-
-export interface WorkspaceLog {
-  id: string
-  workspaceId: string
-  userId: string
-  action: WorkspaceAction
-  details: unknown | null
-  createdAt: string
-  user: {
-    id: string
-    firstName: string | null
-    lastName: string | null
-    email: string
-  }
-}
-
 export interface WorkspaceDetail {
   id: string
   name: string
