@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils'
 import { locationBreadcrumb, type AlertRow as AlertRowData } from '@/lib/alerts'
 import { formatHealthReason } from '@/lib/health-status-style'
 import { AlertStatusBadge } from './alert-status-badge'
+import { DataSourceImpactDialog } from '@/components/data-source/data-source-impact-dialog'
 
 const COLUMN_COUNT = 8
 
@@ -92,6 +93,7 @@ function TruncatedText({
 
 export function AlertRow({ row }: { row: AlertRowData }) {
   const [expanded, setExpanded] = useState(false)
+  const [detailOpen, setDetailOpen] = useState(false)
   const Icon = getTypeIcon(row)
 
   const canExpand = hasExpandableDetail(row)
@@ -179,17 +181,39 @@ export function AlertRow({ row }: { row: AlertRowData }) {
           className="w-28 text-right"
           onClick={e => e.stopPropagation()}
         >
-          <Link href={row.href}>
+          {isSource && row.sourceId ? (
+            // A data source's detail is the tags it supplies and the models
+            // behind each, not another page.
             <Button
               variant="outline"
               size="sm"
               className="rounded-lg shadow-none ring-1 ring-foreground/10"
+              onClick={() => setDetailOpen(true)}
             >
               View Details
             </Button>
-          </Link>
+          ) : (
+            <Link href={row.href}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="rounded-lg shadow-none ring-1 ring-foreground/10"
+              >
+                View Details
+              </Button>
+            </Link>
+          )}
         </TableCell>
       </TableRow>
+
+      {detailOpen && isSource && row.sourceId && (
+        <DataSourceImpactDialog
+          sourceId={row.sourceId}
+          onOpenChange={open => {
+            if (!open) setDetailOpen(false)
+          }}
+        />
+      )}
 
       {canExpand && expanded && (
         <TableRow className="hover:bg-transparent">

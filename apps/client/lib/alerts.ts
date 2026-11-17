@@ -87,6 +87,8 @@ export interface AlertRow {
    */
   monitoringReason: string | null
   affectedNode?: { name: string; planName: string | null }
+  /** A data-source row: the source, so its tags and models can be opened. */
+  sourceId?: string
   href: string
   timestamp: string
 }
@@ -431,6 +433,7 @@ export function buildAlerts({
       equipmentName: null,
       modelName: null,
       sourceName: src.name,
+      sourceId: src.id,
       workspaceId: src.workspaceId,
       workspaceName,
       plantName: null,

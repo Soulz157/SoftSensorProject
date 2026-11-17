@@ -145,7 +145,29 @@ export class DataSourceConnectService {
 
   /** Current (snapshot) values + quality for selected PI tags — PI sources only. */
   async tagsCurrentById(userId: string, id: string, params: TagsCurrentDto) {
-    const src = await this.resolveById(userId, id);
+    return this.piCurrent(await this.resolveById(userId, id), params);
+  }
+
+  /**
+   * `tagsCurrentById` for a caller that has ALREADY decided the user may see
+   * this source — the data source impact check, whose access rule is wider
+   * than `dataSourceAccessWhere` (a member of a workspace whose running model
+   * reads the source may check it). The credentials stay server-side either
+   * way; this skips only the per-user lookup.
+   */
+  async tagsCurrentTrusted(id: string, params: TagsCurrentDto) {
+    const row = await this.prisma.dataSource.findUnique({ where: { id } });
+    if (!row) {
+      throw new AppException({
+        statusCode: 404,
+        message: 'Data source not found',
+        type: 'ERROR',
+      });
+    }
+    return this.piCurrent(this.fromRow(row), params);
+  }
+
+  private async piCurrent(src: ResolvedSource, params: TagsCurrentDto) {
     if (src.type !== 'aveva') {
       throw new AppException({
         statusCode: 400,

@@ -1,10 +1,25 @@
-import { describe, expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Table, TableBody } from '@/components/ui/table'
 import type { AlertRow as AlertRowData } from '@/lib/alerts'
 import { AlertRow } from '../alert-row'
 import { AlertsKpiCards } from '../alerts-kpi-cards'
+
+vi.mock('@/components/data-source/data-source-impact-dialog', () => ({
+  DataSourceImpactDialog: ({
+    sourceId,
+    onOpenChange,
+  }: {
+    sourceId: string | null
+    onOpenChange: (open: boolean) => void
+  }) => (
+    <div data-testid="impact-dialog">
+      {sourceId}
+      <button onClick={() => onOpenChange(false)}>close</button>
+    </div>
+  ),
+}))
 
 const row: AlertRowData = {
   id: 'src-1',
@@ -57,6 +72,25 @@ describe('AlertRow — data source', () => {
   it('a row with no check time yet renders blank, not a crash', () => {
     renderRow({ ...row, timestamp: '' })
     expect(screen.getByText('Plant PI')).toBeTruthy()
+  })
+})
+
+describe('AlertRow — data source details', () => {
+  const withId = { ...row, sourceId: 's1' }
+
+  it('View Details opens the source’s tags and models instead of a page', () => {
+    renderRow(withId)
+    expect(screen.queryByRole('link', { name: /view details/i })).toBeNull()
+    expect(screen.queryByTestId('impact-dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /view details/i }))
+    expect(screen.getByTestId('impact-dialog').textContent).toContain('s1')
+    fireEvent.click(screen.getByRole('button', { name: 'close' }))
+    expect(screen.queryByTestId('impact-dialog')).toBeNull()
+  })
+
+  it('a row without a source id still links, never a dead button', () => {
+    renderRow(row)
+    expect(screen.getByRole('link', { name: /view details/i })).toBeTruthy()
   })
 })
 

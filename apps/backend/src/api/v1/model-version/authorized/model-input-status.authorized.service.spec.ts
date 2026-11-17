@@ -76,6 +76,7 @@ type StatusData = {
     value?: number | string | null;
   }>;
   unavailableReason: string | null;
+  sourceId?: string;
 };
 
 beforeEach(() => {
@@ -231,6 +232,9 @@ describe('ModelInputStatusAuthorizedService.getInputStatusService', () => {
     expect(result.statusCode).toBe(200);
     expect(data.unavailableReason).toMatch(/PI Web API error/);
     expect(data.features).toEqual([]);
+    // The source is known even though PI is not answering: the tab can still
+    // offer its tags and models — most needed when the source is failing.
+    expect(data.sourceId).toBeDefined();
   });
 
   it('refuses to guess a source when there is no schedule and the dataset has several', async () => {

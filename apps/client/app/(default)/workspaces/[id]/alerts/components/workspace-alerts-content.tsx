@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
 import {
   ALERT_STATUS_LABEL,
@@ -43,6 +44,7 @@ import { EQUIPMENT_STATUS_PRIORITY } from '@/constants/status'
 import AlertsWorkspaceLoading from '../loading'
 import { useWorkspaceEquipment } from '@/hooks/workspace/use-workspace-equipment'
 import { useWorkspace } from '@/hooks/workspace/use-workspace-by'
+import { DataSourceImpactDialog } from '@/components/data-source/data-source-impact-dialog'
 
 type EquipmentType = 'reactor' | 'machine' | 'sensor'
 type AlertStatus = 'warning' | 'alarm' | 'offline'
@@ -89,6 +91,7 @@ interface WorkspaceAlertsContentProps {
 export function WorkspaceAlertsContent({
   workspaceId,
 }: WorkspaceAlertsContentProps) {
+  const [detailId, setDetailId] = useState<string | null>(null)
   const { workspace, loading: workspaceLoading } = useWorkspace(workspaceId)
   const { equipmentList, loading: equipmentLoading } =
     useWorkspaceEquipment(workspaceId)
@@ -192,6 +195,13 @@ export function WorkspaceAlertsContent({
           )}
         </div>
 
+        <DataSourceImpactDialog
+          sourceId={detailId}
+          onOpenChange={open => {
+            if (!open) setDetailId(null)
+          }}
+        />
+
         {/* First: without data, the equipment statuses below can't be
             trusted. Same rows, words and colour as the global Alerts page. */}
         {dataIssues.length > 0 && (
@@ -241,18 +251,15 @@ export function WorkspaceAlertsContent({
                           {dataSourceDetail(src) ?? 'Cannot connect'}
                         </TableCell>
                         <TableCell>
-                          <Link
-                            href="/data-sources"
-                            aria-label={`Open data sources for ${src.name}`}
-                          >
-                            <Button
+                          <Button
                               variant="ghost"
                               size="icon"
                               className="h-8 w-8"
+                              aria-label={`View tags and models for ${src.name}`}
+                              onClick={() => setDetailId(src.id)}
                             >
                               <ArrowRight className="h-4 w-4" />
                             </Button>
-                          </Link>
                         </TableCell>
                       </TableRow>
                     )

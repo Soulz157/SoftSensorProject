@@ -5,6 +5,7 @@ import {
   getRunManifest,
   readFeatureSpec,
 } from '@/lib/python-preprocess-client';
+import { classifyPiTag } from '@/lib/pi-tag-quality';
 import {
   resolveFeatureSources,
   type FeatureSpecEntry,
@@ -336,8 +337,12 @@ export class ModelInputStatusAuthorizedService {
       this.log.warn(
         `live tag status unavailable for model ${modelId} via source ${sourceId}: ${(err as Error).message}`,
       );
+      // The source is known even though PI could not be read: pass it on,
+      // so the tab can still offer "view the source's tags & models" — most
+      // needed exactly when the source is failing.
       return this.unavailable(
         `Could not read live tag status: ${(err as Error).message}`,
+        sourceId,
       );
     }
 
@@ -404,36 +409,11 @@ export class ModelInputStatusAuthorizedService {
     column: string,
     row: TagCurrentRow | undefined,
   ): FeatureTagStatus {
-    if (!row || row.isGood === null || row.isGood === undefined) {
-      return {
-        column,
-        status: 'UNKNOWN',
-        reason: 'PI returned no current reading for this tag.',
-        value: row?.value ?? null,
-        timestamp: row?.timestamp ?? null,
-      };
-    }
-    const base = {
-      column,
-      value: row.value ?? null,
-      timestamp: row.timestamp ?? null,
-    };
-    if (row.isGood === false) {
-      return { ...base, status: 'Bad', reason: 'PI reports this tag as Bad.' };
-    }
-    if (row.questionable === true) {
-      return {
-        ...base,
-        status: 'Questionable',
-        reason: 'PI flags this reading as Questionable.',
-      };
-    }
     return {
-      ...base,
-      status: 'Good',
-      ...(row.substituted === true
-        ? { reason: 'Good, but PI reports the value as substituted.' }
-        : {}),
+      column,
+      ...classifyPiTag(row),
+      value: row?.value ?? null,
+      timestamp: row?.timestamp ?? null,
     };
   }
 
@@ -687,7 +667,7 @@ export class ModelInputStatusAuthorizedService {
     }
   }
 
-  private unavailable(reason: string) {
+  private unavailable(reason: string, sourceId?: string) {
     return {
       statusCode: 200,
       message: 'Live tag status unavailable',
@@ -695,6 +675,7 @@ export class ModelInputStatusAuthorizedService {
       data: {
         features: [] as FeatureTagStatus[],
         unavailableReason: reason,
+        ...(sourceId ? { sourceId } : {}),
       },
     };
   }

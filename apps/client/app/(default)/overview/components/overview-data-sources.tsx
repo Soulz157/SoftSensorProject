@@ -1,6 +1,10 @@
+'use client'
+
+import { useState } from 'react'
 import Link from 'next/link'
 import { ArrowRight, DatabaseZap } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { DataSourceImpactDialog } from '@/components/data-source/data-source-impact-dialog'
 import {
   DATA_HEALTH_META,
   dataSourceDetail,
@@ -38,6 +42,7 @@ export function OverviewDataSources({
 }: {
   sources: DataSourceHealthRow[] | null
 }) {
+  const [detailId, setDetailId] = useState<string | null>(null)
   if (sources === null) return null
   const problems = sources.filter(s => isDataSourceProblem(s.health)).length
 
@@ -92,12 +97,15 @@ export function OverviewDataSources({
                     <span
                       className={cn('h-2 w-2 shrink-0 rounded-full', meta.dot)}
                     />
-                    <span
-                      className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
-                      title={src.name}
+                    <button
+                      type="button"
+                      onClick={() => setDetailId(src.id)}
+                      aria-label={`View tags and models for ${src.name}`}
+                      className="min-w-0 flex-1 cursor-pointer truncate text-left text-xs font-medium text-foreground hover:underline focus-visible:underline focus-visible:outline-none"
+                      title={`${src.name} — tags and the models that use them`}
                     >
                       {src.name}
-                    </span>
+                    </button>
                     <span
                       className={cn(
                         'shrink-0 text-xs font-semibold',
@@ -134,6 +142,12 @@ export function OverviewDataSources({
           </Link>
         </>
       )}
+      <DataSourceImpactDialog
+        sourceId={detailId}
+        onOpenChange={open => {
+          if (!open) setDetailId(null)
+        }}
+      />
     </section>
   )
 }

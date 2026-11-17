@@ -1,11 +1,16 @@
-import { describe, expect, it } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { DataSourceHealthRow } from '@/lib/data-source-health'
 import {
   OverviewDataSources,
   panelStatus,
   VISIBLE_SOURCE_ROWS,
 } from '../overview-data-sources'
+
+vi.mock('@/components/data-source/data-source-impact-dialog', () => ({
+  DataSourceImpactDialog: ({ sourceId }: { sourceId: string | null }) =>
+    sourceId ? <div data-testid="impact-dialog">{sourceId}</div> : null,
+}))
 
 const src = (over: Partial<DataSourceHealthRow>): DataSourceHealthRow => ({
   id: 's1',
@@ -131,5 +136,23 @@ describe('OverviewDataSources — two rows, the rest scroll', () => {
     expect(list.getAttribute('data-scrollable')).toBe('false')
     expect(list.getAttribute('tabindex')).toBeNull()
     expect(screen.queryByText(/scroll for more/)).toBeNull()
+  })
+})
+
+describe('OverviewDataSources — details', () => {
+  it('a source’s name opens its tags and the models that use them', () => {
+    render(
+      <OverviewDataSources
+        sources={[
+          src({ id: 's1', name: 'Plant PI', health: 'FETCH_FAILED' }),
+          src({ id: 's2', name: 'Lab SQL' }),
+        ]}
+      />,
+    )
+    expect(screen.queryByTestId('impact-dialog')).toBeNull()
+    fireEvent.click(
+      screen.getByRole('button', { name: /view tags and models for lab sql/i }),
+    )
+    expect(screen.getByTestId('impact-dialog').textContent).toBe('s2')
   })
 })

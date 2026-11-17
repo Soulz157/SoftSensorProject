@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import type { DataSourceHealthRow } from '@/lib/data-source-health'
 
 const mocks = vi.hoisted(() => ({
@@ -21,6 +21,11 @@ vi.mock('@/hooks/workspace/use-workspace-equipment', () => ({
 }))
 vi.mock('@/hooks/use-data-source-health', () => ({
   useDataSourceHealth: () => mocks.sources,
+}))
+
+vi.mock('@/components/data-source/data-source-impact-dialog', () => ({
+  DataSourceImpactDialog: ({ sourceId }: { sourceId: string | null }) =>
+    sourceId ? <div data-testid="impact-dialog">{sourceId}</div> : null,
 }))
 
 import { WorkspaceAlertsContent } from '../workspace-alerts-content'
@@ -97,5 +102,18 @@ describe('WorkspaceAlertsContent — data sources', () => {
     render(<WorkspaceAlertsContent workspaceId="ws-1" />)
     expect(screen.getByText('TI-101')).toBeTruthy()
     expect(screen.queryByText(/data issue/)).toBeNull()
+  })
+})
+
+describe('WorkspaceAlertsContent — source details', () => {
+  it('the arrow on a failing source opens its tags and models', () => {
+    mocks.equipment = []
+    mocks.sources = [source({})]
+    render(<WorkspaceAlertsContent workspaceId="ws-1" />)
+    expect(screen.queryByTestId('impact-dialog')).toBeNull()
+    fireEvent.click(
+      screen.getByRole('button', { name: /view tags and models for plant pi/i }),
+    )
+    expect(screen.getByTestId('impact-dialog').textContent).toBe('s1')
   })
 })

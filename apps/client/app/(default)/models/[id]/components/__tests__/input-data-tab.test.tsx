@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import type { AIModel } from '@/types'
 import { InputDataTab } from '../input-data-tab'
 
@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
   schema: null as unknown,
   schemaLoading: false,
   schemaError: null as string | null,
+  piStatus: null as unknown,
 }))
 
 vi.mock('@/hooks/model/use-prediction-monitoring', () => ({
@@ -43,6 +44,19 @@ vi.mock('@/hooks/model/use-model-input-schema', () => ({
     loading: h.schemaLoading,
     error: h.schemaError,
   }),
+}))
+
+vi.mock('@/hooks/model/use-model-input-status', () => ({
+  useModelInputStatus: () => ({
+    status: h.piStatus,
+    loading: false,
+    error: null,
+  }),
+}))
+vi.mock('@/components/data-source/data-source-impact-dialog', () => ({
+  DataSourceImpactDialog: ({ sourceId }: { sourceId: string | null }) => (
+    <div data-testid="impact-dialog">{sourceId}</div>
+  ),
 }))
 
 const MODEL = {
@@ -71,6 +85,7 @@ beforeEach(() => {
   h.schema = null
   h.schemaLoading = false
   h.schemaError = null
+  h.piStatus = null
 })
 
 describe('InputDataTab', () => {
@@ -154,5 +169,38 @@ describe('InputDataTab', () => {
     expect(screen.getByText('Y')).toBeInTheDocument()
     // The target must not also appear as an X row.
     expect(screen.queryAllByText('TI-101.PV')).toHaveLength(1)
+  })
+})
+
+describe('InputDataTab — source impact', () => {
+  const schema = {
+    modelId: 'model-1',
+    versionId: 'version-1',
+    version: 1,
+    stage: 'STAGING',
+    featureColumns: ['TI-101.PV'],
+    unavailableReason: null,
+    targetY: 'TI-900.PV',
+    scalingParams: null,
+  }
+
+  it('offers the source’s tags and models once the model’s source is known', () => {
+    h.schema = schema
+    h.piStatus = { sourceId: 's1', features: [], unavailableReason: null }
+    render(<InputDataTab model={MODEL} />)
+    expect(screen.queryByTestId('impact-dialog')).toBeNull()
+    fireEvent.click(
+      screen.getByRole('button', { name: /view source tags & models/i }),
+    )
+    expect(screen.getByTestId('impact-dialog').textContent).toBe('s1')
+  })
+
+  it('offers nothing when the model has no resolvable source', () => {
+    h.schema = schema
+    h.piStatus = { features: [], unavailableReason: 'No source.' }
+    render(<InputDataTab model={MODEL} />)
+    expect(
+      screen.queryByRole('button', { name: /view source tags/i }),
+    ).toBeNull()
   })
 })

@@ -16,6 +16,7 @@ import { Users } from '@/common/decorators/user.decorator';
 import { DataSourceAuthorizedService } from './data-source.authorized.service';
 import { DataSourceConnectService } from './data-source.connect.service';
 import { DataSourceHealthService } from './data-source-health.service';
+import { DataSourceImpactService } from './data-source-impact.service';
 import {
   CreateDataSourceDto,
   UpdateDataSourceDto,
@@ -37,6 +38,7 @@ export class DataSourceAuthorizedController {
     private readonly service: DataSourceAuthorizedService,
     private readonly connect: DataSourceConnectService,
     private readonly health: DataSourceHealthService,
+    private readonly impact: DataSourceImpactService,
   ) {}
 
   @Get('/')
@@ -149,6 +151,31 @@ export class DataSourceAuthorizedController {
     @Body() body: TagsCurrentDto,
   ) {
     return this.connect.tagsCurrentById(user.id, id, body);
+  }
+
+  @Get('/:id/impact')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'The tags a data source supplies and the models that depend on each',
+  })
+  async impactController(
+    @Users() user: Auth.UserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.impact.getImpactService(user, id);
+  }
+
+  @Post('/:id/impact/check')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Read PI’s current quality and time for the source’s tags now',
+  })
+  async impactCheckController(
+    @Users() user: Auth.UserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.impact.checkService(user, id);
   }
 
   @Post('/:id/tags/resolve')
