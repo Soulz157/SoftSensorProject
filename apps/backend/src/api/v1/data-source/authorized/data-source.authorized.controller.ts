@@ -59,7 +59,7 @@ export class DataSourceAuthorizedController {
       'Connection health of the data sources shared with the current user’s workspaces',
   })
   async listDataSourceHealthController(@Users() user: Auth.UserPayload) {
-    return this.health.listHealthService(user.id);
+    return this.health.listHealthService(user);
   }
 
   @Post('/')

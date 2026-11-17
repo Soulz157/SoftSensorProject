@@ -276,17 +276,32 @@ describe('NotificationOutboxService.enqueueDigest (MODEL-SERVE-031)', () => {
 
 describe('NotificationOutboxService.enqueueDataSourceInTx', () => {
   const episodeAt = new Date('2026-11-16T00:15:00.000Z');
+  const downKey = `datasource:src-1:down:${episodeAt.toISOString()}`;
+  const upKey = `datasource:src-1:up:${episodeAt.toISOString()}`;
   const params = {
     notice: 'DOWN' as const,
     sourceId: 'src-1',
     sourceName: 'Plant PI',
-    workspaceId: 'ws-1',
-    workspaceName: 'Olefins Unit',
+    workspaces: [
+      { id: 'ws-1', name: 'Olefins Unit' },
+      { id: 'ws-2', name: 'Aromatics' },
+    ],
     health: 'CONNECTION_FAILED' as const,
     fetchFailingModels: 0,
     episodeAt,
     at: new Date('2026-11-16T00:15:00.000Z'),
   };
+
+  const channel = (
+    id: string,
+    workspaceId: string,
+    minSeverity = 'WARNING',
+  ) => ({
+    id,
+    minSeverity,
+    workspaceId,
+    workspace: { name: workspaceId === 'ws-1' ? 'Olefins Unit' : 'Aromatics' },
+  });
 
   function dsTx(channels: unknown[], toldChannelIds: string[] = []) {
     return {
@@ -308,10 +323,10 @@ describe('NotificationOutboxService.enqueueDataSourceInTx', () => {
       }
     ).data;
 
-  it('DOWN goes to enabled channels of that workspace that subscribed, by event only', async () => {
+  it('DOWN goes to the subscribed channels of EVERY workspace the source belongs to', async () => {
     const tx = dsTx([
-      { id: 'ch-1', minSeverity: 'WARNING' },
-      { id: 'ch-2', minSeverity: 'CRITICAL' },
+      channel('ch-1', 'ws-1'),
+      channel('ch-2', 'ws-2', 'CRITICAL'),
     ]);
     const outbox = new NotificationOutboxService({} as never);
 
@@ -321,7 +336,7 @@ describe('NotificationOutboxService.enqueueDataSourceInTx', () => {
 
     const where = tx.notificationChannel.findMany.mock.calls[0][0].where;
     expect(where).toEqual({
-      workspaceId: 'ws-1',
+      workspaceId: { in: ['ws-1', 'ws-2'] },
       enabled: true,
       events: { has: 'DATA_SOURCE_DOWN' },
     });
@@ -334,59 +349,88 @@ describe('NotificationOutboxService.enqueueDataSourceInTx', () => {
         severity: 'CRITICAL',
         modelId: null,
         axis: null,
-        eventKey: `datasource:src-1:down:${episodeAt.toISOString()}`,
+        eventKey: downKey,
       }),
-      expect.objectContaining({ channelId: 'ch-2' }),
+      expect.objectContaining({ channelId: 'ch-2', eventKey: downKey }),
     ]);
   });
 
+  it('each workspace’s message names that workspace', async () => {
+    const tx = dsTx([channel('ch-1', 'ws-1'), channel('ch-2', 'ws-2')]);
+    const outbox = new NotificationOutboxService({} as never);
+    await outbox.enqueueDataSourceInTx(tx as never, params);
+    const bodies = created(tx).map(
+      (r) => (r.payload as { bodyText: string }).bodyText,
+    );
+    expect(bodies[0]).toContain('Workspace: Olefins Unit');
+    expect(bodies[1]).toContain('Workspace: Aromatics');
+  });
+
   it('writes no NotificationEvent (the delivery is the only record)', async () => {
-    const tx = dsTx([{ id: 'ch-1', minSeverity: 'INFO' }]);
+    const tx = dsTx([channel('ch-1', 'ws-1', 'INFO')]);
     const outbox = new NotificationOutboxService({} as never);
     await outbox.enqueueDataSourceInTx(tx as never, params);
     expect(Object.keys(tx)).not.toContain('notificationEvent');
     expect(created(tx)[0]).not.toHaveProperty('eventId');
   });
 
-  it('RECOVERED goes only to channels that were told it went down', async () => {
-    const tx = dsTx(
-      [
-        { id: 'ch-told', minSeverity: 'WARNING' },
-        { id: 'ch-new', minSeverity: 'WARNING' },
-      ],
-      ['ch-told'],
-    );
+  it('RECOVERED goes only to channels told it went down — whatever the workspaces are now', async () => {
+    const tx = dsTx([channel('ch-told', 'ws-1')], ['ch-told']);
     const outbox = new NotificationOutboxService({} as never);
 
     await outbox.enqueueDataSourceInTx(tx as never, {
       ...params,
+      // The model that tied it to ws-2 has stopped since the DOWN.
+      workspaces: [{ id: 'ws-1', name: 'Olefins Unit' }],
       notice: 'RECOVERED',
       health: 'CONNECTED',
     });
 
-    expect(
-      tx.notificationChannel.findMany.mock.calls[0][0].where.events,
-    ).toEqual({ has: 'DATA_SOURCE_RECOVERED' });
-    expect(
-      tx.notificationDelivery.findMany.mock.calls[0][0].where.eventKey,
-    ).toBe(`datasource:src-1:down:${episodeAt.toISOString()}`);
+    expect(tx.notificationDelivery.findMany.mock.calls[0][0].where).toEqual({
+      eventKey: downKey,
+    });
+    expect(tx.notificationChannel.findMany.mock.calls[0][0].where).toEqual({
+      id: { in: ['ch-told'] },
+      enabled: true,
+      events: { has: 'DATA_SOURCE_RECOVERED' },
+    });
     expect(created(tx).map((r) => r.channelId)).toEqual(['ch-told']);
-    expect(created(tx)[0].eventKey).toBe(
-      `datasource:src-1:up:${episodeAt.toISOString()}`,
-    );
+    expect(created(tx)[0].eventKey).toBe(upKey);
   });
 
-  it('nothing to send when no channel subscribed', async () => {
-    const tx = dsTx([]);
+  it('RECOVERED with nobody told sends nothing', async () => {
+    const tx = dsTx([channel('ch-1', 'ws-1')], []);
     const outbox = new NotificationOutboxService({} as never);
+    await expect(
+      outbox.enqueueDataSourceInTx(tx as never, {
+        ...params,
+        notice: 'RECOVERED',
+        health: 'CONNECTED',
+      }),
+    ).resolves.toBe(0);
+    expect(tx.notificationChannel.findMany).not.toHaveBeenCalled();
+  });
+
+  it('nothing to send when no channel subscribed, or no workspace at all', async () => {
+    const outbox = new NotificationOutboxService({} as never);
+    const tx = dsTx([]);
     await expect(
       outbox.enqueueDataSourceInTx(tx as never, params),
     ).resolves.toBe(0);
     expect(tx.notificationDelivery.createMany).not.toHaveBeenCalled();
+
+    const none = dsTx([channel('ch-1', 'ws-1')]);
+    await expect(
+      outbox.enqueueDataSourceInTx(none as never, {
+        ...params,
+        workspaces: [],
+      }),
+    ).resolves.toBe(0);
+    expect(none.notificationChannel.findMany).not.toHaveBeenCalled();
   });
 
   it('replaying the same episode is harmless (skipDuplicates)', async () => {
-    const tx = dsTx([{ id: 'ch-1', minSeverity: 'WARNING' }]);
+    const tx = dsTx([channel('ch-1', 'ws-1')]);
     const outbox = new NotificationOutboxService({} as never);
     await outbox.enqueueDataSourceInTx(tx as never, params);
     expect(

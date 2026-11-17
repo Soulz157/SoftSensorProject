@@ -6,7 +6,6 @@ import {
 } from '@nestjs/common';
 import { PrismaService, type PrismaTypes } from '@softsensor/prisma';
 import { env } from '@/config/env.config';
-import { dataSourceAccessWhere } from '@/lib/data-source-access';
 import {
   classifyDataSourceHealth,
   freshProbeStatus,
@@ -26,17 +25,18 @@ import { DataSourceConnectService } from './data-source.connect.service';
 /** First probe shortly after boot, so the map is not UNKNOWN for 15 min. */
 const FIRST_PROBE_DELAY_MS = 30_000;
 
-/** Every source the background probe and its notices look after. */
-const SHARED_SOURCES: PrismaTypes.DataSourceWhereInput = {
+/** Sources shared to a live workspace: listed even while nothing runs on them. */
+const SHARED_SOURCE: PrismaTypes.DataSourceWhereInput = {
   workspaceId: { not: null },
   workspace: { deletedAt: null },
-  type: { in: [...PROBED_SOURCE_TYPES] },
 };
 
 export interface DataSourceHealthRow {
   id: string;
   name: string;
   type: string;
+  /** The workspace this row is shown under (a source can appear in more
+   *  than one — see `loadVerdicts`). */
   workspaceId: string;
   health: DataSourceHealth;
   /** Last connection check, ISO; null = never checked. */
@@ -47,15 +47,25 @@ export interface DataSourceHealthRow {
   fetchFailingModels: number;
 }
 
+interface WorkspaceRef {
+  id: string;
+  name: string;
+}
+
 /**
- * Keeps every data source shared to a workspace checked, and answers "is
+ * Keeps the data sources running models read from checked, and answers "is
  * this workspace's data flowing?" for the Overview map.
+ *
+ * WHICH WORKSPACES A SOURCE BELONGS TO: the one it is shared to (if any),
+ * plus the workspace of every model whose enabled schedule reads from it. A
+ * creator-private source a model runs on therefore shows — by name — in that
+ * model's workspace (the team depends on it), and a source shared to A but
+ * read by a model in B shows in both.
  *
  * The probe is the connector's own Test Connection (no new python route), on
  * the same `setInterval(...).unref()` shape the other background ticks use —
  * no queue. Sources are probed one at a time so a plant's PI server never
- * sees a burst. Private sources (no workspace) are never probed: nobody but
- * their creator could see the result.
+ * sees a burst.
  */
 @Injectable()
 export class DataSourceHealthService
@@ -102,15 +112,18 @@ export class DataSourceHealthService
     if (this.probing) return;
     this.probing = true;
     try {
-      // Only sources a running model reads from. An idle source is neither
-      // probed nor alerted on (it reads "Not monitored"); the preflight at
-      // deploy time is what checks it before a model starts on it.
+      // Only sources a running model reads from, shared or private. An idle
+      // source is neither probed nor alerted on (it reads "Not monitored");
+      // the preflight at deploy time checks it before a model starts on it.
       const watched = new Set(
         (await this.enabledSchedules()).map((s) => s.sourceId),
       );
       const rows = watched.size
         ? await this.prisma.dataSource.findMany({
-            where: { AND: [SHARED_SOURCES, { id: { in: [...watched] } }] },
+            where: {
+              id: { in: [...watched] },
+              type: { in: [...PROBED_SOURCE_TYPES] },
+            },
           })
         : [];
       let failed = 0;
@@ -128,7 +141,7 @@ export class DataSourceHealthService
       this.logger.log(
         rows.length > 0
           ? `Data source probe: ${rows.length - failed}/${rows.length} connected.`
-          : 'Data source probe: no monitored sources (no enabled inference schedule reads from a shared source).',
+          : 'Data source probe: no monitored sources (no enabled inference schedule reads from a data source).',
       );
       await this.notifyTransitions();
     } catch (err) {
@@ -141,24 +154,32 @@ export class DataSourceHealthService
   }
 
   /**
-   * Health of every probed-type source shared to a workspace the user can
-   * see. Never returns host, username, config or the secret — the map needs
-   * a name and a verdict, nothing a teammate isn't already shown.
+   * One row per (source, workspace) for every workspace the user can see:
+   * owner or member, any non-deleted workspace for an ADMIN (the same rule
+   * the notification feed uses). Never host, username, config or the secret
+   * — a name and a verdict.
    */
-  async listHealthService(userId: string) {
-    const verdicts = await this.loadVerdicts({
-      AND: [dataSourceAccessWhere(userId), SHARED_SOURCES],
-    });
-    const data: DataSourceHealthRow[] = verdicts.map((v) => ({
-      id: v.id,
-      name: v.name,
-      type: v.type,
-      workspaceId: v.workspaceId,
-      health: v.health,
-      checkedAt: v.checkedAt?.toISOString() ?? null,
-      lastOkAt: v.lastOkAt?.toISOString() ?? null,
-      fetchFailingModels: v.fetchFailingModels,
-    }));
+  async listHealthService(user: Auth.UserPayload) {
+    const [verdicts, visible] = await Promise.all([
+      this.loadVerdicts(),
+      this.visibleWorkspaceIds(user),
+    ]);
+    const data: DataSourceHealthRow[] = [];
+    for (const v of verdicts) {
+      for (const ws of v.workspaces) {
+        if (visible !== 'ALL' && !visible.has(ws.id)) continue;
+        data.push({
+          id: v.id,
+          name: v.name,
+          type: v.type,
+          workspaceId: ws.id,
+          health: v.health,
+          checkedAt: v.checkedAt?.toISOString() ?? null,
+          lastOkAt: v.lastOkAt?.toISOString() ?? null,
+          fetchFailingModels: v.fetchFailingModels,
+        });
+      }
+    }
     return {
       statusCode: 200,
       message: 'Data source health fetched successfully',
@@ -167,19 +188,41 @@ export class DataSourceHealthService
     };
   }
 
+  private async visibleWorkspaceIds(
+    user: Auth.UserPayload,
+  ): Promise<Set<string> | 'ALL'> {
+    if (user.role === 'ADMIN') return 'ALL';
+    const rows = await this.prisma.workspace.findMany({
+      where: {
+        deletedAt: null,
+        OR: [{ ownerId: user.id }, { members: { some: { userId: user.id } } }],
+      },
+      select: { id: true },
+    });
+    return new Set(rows.map((r) => r.id));
+  }
+
   /**
    * THE one verdict per source, for the page the user reads and for the
-   * message a channel gets — so they can never disagree.
+   * message a channel gets — so they can never disagree. Covers every
+   * probed-type source that is shared to a live workspace or read by a
+   * running model; a private source nothing runs on belongs to no
+   * workspace and is left out.
    */
-  private async loadVerdicts(where: PrismaTypes.DataSourceWhereInput) {
+  private async loadVerdicts() {
+    const schedules = await this.enabledSchedules();
+    const running = [...new Set(schedules.map((s) => s.sourceId))];
     const sources = await this.prisma.dataSource.findMany({
-      where,
+      where: {
+        type: { in: [...PROBED_SOURCE_TYPES] },
+        OR: [SHARED_SOURCE, { id: { in: running } }],
+      },
       select: {
         id: true,
         name: true,
         type: true,
         workspaceId: true,
-        workspace: { select: { name: true } },
+        workspace: { select: { name: true, deletedAt: true } },
         probeStatus: true,
         probeCheckedAt: true,
         probeOkAt: true,
@@ -194,20 +237,30 @@ export class DataSourceHealthService
       },
       orderBy: { name: 'asc' },
     });
-    const schedules = await this.enabledSchedules(sources.map((s) => s.id));
-    const monitored = new Set(schedules.map((s) => s.sourceId));
     const failing = await this.fetchFailingBySource(schedules);
     const now = new Date();
+
     return sources.map((s) => {
+      const workspaces = new Map<string, string>();
+      if (s.workspaceId && s.workspace && !s.workspace.deletedAt) {
+        workspaces.set(s.workspaceId, s.workspace.name);
+      }
+      for (const sc of schedules) {
+        if (sc.sourceId === s.id && sc.workspace) {
+          workspaces.set(sc.workspace.id, sc.workspace.name);
+        }
+      }
+      const monitored = schedules.some((sc) => sc.sourceId === s.id);
       const fetchFailingModels = failing.get(s.id) ?? 0;
       return {
         id: s.id,
         name: s.name,
         type: s.type,
-        workspaceId: s.workspaceId as string,
-        workspaceName: s.workspace?.name ?? '',
+        workspaces: [...workspaces].map(
+          ([id, name]): WorkspaceRef => ({ id, name }),
+        ),
         health: classifyDataSourceHealth({
-          monitored: monitored.has(s.id),
+          monitored,
           probeStatus: freshProbeStatus(
             s.probeStatus,
             s.probeCheckedAt,
@@ -230,12 +283,12 @@ export class DataSourceHealthService
   }
 
   /**
-   * After a probe pass: tell the workspace's channels about sources that
+   * After a probe pass: tell the workspaces' channels about sources that
    * went down and that came back. Each decision is `decideDataSourceNotice`;
    * this only gathers inputs and sends.
    */
   private async notifyTransitions(): Promise<void> {
-    const verdicts = await this.loadVerdicts(SHARED_SOURCES);
+    const verdicts = await this.loadVerdicts();
     // Failures must span ~one probe interval, so a restart that probes twice
     // in a minute cannot count as "two in a row".
     const minSpanMs = env.DATA_SOURCE_PROBE_INTERVAL_MS * 0.5;
@@ -272,9 +325,10 @@ export class DataSourceHealthService
 
   /**
    * Flip the source's notified state by compare-and-swap, and write the
-   * deliveries in the SAME transaction. A second backend instance that
-   * reaches here loses the swap (count 0) and sends nothing; if the
-   * deliveries fail, the flip rolls back and the next pass tries again.
+   * deliveries — to every workspace the source belongs to — in the SAME
+   * transaction. A second backend instance that reaches here loses the swap
+   * (count 0) and sends nothing; if the deliveries fail, the flip rolls back
+   * and the next pass tries again.
    */
   private async sendNotice(
     v: Awaited<ReturnType<DataSourceHealthService['loadVerdicts']>>[number],
@@ -299,8 +353,7 @@ export class DataSourceHealthService
         notice,
         sourceId: v.id,
         sourceName: v.name,
-        workspaceId: v.workspaceId,
-        workspaceName: v.workspaceName,
+        workspaces: v.workspaces,
         health: !down
           ? 'CONNECTED'
           : v.health === 'FETCH_FAILED'
@@ -313,15 +366,30 @@ export class DataSourceHealthService
     });
   }
 
-  /** Schedules that are switched on — "a model is running" — optionally for
-   *  these sources only. */
-  private enabledSchedules(sourceIds?: string[]) {
-    return this.prisma.inferenceSchedule.findMany({
-      where: {
-        enabled: true,
-        ...(sourceIds ? { sourceId: { in: sourceIds } } : {}),
+  /** Schedules that are switched on — "a model is running" — with the
+   *  model's workspace (null when that workspace is deleted). */
+  private async enabledSchedules(): Promise<
+    { modelId: string; sourceId: string; workspace: WorkspaceRef | null }[]
+  > {
+    const rows = await this.prisma.inferenceSchedule.findMany({
+      where: { enabled: true },
+      select: {
+        modelId: true,
+        sourceId: true,
+        model: {
+          select: {
+            workspace: { select: { id: true, name: true, deletedAt: true } },
+          },
+        },
       },
-      select: { modelId: true, sourceId: true },
+    });
+    return rows.map((r) => {
+      const ws = r.model?.workspace;
+      return {
+        modelId: r.modelId,
+        sourceId: r.sourceId,
+        workspace: ws && !ws.deletedAt ? { id: ws.id, name: ws.name } : null,
+      };
     });
   }
 

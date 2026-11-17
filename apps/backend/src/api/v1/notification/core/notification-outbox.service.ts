@@ -354,19 +354,22 @@ export class NotificationOutboxService {
     }
   }
   /**
-   * A data source going down / coming back, to every enabled channel of its
-   * workspace that subscribed to that event. No `NotificationEvent` and no
-   * model (the bell and the model timeline are per model); like the daily
-   * summary this is a delivery only, so `focusModelIds` does not apply.
+   * A data source going down / coming back, to the enabled channels that
+   * subscribed to that event in EVERY workspace the source belongs to (its
+   * own, and those of the running models that read from it). No
+   * `NotificationEvent` and no model (the bell and the model timeline are per
+   * model); like the daily summary this is a delivery only, so
+   * `focusModelIds` does not apply.
    *
    * Runs INSIDE the caller's transaction: the caller flips the source's
    * notified state by compare-and-swap first and only then calls this, so a
    * second backend instance cannot send the same notice twice. The keys are
    * fixed for the episode (`dataSourceEventKey`), so a replay is a no-op.
    *
-   * Severity is CRITICAL for both: a data source that has stopped delivering
-   * makes every model on it blind, and "back online" is addressed ONLY to the
-   * channels that were told it went down (below), so it never needs a lower
+   * "Back online" goes to exactly the channels that were told it went down
+   * (and still want "back online"), found by the episode's DOWN key — not by
+   * today's workspace list, which may have changed since (a model stopped or
+   * moved). Severity is CRITICAL for both, so the answer never needs a lower
    * floor than the message it answers.
    */
   async enqueueDataSourceInTx(
@@ -375,8 +378,7 @@ export class NotificationOutboxService {
       notice: DataSourceNotice;
       sourceId: string;
       sourceName: string;
-      workspaceId: string;
-      workspaceName: string;
+      workspaces: { id: string; name: string }[];
       health: 'CONNECTION_FAILED' | 'FETCH_FAILED' | 'CONNECTED';
       fetchFailingModels: number;
       /** `notifiedDownAt` of the episode — anchors both keys. */
@@ -386,24 +388,18 @@ export class NotificationOutboxService {
   ): Promise<number> {
     const down = params.notice === 'DOWN';
     const event = down ? DATA_SOURCE_DOWN : DATA_SOURCE_RECOVERED;
-    const channels = await tx.notificationChannel.findMany({
-      where: {
-        workspaceId: params.workspaceId,
-        enabled: true,
-        events: { has: event },
-      },
-    });
     const severity = 'CRITICAL' as const;
-    let eligible = channels.filter(
-      (c) => SEVERITY_RANK[severity] >= SEVERITY_RANK[c.minSeverity],
-    );
     const eventKey = dataSourceEventKey(
       params.sourceId,
       params.notice,
       params.episodeAt,
     );
-    if (!down && eligible.length > 0) {
-      // Nobody hears "back online" about something they never heard was down.
+
+    let where: PrismaTypes.NotificationChannelWhereInput;
+    if (down) {
+      if (params.workspaces.length === 0) return 0;
+      where = { workspaceId: { in: params.workspaces.map((w) => w.id) } };
+    } else {
       const told = await tx.notificationDelivery.findMany({
         where: {
           eventKey: dataSourceEventKey(
@@ -411,23 +407,48 @@ export class NotificationOutboxService {
             'DOWN',
             params.episodeAt,
           ),
-          channelId: { in: eligible.map((c) => c.id) },
         },
         select: { channelId: true },
       });
-      const toldIds = new Set(told.map((d) => d.channelId));
-      eligible = eligible.filter((c) => toldIds.has(c.id));
+      if (told.length === 0) return 0;
+      where = { id: { in: [...new Set(told.map((d) => d.channelId))] } };
     }
+    const channels = await tx.notificationChannel.findMany({
+      where: { ...where, enabled: true, events: { has: event } },
+      select: {
+        id: true,
+        minSeverity: true,
+        workspaceId: true,
+        workspace: { select: { name: true } },
+      },
+    });
+    const eligible = channels.filter(
+      (c) => SEVERITY_RANK[severity] >= SEVERITY_RANK[c.minSeverity],
+    );
     if (eligible.length === 0) return 0;
 
-    const msg = buildDataSourceMessage({
-      notice: params.notice,
-      sourceName: params.sourceName,
-      workspaceName: params.workspaceName,
-      health: params.health,
-      fetchFailingModels: params.fetchFailingModels,
-      at: params.at,
-    });
+    // One message per workspace: it names the workspace the reader is in.
+    const names = new Map(params.workspaces.map((w) => [w.id, w.name]));
+    const messages = new Map<
+      string,
+      ReturnType<typeof buildDataSourceMessage>
+    >();
+    const messageFor = (workspaceId: string, fallback: string) => {
+      let msg = messages.get(workspaceId);
+      if (!msg) {
+        msg = buildDataSourceMessage({
+          notice: params.notice,
+          sourceName: params.sourceName,
+          workspaceName: names.get(workspaceId) ?? fallback,
+          health: params.health,
+          fetchFailingModels: params.fetchFailingModels,
+          at: params.at,
+        });
+        messages.set(workspaceId, msg);
+      }
+      return msg;
+    };
+
     const result = await tx.notificationDelivery.createMany({
       data: eligible.map((c) => ({
         channelId: c.id,
@@ -436,7 +457,10 @@ export class NotificationOutboxService {
         event,
         severity,
         eventKey,
-        payload: msg as unknown as PrismaTypes.InputJsonValue,
+        payload: messageFor(
+          c.workspaceId,
+          c.workspace?.name ?? '',
+        ) as unknown as PrismaTypes.InputJsonValue,
       })),
       skipDuplicates: true,
     });

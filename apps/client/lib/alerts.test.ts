@@ -756,7 +756,7 @@ describe('buildAlerts — data sources', () => {
     const rows = build([source()])
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({
-      id: 'src-1',
+      id: `src-1:${WS_ID}`,
       kind: 'data-source',
       status: 'data',
       sourceName: 'Plant PI',
@@ -831,5 +831,35 @@ describe('buildAlerts — data sources', () => {
         models: [],
       }),
     ).toEqual([])
+  })
+})
+
+describe('buildAlerts — one source in two workspaces', () => {
+  it('gives each workspace its own row, with distinct ids', () => {
+    const second: Workspace = { ...workspace(), id: 'ws-2', name: 'Aromatics' }
+    const base = {
+      id: 'src-1',
+      name: 'Plant PI',
+      type: 'aveva',
+      health: 'CONNECTION_FAILED' as const,
+      checkedAt: null,
+      lastOkAt: null,
+      fetchFailingModels: 0,
+    }
+    const rows = buildAlerts({
+      workspaces: [workspace(), second],
+      equipmentListByWorkspaceId: {},
+      plantsByWorkspaceId: {},
+      models: [],
+      dataSources: [
+        { ...base, workspaceId: WS_ID },
+        { ...base, workspaceId: 'ws-2' },
+      ],
+    })
+    expect(rows.map(r => r.workspaceName).sort()).toEqual([
+      'Aromatics',
+      'Repco',
+    ])
+    expect(new Set(rows.map(r => r.id)).size).toBe(2)
   })
 })

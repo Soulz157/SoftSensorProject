@@ -423,7 +423,10 @@ export function buildAlerts({
     const label = DATA_HEALTH_META[src.health].label
     const extra = dataSourceDetail(src)
     rows.push({
-      id: src.id,
+      // A source can belong to several workspaces (its own, and those of the
+      // running models that read from it): one row in each, so the id
+      // carries the workspace too.
+      id: `${src.id}:${src.workspaceId}`,
       kind: 'data-source',
       equipmentName: null,
       modelName: null,
