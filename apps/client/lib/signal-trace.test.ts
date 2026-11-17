@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_TRACE,
+  actualKnotEvery,
   actualValue,
+  drawXs,
+  residualSd,
   labSamplesBetween,
   pointerPull,
   toPath,
@@ -69,11 +72,63 @@ describe('signal trace', () => {
     }
   })
 
-  it('keeps the actual line within the lab error band of the prediction', () => {
-    const band = 0.15 * DEFAULT_TRACE.amplitude
+  it('the actual is mostly linear: straight between its turning points', () => {
+    // A lab sample every 36 positions, so a turning point every 12.
+    for (const start of [0, 12, 48, 132, 300]) {
+      const a = actualValue(start, 36)
+      const b = actualValue(start + 12, 36)
+      expect(actualValue(start + 6, 36)).toBeCloseTo((a + b) / 2, 10)
+      expect(actualValue(start + 3, 36)).toBeCloseTo(a + (b - a) / 4, 10)
+    }
+  })
+
+  it('stays near the prediction (no runaway), within a few residual SDs', () => {
     for (let p = 0; p < 400; p += 3.7) {
       const err = actualValue(p, 36) - traceValue(p)
-      expect(Math.abs(err)).toBeLessThanOrEqual(band + 1e-9)
+      expect(Math.abs(err)).toBeLessThan(4 * residualSd())
     }
+  })
+
+  it('draws at the screen grid AND at every turning point, so corners are never cut', () => {
+    // offset 401: the turning points (every 12 positions × 6 px) fall OFF
+    // the 4 px grid, which is exactly when a grid-only line cuts corners.
+    const xs = drawXs({
+      startX: 0,
+      width: 600,
+      stepPx: 4,
+      offset: 401,
+      pxPerSample: 6,
+      knot: 12,
+    })
+    for (let p = 408; (p - 401) * 6 <= 604; p += 12) {
+      expect(xs).toContain((p - 401) * 6)
+    }
+    expect(xs.some(x => x % 4 !== 0)).toBe(true)
+    // Ordered, no duplicates.
+    for (let i = 1; i < xs.length; i++)
+      expect(xs[i]!).toBeGreaterThan(xs[i - 1]!)
+  })
+
+  it('a turning point already on the grid is not drawn twice', () => {
+    const xs = drawXs({
+      startX: 0,
+      width: 600,
+      stepPx: 4,
+      offset: 400,
+      pxPerSample: 6,
+      knot: 12,
+    })
+    expect(new Set(xs).size).toBe(xs.length)
+  })
+
+  it('turning points are a third of the lab interval apart', () => {
+    expect(actualKnotEvery(36)).toBe(12)
+  })
+
+  it('one residual SD is the lab offset spread (uniform ±0.15·amplitude)', () => {
+    expect(residualSd()).toBeCloseTo(
+      (0.15 * DEFAULT_TRACE.amplitude) / Math.sqrt(3),
+      12,
+    )
   })
 })
