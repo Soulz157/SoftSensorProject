@@ -137,6 +137,26 @@ describe('SidebarSearch', () => {
     )
     expect(screen.getByRole('button', { name: 'Search' })).toBeTruthy()
   })
+
+  it('never shrinks: with several nav dropdowns open the sidebar scrolls, the search bar is not squeezed', () => {
+    const { unmount } = render(
+      <Provider store={createStore()}>
+        <SidebarSearch isCollapsed={false} />
+      </Provider>,
+    )
+    expect(
+      screen.getByRole('button', { name: /Search workspaces/ }).className,
+    ).toMatch(/\bshrink-0\b/)
+    unmount()
+    render(
+      <Provider store={createStore()}>
+        <SidebarSearch isCollapsed />
+      </Provider>,
+    )
+    expect(screen.getByRole('button', { name: 'Search' }).className).toMatch(
+      /\bshrink-0\b/,
+    )
+  })
 })
 
 describe('SidebarHelp', () => {

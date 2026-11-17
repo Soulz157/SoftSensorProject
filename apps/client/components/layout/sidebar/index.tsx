@@ -53,7 +53,10 @@ export function Sidebar({
 
         <div
           className={cn(
-            'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-4',
+            // `[&>*]:shrink-0`: a flex child may shrink below its own height, so
+            // once a few nav dropdowns are open the Search button (h-11) and the
+            // nav groups got squeezed instead of this area scrolling.
+            'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-4 [&>*]:shrink-0',
             isCollapsed ? 'px-2' : 'px-3',
           )}
         >

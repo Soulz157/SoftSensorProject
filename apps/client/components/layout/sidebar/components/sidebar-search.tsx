@@ -23,7 +23,7 @@ export function SidebarSearch({ isCollapsed }: { isCollapsed: boolean }) {
         className={cn(
           SIDEBAR_ROW,
           SIDEBAR_ROW_IDLE,
-          'cursor-pointer justify-center p-3',
+          'shrink-0 cursor-pointer justify-center p-3',
         )}
       >
         <Search className="h-4 w-4" />
@@ -37,7 +37,7 @@ export function SidebarSearch({ isCollapsed }: { isCollapsed: boolean }) {
       onClick={() => setOpen(true)}
       aria-label="Search workspaces, models and equipment"
       className={cn(
-        'flex h-11 w-full cursor-pointer items-center gap-2 rounded-xl border border-sidebar-border bg-card px-3.5 text-sm text-muted-foreground',
+        'flex h-11 w-full shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-sidebar-border bg-card px-3.5 text-sm text-muted-foreground',
         'transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
       )}
     >
