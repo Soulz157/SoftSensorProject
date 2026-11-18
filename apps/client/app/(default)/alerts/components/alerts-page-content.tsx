@@ -26,17 +26,24 @@ import { AlertsGroupList } from './alerts-group-list'
 import AlertsLoading from '../loading'
 import { AlertsViewTabs } from '@/components/daily-summary/alerts-view-tabs'
 import { GlobalDailySummaryPanel } from './global-daily-summary-panel'
+import {
+  isSummaryTab,
+  parseSummaryParams,
+  type SearchParams,
+} from '@/lib/summary-period'
 
 export function AlertsPageContent({
   tab,
-  date,
+  params = {},
 }: {
-  /** `?tab=daily` opens the Daily summary; anything else is the live list. */
+  /** `?tab=summary` (or the older `daily`) opens the Summary; anything else
+   *  is the live list. */
   tab?: string
-  /** `?date=` on the Daily summary tab (plant-local YYYY-MM-DD). */
-  date?: string
+  /** The page's search parameters: the Summary's period, anchor and
+   *  filters (`lib/summary-period.ts` reads them). */
+  params?: SearchParams
 } = {}) {
-  const isDaily = tab === 'daily'
+  const isDaily = isSummaryTab(tab)
   const { alerts, loading } = useAlerts()
   const { workspaces } = useWorkspaces()
   const [filters, setFilters] = useState<AlertFilters>(EMPTY_FILTERS)
@@ -74,12 +81,12 @@ export function AlertsPageContent({
 
         <AlertsViewTabs
           liveHref="/alerts"
-          dailyHref="/alerts?tab=daily"
-          isDaily={isDaily}
+          summaryHref="/alerts?tab=summary"
+          isSummary={isDaily}
         />
 
         {isDaily ? (
-          <GlobalDailySummaryPanel date={date} />
+          <GlobalDailySummaryPanel query={parseSummaryParams(params)} />
         ) : (
           <>
             <AlertsKpiCards counts={counts} />

@@ -5,6 +5,7 @@ const mockEnv = {
   NOTIFY_EVENT_RETENTION_DAYS: 90,
   NOTIFY_RETENTION_SWEEP_INTERVAL_MS: 0,
   WORKSPACE_LOG_RETENTION_DAYS: 365,
+  DAILY_SUMMARY_RETENTION_DAYS: 400,
 };
 jest.mock('@/config/env.config', () => ({
   get env() {
@@ -38,14 +39,16 @@ describe('NotificationRetentionService.sweep', () => {
   beforeEach(() => {
     mockEnv.NOTIFY_EVENT_RETENTION_DAYS = 90;
     mockEnv.WORKSPACE_LOG_RETENTION_DAYS = 365;
+    mockEnv.DAILY_SUMMARY_RETENTION_DAYS = 400;
   });
 
-  it('keeps notification history 90 days but the who-did-what log a year', async () => {
+  it('keeps notification history 90 days, the who-did-what log a year, summaries 400 days', async () => {
     const { service, prisma } = build();
     await service.sweep();
     expect(cutoffDays(prisma.notificationEvent.deleteMany)).toBe(90);
     expect(cutoffDays(prisma.activityEvent.deleteMany)).toBe(90);
-    expect(cutoffDays(prisma.dailySummarySnapshot.deleteMany)).toBe(90);
+    // The Summary tab reads a year back: its snapshots get 400 days.
+    expect(cutoffDays(prisma.dailySummarySnapshot.deleteMany)).toBe(400);
     expect(cutoffDays(prisma.workspaceLog.deleteMany)).toBe(365);
   });
 
@@ -70,5 +73,21 @@ describe('NotificationRetentionService.sweep', () => {
     prisma.notificationEvent.deleteMany.mockRejectedValue(new Error('db'));
     await service.sweep();
     expect(prisma.workspaceLog.deleteMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('summary retention 0 keeps snapshots forever, and does not stop the other sweeps', async () => {
+    const { service, prisma } = build();
+    mockEnv.DAILY_SUMMARY_RETENTION_DAYS = 0;
+    await service.sweep();
+    expect(prisma.dailySummarySnapshot.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.notificationEvent.deleteMany).toHaveBeenCalledTimes(1);
+    expect(prisma.workspaceLog.deleteMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('turning notification retention off does not stop the summary sweep', async () => {
+    const { service, prisma } = build();
+    mockEnv.NOTIFY_EVENT_RETENTION_DAYS = 0;
+    await service.sweep();
+    expect(prisma.dailySummarySnapshot.deleteMany).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,26 +2,30 @@
 
 import {
   dailySummaryService,
-  type DailySummaryListResponse,
-  type DailySummaryResponse,
+  summaryApiParams,
+  type GlobalSummaryResponse,
+  type SummaryQuery,
+  type WorkspaceSummaryResponse,
 } from '@/services/daily-summary'
 import { useSettledRequest } from './use-settled-request'
 
 /**
- * One workspace's in-app Daily Summary for `date` (the latest when omitted).
- * Reloads when the workspace or the date changes; see `useSettledRequest`
- * for why a slow answer can never overwrite a newer one.
+ * One workspace's Summary for a period and filters. Reloads whenever any of
+ * them change; see `useSettledRequest` for why a slow answer can never
+ * overwrite a newer one (stepping fast through months stays correct).
  */
-export function useDailySummary(workspaceId: string, date?: string) {
-  return useSettledRequest<DailySummaryResponse>(
-    `${workspaceId}|${date ?? ''}`,
-    () => dailySummaryService.get(workspaceId, date).then(res => res.data),
+export function useSummary(workspaceId: string, query: SummaryQuery) {
+  return useSettledRequest<WorkspaceSummaryResponse>(
+    `${workspaceId}|${summaryApiParams(query)}`,
+    () => dailySummaryService.summary(workspaceId, query).then(res => res.data),
   )
 }
 
-/** The global Alerts page: one day across every workspace the reader sees. */
-export function useDailySummaries(date?: string) {
-  return useSettledRequest<DailySummaryListResponse>(`all|${date ?? ''}`, () =>
-    dailySummaryService.list(date).then(res => res.data),
+/** The global Alerts page's Summary: one period across every workspace the
+ *  reader sees (or the ones the filter picked). */
+export function useGlobalSummary(query: SummaryQuery) {
+  return useSettledRequest<GlobalSummaryResponse>(
+    `all|${summaryApiParams(query)}`,
+    () => dailySummaryService.summaries(query).then(res => res.data),
   )
 }

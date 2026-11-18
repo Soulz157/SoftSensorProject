@@ -239,7 +239,7 @@ export class NotificationTimelineAuthorizedService {
 
     return {
       statusCode: 200,
-      message: 'Model health timeline fetched',
+      message: 'Feed fetched',
       type: 'SUCCESS' as const,
       data: {
         now,

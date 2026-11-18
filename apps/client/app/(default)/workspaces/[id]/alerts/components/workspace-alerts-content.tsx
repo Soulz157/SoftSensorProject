@@ -43,6 +43,11 @@ import { cn } from '@/lib/utils'
 import { EQUIPMENT_STATUS_PRIORITY } from '@/constants/status'
 import AlertsWorkspaceLoading from '../loading'
 import { DailySummaryPanel } from './daily-summary-panel'
+import {
+  isSummaryTab,
+  parseSummaryParams,
+  type SearchParams,
+} from '@/lib/summary-period'
 import { AlertsViewTabs } from '@/components/daily-summary/alerts-view-tabs'
 import { DataSourceImpactDialog } from '@/components/data-source/data-source-impact-dialog'
 import { useWorkspaceEquipment } from '@/hooks/workspace/use-workspace-equipment'
@@ -88,18 +93,20 @@ const STATUS_CLASS: Record<AlertStatus, string> = {
 
 interface WorkspaceAlertsContentProps {
   workspaceId: string
-  /** `?tab=daily` opens the Daily summary; anything else is the live list. */
+  /** `?tab=summary` (or the older `daily`) opens the Summary; anything else
+   *  is the live list. */
   tab?: string
-  /** `?date=` on the Daily summary tab (plant-local YYYY-MM-DD). */
-  date?: string
+  /** The page's search parameters: the Summary's period, anchor and
+   *  filters (`lib/summary-period.ts` reads them). */
+  params?: SearchParams
 }
 
 export function WorkspaceAlertsContent({
   workspaceId,
   tab,
-  date,
+  params = {},
 }: WorkspaceAlertsContentProps) {
-  const isDaily = tab === 'daily'
+  const isDaily = isSummaryTab(tab)
   const [detailId, setDetailId] = useState<string | null>(null)
   const { workspace, loading: workspaceLoading } = useWorkspace(workspaceId)
   const { equipmentList, loading: equipmentLoading } =
@@ -206,8 +213,8 @@ export function WorkspaceAlertsContent({
 
         <AlertsViewTabs
           liveHref={`/workspaces/${workspaceId}/alerts`}
-          dailyHref={`/workspaces/${workspaceId}/alerts?tab=daily`}
-          isDaily={isDaily}
+          summaryHref={`/workspaces/${workspaceId}/alerts?tab=summary`}
+          isSummary={isDaily}
         />
 
         <DataSourceImpactDialog
@@ -218,7 +225,10 @@ export function WorkspaceAlertsContent({
         />
 
         {isDaily ? (
-          <DailySummaryPanel workspaceId={workspaceId} date={date} />
+          <DailySummaryPanel
+            workspaceId={workspaceId}
+            query={parseSummaryParams(params)}
+          />
         ) : (
           <>
             {/* First: without data, the equipment statuses below can't be

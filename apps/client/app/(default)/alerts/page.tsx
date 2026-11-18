@@ -1,3 +1,4 @@
+import type { SearchParams } from '@/lib/summary-period'
 import { AlertsPageContent } from './components/alerts-page-content'
 
 export const dynamic = 'force-dynamic'
@@ -5,8 +6,9 @@ export const dynamic = 'force-dynamic'
 export default async function AlertsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; date?: string }>
+  searchParams: Promise<SearchParams>
 }) {
-  const { tab, date } = await searchParams
-  return <AlertsPageContent tab={tab} date={date} />
+  const params = await searchParams
+  const tab = Array.isArray(params.tab) ? params.tab[0] : params.tab
+  return <AlertsPageContent tab={tab} params={params} />
 }

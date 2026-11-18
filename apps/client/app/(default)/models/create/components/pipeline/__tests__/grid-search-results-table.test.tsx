@@ -93,10 +93,10 @@ describe('GridSearchResultsTable (MODEL-FLOW-038)', () => {
     expect(within(rows()[1]!).queryByText('Best')).toBeNull()
   })
 
-  it('prints a score to four significant digits, not a long float', () => {
+  it('prints a score to four decimals, like every model metric', () => {
     render(<GridSearchResultsTable gridSearch={SEARCH} />)
     expect(screen.getByText('0.4568')).toBeInTheDocument()
-    expect(screen.getByText('1.235')).toBeInTheDocument()
+    expect(screen.getByText('1.2346')).toBeInTheDocument()
   })
 
   it('shows a column for a key the form does not know, under its own name', () => {

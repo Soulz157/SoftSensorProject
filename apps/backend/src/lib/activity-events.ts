@@ -184,8 +184,8 @@ export function activityHref(
   switch (kind) {
     case ACTIVITY.DAILY_SUMMARY:
       return workspaceId
-        ? `/workspaces/${workspaceId}/alerts?tab=daily${
-            payload.localDate ? `&date=${payload.localDate}` : ''
+        ? `/workspaces/${workspaceId}/alerts?tab=summary&period=day${
+            payload.localDate ? `&anchor=${payload.localDate}` : ''
           }`
         : null;
     case ACTIVITY.PLAN_ASSIGNED:

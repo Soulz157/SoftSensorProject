@@ -214,7 +214,7 @@ export function ModelHealthSection({
   if (error && !timeline) {
     return (
       <p className="rounded-xl border border-border bg-card px-4 py-3 text-xs text-muted-foreground">
-        Could not load this model&apos;s health timeline — {error}
+        Could not load this model&apos;s feed — {error}
       </p>
     )
   }
@@ -238,7 +238,7 @@ export function ModelHealthSection({
             Alerts for every model on this plant are paused until{' '}
             {when(handling.maintenance.until)}. Set by {handling.maintenance.by}
             : &ldquo;{handling.maintenance.reason}
-            &rdquo;. The timeline keeps recording.
+            &rdquo;. The feed keeps recording.
           </p>
         </div>
       )}
@@ -264,7 +264,7 @@ export function ModelHealthSection({
             id="model-health-heading"
             className="text-sm font-medium text-foreground"
           >
-            Health timeline
+            Feed
           </h3>
           <ToggleGroup
             type="single"

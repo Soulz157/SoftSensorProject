@@ -28,8 +28,14 @@ vi.mock('@/components/data-source/data-source-impact-dialog', () => ({
     sourceId ? <div data-testid="impact-dialog">{sourceId}</div> : null,
 }))
 vi.mock('../daily-summary-panel', () => ({
-  DailySummaryPanel: ({ date }: { date?: string }) => (
-    <div data-testid="daily-panel">{date ?? 'latest'}</div>
+  DailySummaryPanel: ({
+    query,
+  }: {
+    query: { period: string; anchor?: string; modelIds: string[] }
+  }) => (
+    <div data-testid="daily-panel">
+      {query.period}:{query.anchor ?? 'latest'}:{query.modelIds.join(',')}
+    </div>
   ),
 }))
 
@@ -125,20 +131,37 @@ describe('WorkspaceAlertsContent — tabs', () => {
     ).toBe('page')
   })
 
-  it('?tab=daily shows the summary for that date INSTEAD of the live list', () => {
+  it('?tab=summary shows the summary for the URL’s view INSTEAD of the live list', () => {
+    render(
+      <WorkspaceAlertsContent
+        workspaceId="ws-1"
+        tab="summary"
+        params={{ period: 'week', anchor: '2026-11-11', modelIds: 'm1,m2' }}
+      />,
+    )
+    expect(screen.getByTestId('daily-panel').textContent).toBe(
+      'week:2026-11-11:m1,m2',
+    )
+    expect(screen.queryByText('TI-101')).toBeNull()
+    expect(screen.queryByText('Plant PI')).toBeNull()
+    const daily = screen.getByRole('link', { name: 'Summary' })
+    expect(daily.getAttribute('aria-current')).toBe('page')
+    expect(daily.getAttribute('href')).toBe(
+      '/workspaces/ws-1/alerts?tab=summary',
+    )
+  })
+
+  it('an older Bell link (?tab=daily&date=) opens that day', () => {
     render(
       <WorkspaceAlertsContent
         workspaceId="ws-1"
         tab="daily"
-        date="2026-11-11"
+        params={{ date: '2026-11-11' }}
       />,
     )
-    expect(screen.getByTestId('daily-panel').textContent).toBe('2026-11-11')
-    expect(screen.queryByText('TI-101')).toBeNull()
-    expect(screen.queryByText('Plant PI')).toBeNull()
-    const daily = screen.getByRole('link', { name: 'Daily summary' })
-    expect(daily.getAttribute('aria-current')).toBe('page')
-    expect(daily.getAttribute('href')).toBe('/workspaces/ws-1/alerts?tab=daily')
+    expect(screen.getByTestId('daily-panel').textContent).toBe(
+      'day:2026-11-11:',
+    )
   })
 
   it('an unknown tab falls back to the live list', () => {

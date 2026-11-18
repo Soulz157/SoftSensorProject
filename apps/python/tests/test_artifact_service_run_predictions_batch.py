@@ -57,6 +57,9 @@ def test_computes_scalars_over_the_full_frame_before_decimation() -> None:
     assert item["error"] is None
     assert item["row_count"] == 4
     assert item["residual_sd"] == pytest.approx(0.025**0.5, abs=1e-6)
+    assert item["y_true_sd"] == pytest.approx(1.25**0.5, abs=1e-6)
+    # y_pred [1.1, 1.9, 3.2, 3.8]: population SD = sqrt(1.125).
+    assert item["y_pred_sd"] == pytest.approx(1.125**0.5, abs=1e-6)
     assert item["residual_rmse_check"] == pytest.approx(0.025**0.5, abs=1e-6)
     assert item["downsampled"] is False  # 4 rows, well under any max_points
     assert len(item["points"]) == 4

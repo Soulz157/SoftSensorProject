@@ -1,3 +1,4 @@
+import { formatMetric } from '@/lib/model-metrics'
 import type { RunCvFolds } from '@/services/model-draft'
 
 /**
@@ -59,13 +60,13 @@ export function CvFoldTable({ cvFolds }: { cvFolds: RunCvFolds }) {
                   {fold.test_rows.toLocaleString()}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {fold.r2.toFixed(3)}
+                  {formatMetric(fold.r2)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {fold.rmse.toFixed(3)}
+                  {formatMetric(fold.rmse)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {fold.mae.toFixed(3)}
+                  {formatMetric(fold.mae)}
                 </td>
               </tr>
             ))}

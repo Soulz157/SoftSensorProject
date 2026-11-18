@@ -50,6 +50,7 @@ export class NotificationRetentionService
     try {
       // Independent: one failing (or switched off) must not skip the other.
       await this.sweepNotifications();
+      await this.sweepDailySummaries();
       await this.sweepWorkspaceLog();
     } finally {
       this.sweeping = false;
@@ -78,7 +79,19 @@ export class NotificationRetentionService
           `retention sweep deleted ${activity.count} activity event(s)`,
         );
       }
-      // So do the in-app daily summaries.
+    } catch (err) {
+      this.log.warn(`retention sweep failed: ${(err as Error).message}`);
+    }
+  }
+
+  /** The Summary tab's daily snapshots: their own window (a calendar year
+   *  back, and some), so a Year view has its days. */
+  private async sweepDailySummaries(): Promise<void> {
+    try {
+      if (env.DAILY_SUMMARY_RETENTION_DAYS <= 0) return;
+      const cutoff = new Date(
+        Date.now() - env.DAILY_SUMMARY_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+      );
       const summaries = await this.prisma.dailySummarySnapshot.deleteMany({
         where: { createdAt: { lt: cutoff } },
       });
@@ -88,7 +101,9 @@ export class NotificationRetentionService
         );
       }
     } catch (err) {
-      this.log.warn(`retention sweep failed: ${(err as Error).message}`);
+      this.log.warn(
+        `daily summary retention sweep failed: ${(err as Error).message}`,
+      );
     }
   }
 

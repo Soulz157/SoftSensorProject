@@ -7,8 +7,6 @@ import {
   dayLabel,
   localDateToDate,
   neighbourDates,
-  sumKpis,
-  validDate,
   plantStamp,
   windowLabel,
 } from '../daily-summary'
@@ -53,16 +51,6 @@ describe('neighbourDates', () => {
       older: null,
       newer: null,
     })
-  })
-})
-
-describe('validDate', () => {
-  it('passes a well-formed day and drops anything else to "latest"', () => {
-    expect(validDate('2026-11-11')).toBe('2026-11-11')
-    expect(validDate('garbage')).toBeUndefined()
-    expect(validDate('11-11-2026')).toBeUndefined()
-    expect(validDate('')).toBeUndefined()
-    expect(validDate(undefined)).toBeUndefined()
   })
 })
 
@@ -141,19 +129,5 @@ describe('calendar date conversion', () => {
     expect(localDateToDate('garbage')).toBeUndefined()
     expect(localDateToDate('2026-02-31')).toBeUndefined()
     expect(localDateToDate('2026-13-01')).toBeUndefined()
-  })
-})
-
-describe('sumKpis', () => {
-  it('adds several workspaces’ KPIs into one; none is all zeros', () => {
-    const k = (n: number) => ({
-      watched: n,
-      alerted: n,
-      stillOpen: n,
-      recovered: n,
-      reachedCritical: n,
-    })
-    expect(sumKpis([k(1), k(2)])).toEqual(k(3))
-    expect(sumKpis([])).toEqual(k(0))
   })
 })

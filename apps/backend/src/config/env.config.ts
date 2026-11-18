@@ -381,6 +381,11 @@ export const env = {
   WORKSPACE_LOG_RETENTION_DAYS: Number(
     process.env.WORKSPACE_LOG_RETENTION_DAYS ?? 365,
   ),
+  // The Summary tab reads up to a calendar year back, so its daily snapshots
+  // outlive the 90-day notification history. `<= 0` keeps them forever.
+  DAILY_SUMMARY_RETENTION_DAYS: Number(
+    process.env.DAILY_SUMMARY_RETENTION_DAYS ?? 400,
+  ),
   NOTIFY_RETENTION_SWEEP_INTERVAL_MS: Number(
     process.env.NOTIFY_RETENTION_SWEEP_INTERVAL_MS ?? 6 * 60 * 60 * 1000,
   ),

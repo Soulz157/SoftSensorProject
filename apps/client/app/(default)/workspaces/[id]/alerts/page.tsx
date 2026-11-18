@@ -1,3 +1,4 @@
+import type { SearchParams } from '@/lib/summary-period'
 import { WorkspaceAlertsContent } from './components/workspace-alerts-content'
 
 export const dynamic = 'force-dynamic'
@@ -7,9 +8,10 @@ export default async function WorkspaceAlertsPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>
-  searchParams: Promise<{ tab?: string; date?: string }>
+  searchParams: Promise<SearchParams>
 }) {
   const { id } = await params
-  const { tab, date } = await searchParams
-  return <WorkspaceAlertsContent workspaceId={id} tab={tab} date={date} />
+  const query = await searchParams
+  const tab = Array.isArray(query.tab) ? query.tab[0] : query.tab
+  return <WorkspaceAlertsContent workspaceId={id} tab={tab} params={query} />
 }

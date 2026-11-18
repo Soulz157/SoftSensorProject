@@ -4,20 +4,29 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { CalendarClock, CheckCircle2, FlaskConical } from 'lucide-react'
-import { dailySummaryService } from '@/services/daily-summary'
-import { useDailySummary } from '@/hooks/alerts/use-daily-summary'
-import { validDate, windowLabel } from '@/lib/daily-summary'
+import {
+  dailySummaryService,
+  type SummaryQuery,
+} from '@/services/daily-summary'
+import { useSummary } from '@/hooks/alerts/use-daily-summary'
+import { plantStamp, windowLabel } from '@/lib/daily-summary'
+import {
+  coverageText,
+  hasFilters,
+  patchQuery,
+  summaryHref,
+} from '@/lib/summary-period'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   DailyKpis,
-  DailyStepper,
-  DailySummaryTable,
+  Pager,
+  SummaryTable,
+  TrendBars,
 } from '@/components/daily-summary/daily-summary-parts'
-
-const DAILY_TAB = (workspaceId: string, date: string) =>
-  `/workspaces/${workspaceId}/alerts?tab=daily&date=${date}`
+import { PeriodBar } from '@/components/daily-summary/period-bar'
+import { SummaryFilters } from '@/components/daily-summary/summary-filters'
 
 /**
  * "Send test": build today's summary from live data now and put its row in
@@ -66,43 +75,41 @@ function SendTestButton({
 }
 
 /**
- * The Alerts page's "Daily summary" tab: the 08:00 snapshot for one day, with
- * a stepper over the days that have one. A snapshot on purpose — the status
- * column is the model's state when it was written, so a day read next week
- * still says what that morning said.
+ * A workspace's Alerts page, "Summary" tab: the 08:00 snapshots as a
+ * calendar Day, Week, Month or Year, filtered by model, status and name.
+ * Everything the reader chose lives in the URL (`query`), so a view can be
+ * shared or reloaded; a Day is the snapshot as it was written, so a day read
+ * next week still says what that morning said.
  */
 export function DailySummaryPanel({
   workspaceId,
-  date,
+  query,
 }: {
   workspaceId: string
-  date?: string
+  query: SummaryQuery
 }) {
   const router = useRouter()
-  const { data, loading, error, retry } = useDailySummary(
-    workspaceId,
-    validDate(date),
-  )
+  const base = `/workspaces/${workspaceId}/alerts`
+  const { data, loading, error, retry } = useSummary(workspaceId, query)
+  const go = (patch: Partial<SummaryQuery>) =>
+    router.push(summaryHref(base, patchQuery(query, patch)))
 
   const test = (
     <SendTestButton
       workspaceId={workspaceId}
       onSent={sentDate => {
-        // Show the day the test wrote; same URL → just re-read it.
-        if (validDate(date) === sentDate) retry()
-        else router.replace(DAILY_TAB(workspaceId, sentDate))
+        // Show the day the test wrote; same view → just re-read it.
+        if (query.period === 'day' && query.anchor === sentDate) retry()
+        else
+          router.replace(summaryHref(base, { period: 'day', anchor: sentDate }))
       }}
     />
   )
 
   if (loading && !data) {
     return (
-      <div
-        className="space-y-4"
-        aria-busy="true"
-        aria-label="Loading daily summary"
-      >
-        <Skeleton className="h-8 w-56" />
+      <div className="space-y-4" aria-busy="true" aria-label="Loading summary">
+        <Skeleton className="h-8 w-80" />
         <Skeleton className="h-20 w-full" />
         <Skeleton className="h-40 w-full" />
       </div>
@@ -113,7 +120,7 @@ export function DailySummaryPanel({
     return (
       <Card className="border-border bg-card p-8 text-center">
         <p className="text-sm font-medium text-foreground">
-          Couldn’t load the daily summary
+          Couldn’t load the summary
         </p>
         <Button variant="outline" size="sm" className="mt-3" onClick={retry}>
           Try again
@@ -122,13 +129,11 @@ export function DailySummaryPanel({
     )
   }
 
-  if (!data || data.date === null) {
+  if (!data || data.dates.length === 0) {
     return (
       <Card className="border-border bg-card p-12 text-center">
         <CalendarClock className="mx-auto mb-4 h-10 w-10 text-muted-foreground" />
-        <p className="text-lg font-semibold text-foreground">
-          No daily summary yet
-        </p>
+        <p className="text-lg font-semibold text-foreground">No summary yet</p>
         <p className="mt-1 text-sm text-muted-foreground">
           One is written each morning a model in this workspace is running.
         </p>
@@ -137,64 +142,113 @@ export function DailySummaryPanel({
     )
   }
 
-  const { summary } = data
+  const { range, summary } = data
+  const isDay = range.period === 'day'
+  const noData = data.coverage.daysWithData === 0 && !summary
+  const coverage = isDay ? null : coverageText(data.coverage)
+  const filtered = hasFilters(query)
+  const stamp = summary
+    ? plantStamp(summary.windowEnd)?.split(' ').pop()
+    : undefined
+
   return (
     <div className="space-y-4">
-      {/* A failed step keeps the last day on screen: say so, or it reads as
-          the day that was asked for. */}
+      {/* A failed step keeps the last view on screen: say so, or it reads as
+          the one that was asked for. */}
       {error && (
         <div
           role="alert"
           className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-2 text-sm"
         >
           <span className="text-foreground">
-            Couldn’t load that day — showing the last one loaded.
+            Couldn’t load that view — showing the last one loaded.
           </span>
           <Button variant="outline" size="sm" onClick={retry}>
             Try again
           </Button>
         </div>
       )}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <DailyStepper
-          hrefFor={d => DAILY_TAB(workspaceId, d)}
-          date={data.date}
+        <PeriodBar
+          range={range}
           dates={data.dates}
-          onPick={picked => router.push(DAILY_TAB(workspaceId, picked))}
+          hrefFor={anchor => summaryHref(base, patchQuery(query, { anchor }))}
+          onPeriod={period => go({ period })}
+          onAnchor={anchor => go({ anchor })}
         />
         <div className="flex items-center gap-3">
-          {summary && (
+          {isDay && summary && (
             <p className="text-xs text-muted-foreground">
               Covers {windowLabel(summary.windowStart, summary.windowEnd)}{' '}
               (plant time)
             </p>
           )}
+          {coverage && (
+            <p className="text-xs text-muted-foreground">{coverage}</p>
+          )}
           {test}
         </div>
       </div>
 
-      {!summary ? (
+      {noData ? (
         <Card className="border-border bg-card p-12 text-center">
           <p className="text-lg font-semibold text-foreground">
-            No summary for this date
+            No summary for this {range.period}
           </p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Use the arrows to go to a day that has one.
+            Use the arrows or the picker to go to one that has data.
           </p>
         </Card>
       ) : (
         <>
-          <DailyKpis kpi={summary.kpi} />
-          {summary.rows.length === 0 ? (
+          <DailyKpis kpi={data.kpi} />
+          {!isDay && (
+            <TrendBars
+              buckets={data.chart}
+              label={
+                range.period === 'year'
+                  ? 'Models alerting per month'
+                  : 'Models alerting per day'
+              }
+            />
+          )}
+
+          <SummaryFilters
+            query={query}
+            onChange={go}
+            pick={{ label: 'Models', field: 'modelIds', options: data.models }}
+          />
+
+          {data.totalRows === 0 ? (
             <Card className="border-border bg-card p-12 text-center">
               <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-emerald-500" />
-              <p className="text-lg font-semibold text-foreground">All clear</p>
+              <p className="text-lg font-semibold text-foreground">
+                {filtered ? 'Nothing matches these filters' : 'All clear'}
+              </p>
               <p className="mt-1 text-sm text-muted-foreground">
-                No model alerted in this window.
+                {filtered
+                  ? 'Clear a filter to see more models.'
+                  : `No model alerted in this ${range.period}.`}
               </p>
             </Card>
           ) : (
-            <DailySummaryTable summary={summary} />
+            <>
+              <SummaryTable
+                rows={data.rows}
+                period={range.period}
+                legend={data.legend}
+                stamp={stamp}
+                trendLabels={data.chart.map(b => b.label)}
+              />
+              <Pager
+                page={data.page}
+                total={data.totalRows}
+                limit={data.limit}
+                noun="models"
+                hrefFor={page => summaryHref(base, { ...query, page })}
+              />
+            </>
           )}
         </>
       )}

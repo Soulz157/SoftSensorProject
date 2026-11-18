@@ -154,8 +154,8 @@ export function PlantMaintenanceButton({
             <DialogDescription>
               While a window is active, no new Teams, e-mail or bell alert goes
               out for any model on this plant; workspace summaries may still
-              list them as rows. The timeline keeps recording, and a model still
-              in trouble when the window ends alerts once.
+              list them as rows. The feed keeps recording, and a model still in
+              trouble when the window ends alerts once.
             </DialogDescription>
           </DialogHeader>
 

@@ -20,7 +20,7 @@ import {
   evaluateCriterion,
   isLegacyCriterion,
   lossAlignedMetric,
-  NO_RESIDUAL_SD,
+  NO_SD_FIGURES,
   operandLabel,
   operatorSymbol,
   pairLabel,
@@ -39,6 +39,11 @@ import {
 import { CriteriaBuilder, type BuilderRight } from './criteria-builder'
 
 /** Stable key for a run operand — the builder's select values. */
+/** The SDs are read from a run's predictions, which this step has not
+ *  fetched: both the error SD and the SD of lab values. */
+const isSdMetric = (o: ComparisonOperand) =>
+  o.metric === 'sd' || o.metric === 'target-sd'
+
 function operandKeyOf(o: ComparisonOperand): string {
   return `${o.metric}:${o.source ?? '*'}`
 }
@@ -519,8 +524,7 @@ function AcceptanceCriteriaControl({
         <div className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 gap-y-1">
           {comparisons.map((criterion, i) => {
             const pair: ComparisonPair = criterion
-            const involvesSd =
-              pair.left.metric === 'sd' || pair.right.metric === 'sd'
+            const involvesSd = isSdMetric(pair.left) || isSdMetric(pair.right)
             const evaluation =
               !involvesSd && currentRunMetrics
                 ? evaluateCriterion(criterion, {
@@ -529,12 +533,12 @@ function AcceptanceCriteriaControl({
                     // the truth for this surface — Step 3 fetches no
                     // predictions batch at all, which is why an SD-bearing
                     // pair is skipped above rather than evaluated.
-                    residualSd: NO_RESIDUAL_SD,
+                    sd: NO_SD_FIGURES,
                     holdoutAbsence: null,
                   })
                 : null
             const preview = involvesSd
-              ? "Current value shown per run in Step 4 — residual SD isn't fetched here."
+              ? "Current value shown per run in Step 4 — SDs aren't fetched here."
               : !evaluation ||
                   evaluation.left.value === null ||
                   evaluation.right.value === null
@@ -581,17 +585,17 @@ function AcceptanceCriteriaControl({
       )}
 
       {thresholds.map(criterion => {
-        const involvesSd = criterion.left.metric === 'sd'
+        const involvesSd = isSdMetric(criterion.left)
         const evaluation =
           !involvesSd && currentRunMetrics
             ? evaluateCriterion(criterion, {
                 sourcedMetrics: currentRunMetrics,
-                residualSd: NO_RESIDUAL_SD,
+                sd: NO_SD_FIGURES,
                 holdoutAbsence: null,
               })
             : null
         const preview = involvesSd
-          ? "Current value shown per run in Step 4 — residual SD isn't fetched here."
+          ? "Current value shown per run in Step 4 — SDs aren't fetched here."
           : !evaluation || evaluation.left.value === null
             ? 'No run yet to compute a value from.'
             : `${operandLabel(criterion.left)} ${evaluation.left.value.toFixed(2)} — ${evaluation.verdict === 'pass' ? 'holds today' : 'does not hold today'}`

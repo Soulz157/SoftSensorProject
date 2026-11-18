@@ -80,7 +80,7 @@ export function ShelveDialog({
             <DialogTitle>Shelve this alert</DialogTitle>
             <DialogDescription>
               No new Teams, e-mail or bell alert is sent about it until the end
-              time; workspace summaries may still list it as a row. The timeline
+              time; workspace summaries may still list it as a row. The feed
               keeps recording. If the problem is still there when it ends, you
               are alerted again.
             </DialogDescription>

@@ -2,22 +2,22 @@ import Link from 'next/link'
 import { cn } from '@/lib/utils'
 
 /**
- * "Live | Daily summary" on both Alerts pages. Links, not client state: the
- * bell's Daily summary row lands on `?tab=daily&date=…`, and a day can be
- * shared or reloaded.
+ * "Live | Summary" on both Alerts pages. Links, not client state: the bell's
+ * Daily summary row lands on `?tab=summary&period=day&anchor=…`, and any
+ * period and filter can be shared or reloaded.
  */
 export function AlertsViewTabs({
   liveHref,
-  dailyHref,
-  isDaily,
+  summaryHref,
+  isSummary,
 }: {
   liveHref: string
-  dailyHref: string
-  isDaily: boolean
+  summaryHref: string
+  isSummary: boolean
 }) {
   const tabs = [
-    { id: 'live', label: 'Live', href: liveHref, active: !isDaily },
-    { id: 'daily', label: 'Daily summary', href: dailyHref, active: isDaily },
+    { id: 'live', label: 'Live', href: liveHref, active: !isSummary },
+    { id: 'summary', label: 'Summary', href: summaryHref, active: isSummary },
   ]
   return (
     <nav

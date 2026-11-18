@@ -1,4 +1,5 @@
 'use client'
+import { formatMetric } from '@/lib/model-metrics'
 
 import {
   Table,
@@ -20,8 +21,12 @@ interface Props {
 const HEAD = 'h-6 px-1.5 text-[10px] font-medium text-muted-foreground'
 const CELL = 'px-1.5 py-1 font-mono text-[11px] tabular-nums'
 
-/** Four significant digits, so 0.04213 and 421.3 both read at the same width. */
+/** A score at the same 4 decimals as every other model metric. */
 const score = (value: number): string =>
+  Number.isFinite(value) ? formatMetric(value) : '—'
+
+/** Fit time in seconds — not a metric: four significant digits, as before. */
+const seconds = (value: number): string =>
   Number.isFinite(value) ? Number(value.toPrecision(4)).toString() : '—'
 
 /**
@@ -106,7 +111,7 @@ export function GridSearchResultsTable({ gridSearch }: Props) {
                     {score(row.mean_score)}
                   </TableCell>
                   <TableCell className={`${CELL} text-right`}>
-                    {score(row.mean_fit_time)}
+                    {seconds(row.mean_fit_time)}
                   </TableCell>
                   <TableCell className="px-1.5 py-1 text-[10px] font-medium text-primary">
                     {best ? 'Best' : null}

@@ -39,12 +39,6 @@ export function bandClass(band: DailyBand | null): string {
 /** Plant-local day, the only shape the server accepts. */
 export const LOCAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
-/** The `?date=` to ask for: the one given when it is a well-formed day,
- *  otherwise undefined (the latest) — a mistyped link must not 400 forever. */
-export function validDate(date: string | undefined): string | undefined {
-  return date !== undefined && LOCAL_DATE_RE.test(date) ? date : undefined
-}
-
 /**
  * The days one step older / newer than `current`, from `dates` (newest
  * first). `current` need not have a summary — a shared link, or one past
@@ -127,26 +121,4 @@ export function dateToLocalDate(date: Date): string {
   const mm = String(date.getMonth() + 1).padStart(2, '0')
   const dd = String(date.getDate()).padStart(2, '0')
   return `${date.getFullYear()}-${mm}-${dd}`
-}
-
-/** Several workspaces' KPIs as one (the global Alerts page's cards). */
-export function sumKpis(
-  kpis: ReadonlyArray<{
-    watched: number
-    alerted: number
-    stillOpen: number
-    recovered: number
-    reachedCritical: number
-  }>,
-) {
-  return kpis.reduce(
-    (a, k) => ({
-      watched: a.watched + k.watched,
-      alerted: a.alerted + k.alerted,
-      stillOpen: a.stillOpen + k.stillOpen,
-      recovered: a.recovered + k.recovered,
-      reachedCritical: a.reachedCritical + k.reachedCritical,
-    }),
-    { watched: 0, alerted: 0, stillOpen: 0, recovered: 0, reachedCritical: 0 },
-  )
 }

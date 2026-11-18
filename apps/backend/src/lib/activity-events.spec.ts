@@ -161,10 +161,10 @@ describe('activityHref', () => {
       activityHref(ACTIVITY.DAILY_SUMMARY, 'WORKSPACE', 'w', {
         localDate: '2026-11-11',
       }),
-    ).toBe('/workspaces/w/alerts?tab=daily&date=2026-11-11');
+    ).toBe('/workspaces/w/alerts?tab=summary&period=day&anchor=2026-11-11');
     // An old row without a date still lands on the tab (latest day).
     expect(activityHref(ACTIVITY.DAILY_SUMMARY, 'WORKSPACE', 'w')).toBe(
-      '/workspaces/w/alerts?tab=daily',
+      '/workspaces/w/alerts?tab=summary&period=day',
     );
     expect(activityHref(ACTIVITY.DAILY_SUMMARY, 'WORKSPACE', null)).toBeNull();
   });

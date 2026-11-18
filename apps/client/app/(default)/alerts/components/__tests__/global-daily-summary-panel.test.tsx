@@ -2,62 +2,117 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type {
   DailySummary,
-  DailySummaryListResponse,
+  GlobalSummaryResponse,
+  SummaryQuery,
+  SummaryRow,
+  WorkspaceSummarySection,
 } from '@/services/daily-summary'
 
-const h = vi.hoisted(() => ({
+const mocks = vi.hoisted(() => ({
   state: {
-    data: null as DailySummaryListResponse | null,
+    data: null as GlobalSummaryResponse | null,
     loading: false,
     error: false,
     retry: vi.fn(),
   },
-  asked: [] as (string | undefined)[],
-  push: vi.fn(),
 }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: h.push }) }))
+const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => nav }))
 vi.mock('@/hooks/alerts/use-daily-summary', () => ({
-  useDailySummaries: (date?: string) => {
-    h.asked.push(date)
-    return h.state
-  },
+  useGlobalSummary: () => mocks.state,
 }))
 
 import { GlobalDailySummaryPanel } from '../global-daily-summary-panel'
 
-const summary = (
-  alerted: number,
-  stillOpen: number,
-  model = 'Soft Sensor C',
-): DailySummary => ({
-  workspaceName: 'x',
+const query = (over: Partial<SummaryQuery> = {}): SummaryQuery => ({
+  period: 'day',
+  status: 'all',
+  sort: 'open',
+  page: 1,
+  modelIds: [],
+  workspaceIds: [],
+  ...over,
+})
+const kpi = (alerted: number, stillOpen = 0) => ({
+  watched: 10,
+  alerted,
+  stillOpen,
+  recovered: alerted - stillOpen,
+  reachedCritical: 0,
+})
+const row = (id: string): SummaryRow => ({
+  modelId: id,
+  model: `Model ${id}`,
+  worst: 'warning',
+  alerts: 1,
+  daysAlerted: 1,
+  lastStatus: 'warning',
+  reason: 'r',
+  lastAlertAt: '2026-11-17T00:00:00.000Z',
+  worstInput: null,
+  outOfRangePct: null,
+  outOfRangeBand: null,
+  sdRatio: null,
+  sdBand: null,
+  trend: [],
+})
+const section = (
+  id: string,
+  name: string,
+  over: Partial<WorkspaceSummarySection> = {},
+): WorkspaceSummarySection => ({
+  workspaceId: id,
+  workspaceName: name,
+  kpi: kpi(1, 1),
+  rows: [row(`${id}-m`)],
+  totalRows: 1,
+  moreRows: 0,
+  ...over,
+})
+const snap = (name: string): DailySummary => ({
+  workspaceName: name,
   windowStart: '2026-11-16T01:15:00.000Z',
   windowEnd: '2026-11-17T01:15:00.000Z',
-  kpi: { watched: 10, alerted, stillOpen, recovered: 0, reachedCritical: 0 },
-  rows:
-    alerted === 0
-      ? []
-      : [
-          {
-            modelId: `m-${model}`,
-            model,
-            worst: 'alert',
-            alerts: 2,
-            now: 'alert',
-            reason: 'Input outside training range',
-            lastAlertAt: '2026-11-17T00:00:00.000Z',
-            worstInput: 'Flow-10',
-            outOfRangePct: 24.5,
-            outOfRangeBand: 'crit',
-            sdRatio: 1.2,
-            sdBand: 'ok',
-          },
-        ],
+  kpi: kpi(1, 1),
+  rows: [],
   legend: { outOfRangeWarnPct: 5, outOfRangeCriticalPct: 20 },
 })
 
-const set = (over: Partial<typeof h.state>) => {
-  h.state = {
+const resp = (
+  over: Partial<GlobalSummaryResponse> = {},
+): GlobalSummaryResponse => ({
+  period: 'day',
+  range: {
+    period: 'day',
+    from: '2026-11-17',
+    to: '2026-11-17',
+    label: '17 Nov 2026',
+    prev: '2026-11-16',
+    next: '2026-11-18',
+    days: 1,
+  },
+  dates: ['2026-11-17', '2026-11-16'],
+  coverage: { daysWithData: 1, days: 1 },
+  kpi: kpi(2, 1),
+  chart: [],
+  workspaces: [section('w1', 'Alpha')],
+  totalWorkspaces: 1,
+  page: 1,
+  limit: 10,
+  quiet: [{ workspaceId: 'w2', workspaceName: 'Beta' }],
+  workspaceOptions: [
+    { id: 'w1', name: 'Alpha' },
+    { id: 'w2', name: 'Beta' },
+  ],
+  date: '2026-11-17',
+  summaries: [
+    { workspaceId: 'w1', workspaceName: 'Alpha', summary: snap('Alpha') },
+  ],
+  ...over,
+})
+
+const set = (over: Partial<typeof mocks.state>) => {
+  mocks.state = {
     data: null,
     loading: false,
     error: false,
@@ -65,154 +120,144 @@ const set = (over: Partial<typeof h.state>) => {
     ...over,
   }
 }
-const dates = ['2026-11-17', '2026-11-16']
 
-describe('GlobalDailySummaryPanel', () => {
+describe('GlobalDailySummaryPanel (Summary tab, every workspace)', () => {
   beforeEach(() => {
     set({})
-    h.asked = []
-    h.push.mockReset()
+    nav.push.mockReset()
   })
 
-  it('shows one day across workspaces: summed KPIs, a table per workspace that alerted', () => {
-    set({
-      data: {
-        dates,
-        date: '2026-11-17',
-        summaries: [
-          {
-            workspaceId: 'w1',
-            workspaceName: 'Olefins Unit',
-            summary: summary(2, 1, 'Model A'),
-          },
-          {
-            workspaceId: 'w2',
-            workspaceName: 'Aromatics',
-            summary: summary(1, 0, 'Model B'),
-          },
-          {
-            workspaceId: 'w3',
-            workspaceName: 'Utilities',
-            summary: summary(0, 0),
-          },
-        ],
-      },
-    })
-    render(<GlobalDailySummaryPanel date="2026-11-17" />)
-    expect(screen.getByText('17 Nov 2026')).toBeTruthy()
-    expect(screen.getByText('Olefins Unit')).toBeTruthy()
-    expect(screen.getByText('Model A')).toBeTruthy()
-    expect(screen.getByText('Model B')).toBeTruthy()
-    expect(screen.getAllByRole('table')).toHaveLength(2)
-    // 10 + 10 + 10 watched across the three.
-    expect(screen.getByText('30')).toBeTruthy()
-    expect(screen.getByText('3 workspaces with a summary')).toBeTruthy()
+  it('loading, then a failed first load with a retry', () => {
+    set({ loading: true })
+    const { unmount } = render(<GlobalDailySummaryPanel query={query()} />)
+    expect(screen.getByLabelText('Loading summary')).toBeTruthy()
+    unmount()
+    set({ error: true })
+    render(<GlobalDailySummaryPanel query={query()} />)
+    screen.getByRole('button', { name: 'Try again' }).click()
+    expect(mocks.state.retry).toHaveBeenCalled()
   })
 
-  it('quiet workspaces are one "All clear in" line, each a link to its own day', () => {
+  it('nothing anywhere yet explains when summaries appear', () => {
     set({
-      data: {
-        dates,
-        date: '2026-11-17',
-        summaries: [
-          {
-            workspaceId: 'w3',
-            workspaceName: 'Utilities',
-            summary: summary(0, 0),
-          },
-        ],
-      },
+      data: resp({
+        dates: [],
+        workspaces: [],
+        quiet: [],
+        totalWorkspaces: 0,
+        summaries: [],
+      }),
     })
-    render(<GlobalDailySummaryPanel />)
-    expect(screen.getByText(/All clear in 1 workspace/)).toBeTruthy()
-    expect(
-      screen.getByRole('link', { name: 'Utilities' }).getAttribute('href'),
-    ).toBe('/workspaces/w3/alerts?tab=daily&date=2026-11-17')
-    expect(screen.queryByRole('table')).toBeNull()
+    render(<GlobalDailySummaryPanel query={query()} />)
+    expect(screen.getByText('No summary yet')).toBeTruthy()
   })
 
-  it('each workspace opens its own Daily summary for the same day', () => {
-    set({
-      data: {
-        dates,
-        date: '2026-11-17',
-        summaries: [
-          {
-            workspaceId: 'w1',
-            workspaceName: 'Olefins Unit',
-            summary: summary(2, 1),
-          },
-        ],
-      },
-    })
-    render(<GlobalDailySummaryPanel />)
+  it('a workspace that alerted is its own table; the quiet ones are one All clear line', () => {
+    set({ data: resp() })
+    render(<GlobalDailySummaryPanel query={query()} />)
+    expect(screen.getByRole('heading', { name: 'Alpha' })).toBeTruthy()
+    expect(screen.getByText('Model w1-m')).toBeTruthy()
+    expect(screen.getByText('All clear in 1 workspace')).toBeTruthy()
+    expect(screen.getByText('2 workspaces with a summary')).toBeTruthy()
+    // A Day's status column names that workspace's own snapshot time.
+    expect(screen.getByText('At 08:15')).toBeTruthy()
+  })
+
+  it('"Open in workspace" keeps the period and filters, but not the workspace pick', () => {
+    set({ data: resp() })
+    render(
+      <GlobalDailySummaryPanel
+        query={query({
+          period: 'week',
+          anchor: '2026-11-17',
+          status: 'open',
+          workspaceIds: ['w1'],
+          page: 2,
+        })}
+      />,
+    )
     expect(
       screen
         .getByRole('link', { name: /open in workspace/i })
         .getAttribute('href'),
-    ).toBe('/workspaces/w1/alerts?tab=daily&date=2026-11-17')
-  })
-
-  it('the stepper walks days on the global page', () => {
-    set({
-      data: {
-        dates,
-        date: '2026-11-17',
-        summaries: [
-          {
-            workspaceId: 'w1',
-            workspaceName: 'Olefins Unit',
-            summary: summary(1, 0),
-          },
-        ],
-      },
-    })
-    render(<GlobalDailySummaryPanel />)
-    expect(
-      screen.getByRole('link', { name: 'Previous day' }).getAttribute('href'),
-    ).toBe('/alerts?tab=daily&date=2026-11-16')
-  })
-
-  it('a malformed date asks for the latest instead', () => {
-    set({ data: { dates: [], date: null, summaries: [] } })
-    render(<GlobalDailySummaryPanel date="garbage" />)
-    expect(h.asked).toEqual([undefined])
-    expect(screen.getByText('No daily summary yet')).toBeTruthy()
-  })
-
-  it('a day with no workspace summary says so', () => {
-    set({ data: { dates, date: '2026-11-15', summaries: [] } })
-    render(<GlobalDailySummaryPanel date="2026-11-15" />)
-    expect(screen.getByText('No summary for this date')).toBeTruthy()
-  })
-
-  it('loading, error with retry, and a failed step keeping the last day', () => {
-    set({ loading: true })
-    const { unmount } = render(<GlobalDailySummaryPanel />)
-    expect(screen.getByLabelText('Loading daily summary')).toBeTruthy()
-    unmount()
-    set({ error: true })
-    const second = render(<GlobalDailySummaryPanel />)
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(h.state.retry).toHaveBeenCalled()
-    second.unmount()
-    set({
-      error: true,
-      data: {
-        dates,
-        date: '2026-11-17',
-        summaries: [
-          {
-            workspaceId: 'w1',
-            workspaceName: 'Olefins Unit',
-            summary: summary(1, 0),
-          },
-        ],
-      },
-    })
-    render(<GlobalDailySummaryPanel date="2026-11-16" />)
-    expect(screen.getByRole('alert').textContent).toMatch(
-      /showing the last one/,
+    ).toBe(
+      '/workspaces/w1/alerts?tab=summary&period=week&anchor=2026-11-17&status=open',
     )
+  })
+
+  it('a workspace with many models shows ten and says how many more', () => {
+    set({
+      data: resp({
+        workspaces: [section('w1', 'Alpha', { totalRows: 13, moreRows: 3 })],
+      }),
+    })
+    render(<GlobalDailySummaryPanel query={query()} />)
+    expect(screen.getByText(/3 more models/)).toBeTruthy()
+  })
+
+  it('pages the workspaces ten at a time', () => {
+    set({ data: resp({ totalWorkspaces: 23, page: 1 }) })
+    render(<GlobalDailySummaryPanel query={query()} />)
+    expect(screen.getByText('1–10 of 23 workspaces')).toBeTruthy()
+    expect(
+      screen.getByRole('link', { name: 'Next' }).getAttribute('href'),
+    ).toBe('/alerts?tab=summary&page=2')
+  })
+
+  it('the workspace filter picks workspaces', async () => {
+    set({ data: resp() })
+    render(<GlobalDailySummaryPanel query={query()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Workspaces filter' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Beta' }))
+    expect(nav.push).toHaveBeenCalledWith('/alerts?tab=summary&workspaceIds=w2')
+  })
+
+  it('a Year shows a bar per month and the coverage', () => {
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ]
+    set({
+      data: resp({
+        period: 'year',
+        range: {
+          period: 'year',
+          from: '2026-01-01',
+          to: '2026-12-31',
+          label: '2026',
+          prev: '2025-01-01',
+          next: '2027-01-01',
+          days: 365,
+        },
+        coverage: { daysWithData: 40, days: 321 },
+        chart: months.map((label, i) => ({
+          label,
+          from: `2026-${String(i + 1).padStart(2, '0')}-01`,
+          to: '',
+          value: i === 10 ? 3 : 0,
+        })),
+        summaries: [],
+      }),
+    })
+    render(<GlobalDailySummaryPanel query={query({ period: 'year' })} />)
+    expect(screen.getByText('Models alerting per month')).toBeTruthy()
+    expect(screen.getByRole('img', { name: /Nov 3/ })).toBeTruthy()
+    expect(screen.getByText(/Data for 40 of 321 days/)).toBeTruthy()
+  })
+
+  it('filters that match nothing say so', () => {
+    set({ data: resp({ workspaces: [], totalWorkspaces: 0 }) })
+    render(<GlobalDailySummaryPanel query={query({ q: 'zzz' })} />)
+    expect(screen.getByText('Nothing matches these filters')).toBeTruthy()
   })
 })

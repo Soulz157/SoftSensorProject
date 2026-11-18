@@ -48,15 +48,6 @@ export interface DailySummary {
   legend: { outOfRangeWarnPct: number; outOfRangeCriticalPct: number }
 }
 
-export interface DailySummaryResponse {
-  /** Every day that has a summary, newest first (what the stepper walks). */
-  dates: string[]
-  /** The day `summary` is for; null when the workspace has none yet. */
-  date: string | null
-  /** Null when that day has no snapshot. */
-  summary: DailySummary | null
-}
-
 /** One workspace's summary for the day, on the global Alerts page. */
 export interface WorkspaceDailySummary {
   workspaceId: string
@@ -64,32 +55,141 @@ export interface WorkspaceDailySummary {
   summary: DailySummary
 }
 
-export interface DailySummaryListResponse {
-  /** Every day ANY of the reader's workspaces has a summary, newest first. */
+// ── The Summary tab: Day / Week / Month / Year ─────────────────────────
+
+export type SummaryPeriod = 'day' | 'week' | 'month' | 'year'
+export type SummaryStatus = 'all' | 'open' | 'recovered' | 'critical'
+export type SummarySort = 'open' | 'worst' | 'alerts' | 'name'
+
+/** What the Summary tab asks for — also exactly what its URL carries. */
+export interface SummaryQuery {
+  period: SummaryPeriod
+  /** Any day inside the period (plant-local); omitted = the latest/today. */
+  anchor?: string
+  status: SummaryStatus
+  q?: string
+  sort: SummarySort
+  page: number
+  /** Workspace page: only these models. */
+  modelIds: string[]
+  /** Global page: only these workspaces. */
+  workspaceIds: string[]
+}
+
+export interface SummaryRange {
+  period: SummaryPeriod
+  from: string
+  to: string
+  label: string
+  prev: string
+  next: string
+  days: number
+}
+
+/** One model over the period (a Day is the snapshot's row). */
+export interface SummaryRow {
+  modelId: string
+  model: string
+  worst: DailyWorst
+  alerts: number
+  daysAlerted: number
+  /** Its status when it last alerted. */
+  lastStatus: DailyNow
+  lastAlertAt: string
+  reason: string
+  worstInput: string | null
+  outOfRangePct: number | null
+  outOfRangeBand: DailyBand | null
+  sdRatio: number | null
+  sdBand: DailyBand | null
+  /** Alerts per chart bucket (empty for a day). */
+  trend: number[]
+}
+
+export interface SummaryChartBucket {
+  label: string
+  from: string
+  to: string
+  /** Distinct models alerting in the bucket. */
+  value: number
+}
+
+interface SummaryCommon {
+  period: SummaryPeriod
+  range: SummaryRange
+  /** Days that have data, newest first (the day calendar's choices). */
   dates: string[]
+  coverage: { daysWithData: number; days: number }
+  kpi: DailySummaryKpi
+  chart: SummaryChartBucket[]
+  page: number
+  limit: number
+  /** The day view, as before. */
   date: string | null
-  /** That day's, one per workspace that has one; still-open first. */
+}
+
+export interface WorkspaceSummaryResponse extends SummaryCommon {
+  rows: SummaryRow[]
+  totalRows: number
+  /** Every model seen in the period: the model filter's choices. */
+  models: { id: string; name: string }[]
+  legend: DailySummary['legend'] | null
+  summary: DailySummary | null
+}
+
+export interface WorkspaceSummarySection {
+  workspaceId: string
+  workspaceName: string
+  kpi: DailySummaryKpi
+  rows: SummaryRow[]
+  totalRows: number
+  /** Rows beyond the ten shown: "Open in workspace". */
+  moreRows: number
+}
+
+export interface GlobalSummaryResponse extends SummaryCommon {
+  workspaces: WorkspaceSummarySection[]
+  totalWorkspaces: number
+  /** Workspaces with data but no alert in the period. */
+  quiet: { workspaceId: string; workspaceName: string }[]
+  /** Every workspace the reader can see: the workspace filter's choices. */
+  workspaceOptions: { id: string; name: string }[]
   summaries: WorkspaceDailySummary[]
 }
 
-export const dailySummaryService = {
-  /** The global Alerts page: one day across every workspace the reader sees. */
-  list: (date?: string): Promise<{ data: DailySummaryListResponse }> =>
-    fetchClient(
-      `/api/v1/authorized/daily-summary${
-        date ? `?date=${encodeURIComponent(date)}` : ''
-      }`,
-      { method: 'GET' },
-    ),
+/** The query as URL parameters for the API (defaults left out). */
+export function summaryApiParams(q: Partial<SummaryQuery>): string {
+  const p = new URLSearchParams()
+  if (q.period && q.period !== 'day') p.set('period', q.period)
+  if (q.period === 'day' && q.anchor) p.set('period', 'day')
+  if (q.anchor) p.set('anchor', q.anchor)
+  if (q.status && q.status !== 'all') p.set('status', q.status)
+  if (q.q) p.set('q', q.q)
+  if (q.sort && q.sort !== 'open') p.set('sort', q.sort)
+  if (q.page && q.page > 1) p.set('page', String(q.page))
+  if (q.modelIds?.length) p.set('modelIds', q.modelIds.join(','))
+  if (q.workspaceIds?.length) p.set('workspaceIds', q.workspaceIds.join(','))
+  const s = p.toString()
+  return s ? `?${s}` : ''
+}
 
-  get: (
+export const dailySummaryService = {
+  /** The global Alerts page's Summary: one period across every workspace
+   *  the reader sees. */
+  summaries: (
+    q: Partial<SummaryQuery>,
+  ): Promise<{ data: GlobalSummaryResponse }> =>
+    fetchClient(`/api/v1/authorized/daily-summary${summaryApiParams(q)}`, {
+      method: 'GET',
+    }),
+
+  /** One workspace's Summary for a period. */
+  summary: (
     workspaceId: string,
-    date?: string,
-  ): Promise<{ data: DailySummaryResponse }> =>
+    q: Partial<SummaryQuery>,
+  ): Promise<{ data: WorkspaceSummaryResponse }> =>
     fetchClient(
-      `/api/v1/authorized/workspaces/${encodeURIComponent(workspaceId)}/daily-summary${
-        date ? `?date=${encodeURIComponent(date)}` : ''
-      }`,
+      `/api/v1/authorized/workspaces/${encodeURIComponent(workspaceId)}/daily-summary${summaryApiParams(q)}`,
       { method: 'GET' },
     ),
 
