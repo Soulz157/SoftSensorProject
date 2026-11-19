@@ -180,10 +180,14 @@ Established pattern for node/model/alert status across the app. Use these combin
 
 | Status    | Dot              | Text               | Icon                |
 | --------- | ---------------- | ------------------ | ------------------- |
-| `normal`  | `bg-emerald-500` | `text-emerald-500` | CheckCircle         |
+| `normal`  | `bg-green-500`   | `text-green-700 dark:text-green-400` | CheckCircle |
 | `warning` | `bg-amber-500`   | `text-amber-500`   | AlertTriangle       |
 | `alarm`   | `bg-red-500`     | `text-red-500`     | Siren / AlertCircle |
 | `offline` | `bg-zinc-500`    | `text-zinc-400`    | Power               |
+
+Equipment / binary **Normal** is `green-500` (dot; `#22c55e` for SVG/3D fills) with `text-green-700 dark:text-green-400` for the word — the single source is `STATUS_COLORS` (`store/status-colors.ts`), `EQUIPMENT_DOT` / `EQUIPMENT_BADGE` (`constants/status.ts`) and `BINARY_STATUS_META` (`lib/overview-status.ts`). Chosen over emerald for contrast on the deep-navy dark shell; recorded here 2026-11-18 so the table matches the code. The model badges below keep emerald.
+
+**Scrolling side panels** (`components/scroll-more-hint.tsx`): a panel whose body can hide content below the fold on a short screen — the Overview detail panel — shows a bottom fade and a small **More below ⌄** chip while anything is hidden, and nothing once the reader reaches the end or everything fits. The chip scrolls by most of a screen (instant under reduced motion).
 
 ### Model run status (badge)
 
@@ -371,6 +375,8 @@ All from shadcn/ui (`components/ui/`). Do not edit generated files.
 | `link`        | Inline text link                           |
 
 **Sizes:** `default` (h-9) · `sm` (h-8) · `lg` (h-10) · `icon` (square, h-9) · `icon-sm` (h-8) · `icon-lg` (h-10)
+
+Use a size, never a height override (`h-7`, `h-10` on a default button): there is no h-7. **Primary hover** darkens to `--primary-hover` (`oklch(0.48 0.18 250)` light / `oklch(0.53 0.18 250)` dark), applied to every `[data-slot=button][data-variant=default]` in `app/globals.css` — the generated Button only hovers an anchor. One primary per view: a repeated row action (Start in the models table) is `outline`, not primary. Never recolour a CTA (`bg-blue-500`); the primary is Signal Blue.
 
 ### Tab active state
 

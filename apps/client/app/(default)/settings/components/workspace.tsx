@@ -373,7 +373,6 @@ export function WorkspaceTab() {
                     <Button
                       type="button"
                       size="sm"
-                      className="h-7 px-3 text-xs"
                       disabled={isUploadingThumbnail}
                       onClick={handleThumbnailUpload}
                     >

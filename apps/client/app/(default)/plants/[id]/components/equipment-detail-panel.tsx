@@ -1,7 +1,16 @@
 'use client'
 
 import Link from 'next/link'
-import { isAbnormal } from '@/lib/overview-status'
+import {
+  BINARY_STATUS_META,
+  countBinary,
+  deriveBinaryStatus,
+  isEquipmentAbnormal,
+  type BinaryStatus,
+} from '@/lib/overview-status'
+import { plantStamp } from '@/lib/daily-summary'
+import { DeployFailedBadge, StatusTag } from '@/components/asset-status-tag'
+import type { NodeStatus } from '@/store/status-colors'
 import type { ReactNode } from 'react'
 import {
   Activity,
@@ -13,7 +22,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,66 +37,35 @@ import {
 import { cn } from '@/lib/utils'
 import type { CanvasNode } from '@/services/canvas'
 import type { WorkspacePlant } from '@/types'
-import type { NodeStatus } from '../../../../../store/status-colors'
-
-const EQUIPMENT_PRIORITY: Record<NodeStatus, number> = {
-  alarm: 0,
-  warning: 1,
-  offline: 2,
-  normal: 3,
-}
-
-// MODEL-SERVE-001-T22. KEYS ARE `error`, NOT `failed` — 'error' is the wire
-// value (types/index.ts's own deployStatus union). Keyed `failed`, a real
-// failing model missed both lookups and took the `?? 'bg-emerald-500'` /
-// `?? 'text-emerald-500'` fallbacks below, rendering the word "error" in
-// GREEN. Those fallbacks are still correct for their actual case (a model
-// with no deployStatus at all, which the adjacent `{deploy ?? 'active'}`
-// already labels "active") — they simply must stop being the path a real
-// status takes.
-const DEPLOY_DOT: Record<string, string> = {
-  running: 'bg-emerald-500',
-  initializing: 'bg-blue-400',
-  stopped: 'bg-zinc-400',
-  error: 'bg-red-500',
-}
-
-const DEPLOY_LABEL: Record<string, string> = {
-  running: 'text-emerald-500',
-  initializing: 'text-blue-400',
-  stopped: 'text-muted-foreground',
-  error: 'text-red-500',
-}
 
 const MAX_PREVIEW = 5
 
-const STATUS_CHIP: Record<NodeStatus, string> = {
-  normal:
-    'border border-green-500/30 bg-green-500/15 text-green-600 dark:text-green-400',
-  warning: 'border border-red-500/30 bg-red-500/15 text-red-500',
-  alarm: 'border border-red-500/30 bg-red-500/15 text-red-500',
-  offline: 'border border-red-500/30 bg-red-500/15 text-red-500',
-}
-
-const STATUS_DOT: Record<NodeStatus, string> = {
-  normal: 'bg-green-500',
-  warning: 'bg-red-500',
-  alarm: 'bg-red-500',
-  offline: 'bg-red-500',
+// Binary status (MODEL-SERVE-024-D02) from the one token set: dot, word and
+// chip all come from BINARY_STATUS_META, so the panel, the Grid and the map
+// cannot disagree about one piece of equipment.
+const STATUS_CHIP: Record<BinaryStatus, string> = {
+  normal: 'border border-green-500/30 bg-green-500/15',
+  abnormal: 'border border-red-500/30 bg-red-500/15',
 }
 
 const STATUS_ICON = {
   normal: CheckCircle2,
-  warning: Siren,
-  alarm: Siren,
-  offline: Siren,
-} satisfies Record<NodeStatus, typeof CheckCircle2>
+  abnormal: Siren,
+} satisfies Record<BinaryStatus, typeof CheckCircle2>
 
 interface EquipmentDetailPanelProps {
   viewMode: 'plants' | 'equipment'
   equipment: CanvasNode | null
   plan: WorkspacePlant | null
   planEquipmentList?: CanvasNode[]
+  /** Equipment carrying an abnormal model: part of the one Abnormal rule. */
+  abnormalModelEquipmentIds?: ReadonlySet<string>
+  /** Each model's reading, computed as the Overview's Asset Hierarchy does
+   *  (`normalizeModelStatus`, `isDeployFailed`). */
+  modelStatusById?: ReadonlyMap<
+    string,
+    { status: NodeStatus; deployFailed: boolean }
+  >
   workspaceId: string | null
   onDrillDown?: (planId: string) => void
   onEditClick?: (equipment: CanvasNode) => void
@@ -96,14 +74,10 @@ interface EquipmentDetailPanelProps {
   onClose: () => void
 }
 
-function formatStatus(status: NodeStatus) {
-  return status === 'normal' ? 'Normal' : 'Abnormal'
-}
-
+/** Plant time (Bangkok), like every other timestamp in the app. */
 function formatDate(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'Unknown'
-  return date.toLocaleString()
+  const stamp = plantStamp(value)
+  return stamp ? `${stamp} (plant time)` : 'Unknown'
 }
 
 function PrimaryPanelButton({
@@ -114,13 +88,9 @@ function PrimaryPanelButton({
   onClick: () => void
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex w-full items-center justify-center rounded-md bg-primary px-3 py-2.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
-    >
+    <Button type="button" onClick={onClick} className="w-full">
       {children}
-    </button>
+    </Button>
   )
 }
 
@@ -137,7 +107,7 @@ function PanelHeader({
       <button
         type="button"
         onClick={onClose}
-        className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        className="shrink-0 cursor-pointer rounded-md p-1 text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
         aria-label="Close panel"
       >
         <X aria-hidden="true" className="h-4 w-4" />
@@ -151,6 +121,8 @@ export function EquipmentDetailPanel({
   equipment,
   plan,
   planEquipmentList,
+  abnormalModelEquipmentIds,
+  modelStatusById,
   workspaceId,
   onDrillDown,
   onEditClick,
@@ -160,19 +132,30 @@ export function EquipmentDetailPanel({
   if (viewMode === 'plants') {
     if (!plan) return null
 
-    const planStatus = (plan.status ?? 'normal') as NodeStatus
+    // Binary through the one rule. With the plant's equipment in hand the
+    // reading is derived from it (so an abnormal model counts); without it
+    // we fall back to the plant's own status.
+    const planBinary: BinaryStatus = planEquipmentList
+      ? deriveBinaryStatus(planEquipmentList, abnormalModelEquipmentIds)
+      : plan.status === 'alarm' || plan.status === 'warning'
+        ? 'abnormal'
+        : 'normal'
+    const planAbnormal = planEquipmentList
+      ? countBinary(planEquipmentList, abnormalModelEquipmentIds).abnormal
+      : (plan.alarmCount ?? 0)
+    const planMeta = BINARY_STATUS_META[planBinary]
 
     return (
-      <div className="flex h-full w-full flex-col border-t border-border bg-card/90 backdrop-blur-xl sm:w-75 sm:shrink-0 sm:border-l sm:border-t-0">
+      <div className="flex h-full w-full flex-col border-t border-border bg-card sm:w-75 sm:shrink-0 sm:border-l sm:border-t-0">
         <div className="shrink-0 border-b border-border bg-muted/20 px-4 py-4">
           <PanelHeader
             onClose={onClose}
             title={
               <>
-                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Plant Inspector
+                <div className="mb-1 text-xs font-medium text-muted-foreground">
+                  Plant details
                 </div>
-                <div className="truncate text-base font-bold text-foreground">
+                <div className="truncate text-base font-semibold text-foreground">
                   {plan.name}
                 </div>
               </>
@@ -180,33 +163,42 @@ export function EquipmentDetailPanel({
           />
           <span
             className={cn(
-              'mt-3 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold',
-              STATUS_CHIP[planStatus],
+              'mt-3 inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-xs font-medium',
+              STATUS_CHIP[planBinary],
+              planMeta.text,
             )}
           >
             <span
-              className={cn('h-1.5 w-1.5 rounded-full', STATUS_DOT[planStatus])}
+              aria-hidden="true"
+              className={cn('size-1.5 rounded-full', planMeta.dot)}
             />
-            {formatStatus(planStatus)}
+            {planMeta.label}
           </span>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="border-b border-border/50 px-4 py-4">
-            <div className="mb-3 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <div className="mb-3 text-xs font-medium text-muted-foreground">
               Equipment Summary
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-md bg-muted/30 p-3">
                 <p className="text-xs text-muted-foreground">Total Equipment</p>
-                <p className="text-lg font-bold text-foreground">
-                  {plan.nodeCount ?? 0}
+                <p className="text-lg font-semibold text-foreground tabular-nums">
+                  {planEquipmentList?.length ?? plan.nodeCount ?? 0}
                 </p>
               </div>
               <div className="rounded-md bg-muted/30 p-3">
-                <p className="text-xs text-muted-foreground">Alerts</p>
-                <p className="text-lg font-bold text-red-500">
-                  {plan.alarmCount ?? 0}
+                <p className="text-xs text-muted-foreground">Abnormal</p>
+                <p
+                  className={cn(
+                    'text-lg font-semibold tabular-nums',
+                    planAbnormal > 0
+                      ? BINARY_STATUS_META.abnormal.text
+                      : 'text-foreground',
+                  )}
+                >
+                  {planAbnormal}
                 </p>
               </div>
             </div>
@@ -214,31 +206,41 @@ export function EquipmentDetailPanel({
 
           {planEquipmentList && planEquipmentList.length > 0 && workspaceId && (
             <div className="border-b border-border/50 px-4 py-4">
-              <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="mb-2 text-xs font-medium text-muted-foreground">
                 Equipment
               </div>
               <div className="space-y-0.5">
                 {[...planEquipmentList]
+                  // Abnormal equipment first (the one binary rule).
                   .sort(
                     (a, b) =>
-                      (EQUIPMENT_PRIORITY[a.data.status] ?? 3) -
-                      (EQUIPMENT_PRIORITY[b.data.status] ?? 3),
+                      Number(
+                        isEquipmentAbnormal(b, abnormalModelEquipmentIds),
+                      ) -
+                      Number(isEquipmentAbnormal(a, abnormalModelEquipmentIds)),
                   )
                   .slice(0, MAX_PREVIEW)
                   .map(n => {
-                    const st = n.data.status as NodeStatus
+                    const binary: BinaryStatus = isEquipmentAbnormal(
+                      n,
+                      abnormalModelEquipmentIds,
+                    )
+                      ? 'abnormal'
+                      : 'normal'
+                    const meta = BINARY_STATUS_META[binary]
                     return (
                       <button
                         key={n.id}
                         type="button"
                         onClick={() => onDrillDown?.(plan.id)}
-                        className="group flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-2 text-left transition-colors hover:bg-accent/50"
+                        className="group flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-2 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
                       >
                         <span
+                          aria-hidden="true"
                           className={cn(
-                            'h-2 w-2 shrink-0 rounded-full',
-                            STATUS_DOT[st],
-                            st === 'alarm' &&
+                            'size-2 shrink-0 rounded-full',
+                            meta.dot,
+                            binary === 'abnormal' &&
                               'ring-4 ring-red-500/20 motion-safe:animate-pulse',
                           )}
                         />
@@ -246,19 +248,17 @@ export function EquipmentDetailPanel({
                           <p className="truncate text-xs font-medium text-foreground">
                             {n.data.name}
                           </p>
-                          <p className="text-[10px] capitalize text-muted-foreground">
+                          <p className="text-xs capitalize text-muted-foreground">
                             {n.data.type}
                           </p>
                         </div>
                         <span
                           className={cn(
-                            'shrink-0 text-[10px] font-semibold',
-                            STATUS_CHIP[st]
-                              .split(' ')
-                              .find(c => c.startsWith('text-')) ?? '',
+                            'shrink-0 text-xs font-semibold',
+                            meta.text,
                           )}
                         >
-                          {formatStatus(st)}
+                          {meta.label}
                         </span>
                         <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
                       </button>
@@ -269,7 +269,7 @@ export function EquipmentDetailPanel({
                 <button
                   type="button"
                   onClick={() => onDrillDown?.(plan.id)}
-                  className="mt-2 flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                  className="mt-2 flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
                 >
                   View all {planEquipmentList.length} equipment
                   <ArrowRight className="h-3 w-3" />
@@ -280,7 +280,7 @@ export function EquipmentDetailPanel({
 
           {plan.description && (
             <div className="border-b border-border/50 px-4 py-4">
-              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="mb-1 text-xs font-medium text-muted-foreground">
                 Description
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
@@ -290,7 +290,7 @@ export function EquipmentDetailPanel({
           )}
         </div>
 
-        <div className="shrink-0 space-y-2 border-t border-border bg-card/80 px-4 py-4">
+        <div className="shrink-0 space-y-2 border-t border-border bg-card px-4 py-4">
           <PrimaryPanelButton onClick={() => onDrillDown?.(plan.id)}>
             View Equipment
           </PrimaryPanelButton>
@@ -301,21 +301,30 @@ export function EquipmentDetailPanel({
 
   if (!equipment) return null
 
-  const status = equipment.data.status as NodeStatus
-  const StatusIcon = STATUS_ICON[status]
+  const ownBinary: BinaryStatus = isEquipmentAbnormal(equipment)
+    ? 'abnormal'
+    : 'normal'
+  const binary: BinaryStatus = isEquipmentAbnormal(
+    equipment,
+    abnormalModelEquipmentIds,
+  )
+    ? 'abnormal'
+    : 'normal'
+  const statusMeta = BINARY_STATUS_META[binary]
+  const StatusIcon = STATUS_ICON[binary]
 
   return (
-    <div className="flex h-full w-full flex-col border-t border-border bg-card/90 backdrop-blur-xl sm:w-75 sm:shrink-0 sm:border-l sm:border-t-0">
+    <div className="flex h-full w-full flex-col border-t border-border bg-card sm:w-75 sm:shrink-0 sm:border-l sm:border-t-0">
       <div className="relative shrink-0 border-b border-border bg-muted/20 px-4 py-4">
         <PanelHeader
           onClose={onClose}
           title={
             <>
-              <div className="mb-1 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <Cpu className="h-3.5 w-3.5 text-primary" />
-                Equipment Inspector
+              <div className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                <Cpu aria-hidden="true" className="h-3.5 w-3.5 text-primary" />
+                Equipment details
               </div>
-              <div className="truncate text-base font-bold text-foreground">
+              <div className="truncate text-base font-semibold text-foreground">
                 {equipment.data.name}
               </div>
               <div className="text-xs capitalize text-muted-foreground">
@@ -325,43 +334,56 @@ export function EquipmentDetailPanel({
           }
         />
 
-        <div className="mt-4 rounded-lg border border-border bg-background/50 p-3">
+        <div className="mt-4 rounded-lg bg-muted/30 p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-xs text-muted-foreground">
               Real-time status
             </span>
             <span
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold',
-                STATUS_CHIP[status],
+                'inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-xs font-medium',
+                STATUS_CHIP[binary],
+                statusMeta.text,
               )}
             >
-              <StatusIcon className="h-3.5 w-3.5" />
-              {formatStatus(status)}
+              <StatusIcon aria-hidden="true" className="size-3.5" />
+              {statusMeta.label}
             </span>
           </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span
+              aria-hidden="true"
               className={cn(
-                'h-2 w-2 rounded-full',
-                STATUS_DOT[status],
-                isAbnormal(status) && 'animate-pulse',
+                'size-2 rounded-full',
+                statusMeta.dot,
+                binary === 'abnormal' && 'motion-safe:animate-pulse',
               )}
             />
-            Semantic status from live equipment data
+            {binary === 'abnormal' && ownBinary === 'normal'
+              ? 'A model on this equipment is abnormal'
+              : 'From live equipment data'}
           </div>
+          {ownBinary === 'abnormal' && workspaceId && (
+            <Link
+              href={`/workspaces/${workspaceId}/alerts?nodeId=${encodeURIComponent(equipment.id)}`}
+              className="mt-2 inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium text-primary outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              View alerts for this equipment
+              <ArrowRight aria-hidden="true" className="size-3" />
+            </Link>
+          )}
         </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="border-b border-border/50 px-4 py-4">
-          <div className="mb-3 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="mb-3 text-xs font-medium text-muted-foreground">
             Metrics
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-md bg-muted/30 p-3">
               <p className="text-xs text-muted-foreground">Models</p>
-              <p className="text-lg font-bold text-foreground">
+              <p className="text-lg font-semibold tabular-nums text-foreground">
                 {equipment.models.length}
               </p>
             </div>
@@ -375,47 +397,48 @@ export function EquipmentDetailPanel({
         </div>
 
         <div className="border-b border-border/50 px-4 py-4">
-          <div className="mb-3 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            <Activity className="h-3.5 w-3.5" />
+          <div className="mb-3 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+            <Activity aria-hidden="true" className="h-3.5 w-3.5" />
             Models
           </div>
           {equipment.models.length === 0 ? (
-            <p className="rounded-md border border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+            <p className="rounded-md bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
               No models assigned
             </p>
           ) : (
             <div className="space-y-1">
               {equipment.models.map(model => {
-                const deploy =
-                  (model.data?.deployStatus as string | undefined) ?? null
+                const reading = modelStatusById?.get(model.id)
+                // Without the list payload (it has not loaded, or the model
+                // is not in it) a failed deploy is still known from the node's
+                // own copy; anything else is simply not claimed.
+                const deployFailed =
+                  reading?.deployFailed ?? model.data?.deployStatus === 'error'
                 return (
                   <Link
                     key={model.id}
                     href={`/models/${model.id}`}
-                    className="group flex items-center gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 transition-colors hover:bg-accent/50"
+                    className="group flex items-center gap-2 rounded-md bg-muted/30 px-3 py-2 outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
                   >
-                    <span
-                      className={cn(
-                        'h-1.5 w-1.5 shrink-0 rounded-full',
-                        deploy
-                          ? (DEPLOY_DOT[deploy] ?? 'bg-emerald-500')
-                          : 'bg-emerald-500',
-                      )}
-                    />
-                    <span className="flex-1 truncate text-xs font-medium text-foreground">
+                    <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
                       {model.name}
                     </span>
-                    <span
-                      className={cn(
-                        'text-[10px] capitalize',
-                        deploy
-                          ? (DEPLOY_LABEL[deploy] ?? 'text-emerald-500')
-                          : 'text-emerald-500',
-                      )}
-                    >
-                      {deploy ?? 'active'}
-                    </span>
-                    <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                    {deployFailed ? (
+                      <DeployFailedBadge />
+                    ) : reading ? (
+                      <StatusTag status={reading.status} />
+                    ) : (
+                      <span
+                        className="ml-auto text-xs text-muted-foreground"
+                        title="Status not available"
+                      >
+                        —
+                      </span>
+                    )}
+                    <ArrowRight
+                      aria-hidden="true"
+                      className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
+                    />
                   </Link>
                 )
               })}
@@ -424,19 +447,20 @@ export function EquipmentDetailPanel({
         </div>
 
         <div className="px-4 py-4">
-          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="mb-1 text-xs font-medium text-muted-foreground">
             Last Updated
           </div>
-          <div className="text-xs text-muted-foreground">
+          <div className="font-mono text-xs text-muted-foreground tabular-nums">
             {formatDate(equipment.updatedAt)}
           </div>
         </div>
       </div>
 
-      <div className="shrink-0 space-y-2 border-t border-border bg-card/80 px-4 py-4">
-        {/* MODEL-SERVE-025-D02. Edit and Delete live here now that the
-            workspace canvas is gone. */}
-        {(onEditClick || onDeleteClick) && (
+      {/* MODEL-SERVE-025-D02. Edit and Delete live here now that the
+          workspace canvas is gone. (The "Acknowledge Alarm" button that sat
+          here had no handler and was removed.) */}
+      {(onEditClick || onDeleteClick) && (
+        <div className="shrink-0 border-t border-border bg-card px-4 py-4">
           <div className="flex gap-2">
             {onEditClick && (
               <Button
@@ -470,7 +494,7 @@ export function EquipmentDetailPanel({
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
                       onClick={() => onDeleteClick(equipment)}
-                      className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                      className={buttonVariants({ variant: 'destructive' })}
                     >
                       Delete
                     </AlertDialogAction>
@@ -479,15 +503,8 @@ export function EquipmentDetailPanel({
               </AlertDialog>
             )}
           </div>
-        )}
-        <button
-          type="button"
-          className="block w-full rounded-md border border-border bg-muted/20 px-3 py-2 text-center text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-          disabled={status === 'normal' || status === 'offline'}
-        >
-          Acknowledge Alarm
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   )
 }

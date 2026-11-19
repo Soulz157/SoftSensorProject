@@ -83,7 +83,7 @@ describe('EquipmentDetailPanel', () => {
     expect(getByText('VibrationFFT')).not.toBeNull()
   })
 
-  it('shows alarm status chip for alarm node', () => {
+  it('reads an alarming node as Abnormal (the one binary rule), never "alarm"', () => {
     const { getAllByText } = render(
       <EquipmentDetailPanel
         viewMode="equipment"
@@ -93,7 +93,113 @@ describe('EquipmentDetailPanel', () => {
         onClose={() => {}}
       />,
     )
-    expect(getAllByText(/alarm/i).length).toBeGreaterThan(0)
+    expect(getAllByText('Abnormal').length).toBeGreaterThan(0)
+  })
+
+  it('a normal node reads Normal, and offline reads Normal too (rule: offline is not Abnormal)', () => {
+    for (const status of ['normal', 'offline']) {
+      const node = {
+        ...mockNode,
+        data: { ...mockNode.data, status },
+      } as unknown as CanvasNode
+      const { queryAllByText, unmount } = render(
+        <EquipmentDetailPanel
+          viewMode="equipment"
+          equipment={node}
+          plan={mockPlant}
+          workspaceId="ws1"
+          onClose={() => {}}
+        />,
+      )
+      expect(queryAllByText('Normal').length).toBeGreaterThan(0)
+      expect(queryAllByText('Abnormal')).toHaveLength(0)
+      unmount()
+    }
+  })
+
+  it('a normal node carrying an abnormal model reads Abnormal, with the reason', () => {
+    const node = {
+      ...mockNode,
+      data: { ...mockNode.data, status: 'normal' },
+    } as unknown as CanvasNode
+    const { getAllByText, getByText } = render(
+      <EquipmentDetailPanel
+        viewMode="equipment"
+        equipment={node}
+        plan={mockPlant}
+        workspaceId="ws1"
+        abnormalModelEquipmentIds={new Set([node.id])}
+        onClose={() => {}}
+      />,
+    )
+    expect(getAllByText('Abnormal').length).toBeGreaterThan(0)
+    expect(getByText('A model on this equipment is abnormal')).not.toBeNull()
+  })
+
+  it('an equipment that is itself Abnormal links to ITS alerts; a Normal one does not', () => {
+    const abnormal = render(
+      <EquipmentDetailPanel
+        viewMode="equipment"
+        equipment={mockNode}
+        plan={mockPlant}
+        workspaceId="ws1"
+        onClose={() => {}}
+      />,
+    )
+    expect(
+      abnormal
+        .getByRole('link', { name: /view alerts for this equipment/i })
+        .getAttribute('href'),
+    ).toBe(`/workspaces/ws1/alerts?nodeId=${mockNode.id}`)
+    abnormal.unmount()
+
+    const normalNode = {
+      ...mockNode,
+      data: { ...mockNode.data, status: 'normal' },
+    } as unknown as CanvasNode
+    const normal = render(
+      <EquipmentDetailPanel
+        viewMode="equipment"
+        equipment={normalNode}
+        plan={mockPlant}
+        workspaceId="ws1"
+        onClose={() => {}}
+      />,
+    )
+    expect(
+      normal.queryByRole('link', { name: /view alerts for this equipment/i }),
+    ).toBeNull()
+  })
+
+  it('has no "Acknowledge Alarm" button — it had no handler', () => {
+    const { queryByText } = render(
+      <EquipmentDetailPanel
+        viewMode="equipment"
+        equipment={mockNode}
+        plan={mockPlant}
+        workspaceId="ws1"
+        onEditClick={() => {}}
+        onClose={() => {}}
+      />,
+    )
+    expect(queryByText(/acknowledge/i)).toBeNull()
+  })
+
+  it('draws no blur and no fading surface, and no all-caps or bold headings', () => {
+    const { container } = render(
+      <EquipmentDetailPanel
+        viewMode="equipment"
+        equipment={mockNode}
+        plan={mockPlant}
+        workspaceId="ws1"
+        onClose={() => {}}
+      />,
+    )
+    const html = container.innerHTML
+    expect(html).not.toMatch(/backdrop-blur/)
+    expect(html).not.toMatch(/uppercase/)
+    expect(html).not.toMatch(/font-bold/)
+    expect(html).not.toMatch(/text-\[1[01]px\]|text-\[9px\]/)
   })
 
   // MODEL-SERVE-001-T22. DEPLOY_DOT/DEPLOY_LABEL were keyed `failed` while
@@ -101,7 +207,7 @@ describe('EquipmentDetailPanel', () => {
   // the green `?? 'bg-emerald-500'` / `?? 'text-emerald-500'` fallbacks —
   // the word "error" rendered in the healthy colour. A silent fall-through,
   // so the assertion has to be on the painted class, not the map.
-  it('paints a failing model red, never the green no-status fallback', () => {
+  it('a failing model reads "Deploy Failed" in red, as on the Overview — never green', () => {
     const failingNode: CanvasNode = {
       ...mockNode,
       models: [
@@ -114,7 +220,7 @@ describe('EquipmentDetailPanel', () => {
       ],
     } as unknown as CanvasNode
 
-    const { getByText, container } = render(
+    const { getByText } = render(
       <EquipmentDetailPanel
         viewMode="equipment"
         equipment={failingNode}
@@ -123,11 +229,44 @@ describe('EquipmentDetailPanel', () => {
         onClose={() => {}}
       />,
     )
+    const badge = getByText('Deploy Failed')
+    expect(badge.className).toContain('text-red-700')
+    expect(badge.className).not.toContain('emerald')
+  })
 
-    const label = getByText('error')
-    expect(label.className).toContain('text-red-500')
-    expect(label.className).not.toContain('text-emerald-500')
-    expect(container.querySelector('.bg-red-500')).not.toBeNull()
+  it('each model shows the Overview reading from modelStatusById: dot and word', () => {
+    const node = {
+      ...mockNode,
+      models: [
+        { id: 'm1', name: 'Alpha', data: {}, nodesId: 'n1' },
+        { id: 'm2', name: 'Beta', data: {}, nodesId: 'n1' },
+        { id: 'm3', name: 'Gamma', data: {}, nodesId: 'n1' },
+        { id: 'm4', name: 'Delta', data: {}, nodesId: 'n1' },
+      ],
+    } as unknown as CanvasNode
+    const { getByText, container } = render(
+      <EquipmentDetailPanel
+        viewMode="equipment"
+        equipment={node}
+        plan={mockPlant}
+        workspaceId="ws1"
+        modelStatusById={
+          new Map([
+            ['m1', { status: 'normal', deployFailed: false }],
+            ['m2', { status: 'alarm', deployFailed: false }],
+            ['m3', { status: 'offline', deployFailed: false }],
+          ])
+        }
+        onClose={() => {}}
+      />,
+    )
+    const row = (name: string) => getByText(name).closest('a') as HTMLElement
+    expect(row('Alpha').textContent).toContain('normal')
+    expect(row('Beta').textContent).toContain('alarm')
+    expect(row('Gamma').textContent).toContain('offline')
+    // A model the list payload does not carry: no claim, never "active".
+    expect(row('Delta').textContent).toContain('—')
+    expect(container.textContent).not.toMatch(/active/)
   })
 
   // MODEL-SERVE-025. The canvas is gone; Edit and Delete live here instead.

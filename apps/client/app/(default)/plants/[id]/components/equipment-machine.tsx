@@ -5,7 +5,10 @@ import { RobotArmSvg } from './machines/robot-arm'
 import { SensorSvg } from './machines/sensor'
 import { ConveyorSvg } from './machines/conveyor'
 import { ReactorSvg } from './machines/reactor'
-import { type NodeStatus } from '../../../../../store/status-colors'
+import {
+  STATUS_COLORS,
+  type NodeStatus,
+} from '../../../../../store/status-colors'
 import { cn } from '@/lib/utils'
 
 interface EquipmentMachineProps {
@@ -37,18 +40,19 @@ function pickMachineSvg(
 }
 
 const STATUS_SHADOW: Record<NodeStatus, string> = {
-  normal: 'rgba(16, 185, 129, 0.4)',
+  normal: 'rgba(34, 197, 94, 0.4)',
   warning: 'rgba(245, 158, 11, 0.5)',
   alarm: 'rgba(239, 68, 68, 0.8)',
   offline: 'rgba(148, 163, 184, 0.2)',
 }
 
-const STATUS_HEX: Record<NodeStatus, string> = {
-  normal: '#10b981',
-  warning: '#f59e0b',
-  alarm: '#ef4444',
-  offline: '#94a3b8',
-}
+// The machine bodies already draw with STATUS_COLORS: the tag and shadow use
+// the same values, not a second green.
+const STATUS_HEX: Record<NodeStatus, string> = STATUS_COLORS
+
+/** The map only ever shows the binary reading (MODEL-SERVE-024-D02). */
+const STATUS_WORD = (status: NodeStatus) =>
+  status === 'alarm' || status === 'warning' ? 'Abnormal' : 'Normal'
 
 export function EquipmentMachine({
   type,
@@ -68,17 +72,40 @@ export function EquipmentMachine({
     <g
       transform={`translate(${isoX - 50}, ${isoY - 70})`}
       onClick={onClick}
-      className="cursor-pointer group"
+      onKeyDown={e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onClick()
+        }
+      }}
+      tabIndex={0}
+      role="button"
+      aria-pressed={selected}
+      aria-label={`${label}, ${STATUS_WORD(status).toLowerCase()}`}
+      className="group cursor-pointer outline-none"
     >
-      {/* HUD tag above machine */}
+      {/* Keyboard focus ring: shown on focus-visible only. */}
+      <rect
+        x={-8}
+        y={-30}
+        width={116}
+        height={150}
+        rx={10}
+        className="pointer-events-none fill-none stroke-ring stroke-2 opacity-0 group-focus-visible:opacity-100"
+      />
+      {/* Name tag above the machine in the Equipment view: a status DOT and
+          the name. The status word is not drawn here — the legend on the map
+          names the dot colours, the tooltip and the accessible name say the
+          word. */}
       {isViewMode && (
         <g style={{ pointerEvents: 'none' }}>
+          <title>{`${label} — ${STATUS_WORD(status)}`}</title>
           <rect
             x={4}
-            y={-21}
+            y={-25}
             width={92}
-            height={16}
-            rx={8}
+            height={20}
+            rx={10}
             fill="#0f172a"
             fillOpacity={0.88}
             stroke={STATUS_HEX[status]}
@@ -86,31 +113,20 @@ export function EquipmentMachine({
           />
           <circle
             cx={15}
-            cy={-13}
-            r={3.5}
+            cy={-15}
+            r={4}
             fill={STATUS_HEX[status]}
-            className={status === 'alarm' ? 'animate-pulse' : ''}
+            className={status === 'alarm' ? 'motion-safe:animate-pulse' : ''}
           />
           <text
-            x={23}
-            y={-9}
-            fontSize={7}
+            x={24}
+            y={-11.5}
+            fontSize={10}
             fontWeight={600}
             fill="#f8fafc"
-            fontFamily="monospace"
+            fontFamily="ui-sans-serif, system-ui, sans-serif"
           >
-            {label.length > 12 ? label.slice(0, 12) + '…' : label}
-          </text>
-          <text
-            x={91}
-            y={-9}
-            textAnchor="end"
-            fontSize={6}
-            fontWeight={700}
-            fill={STATUS_HEX[status]}
-            fontFamily="monospace"
-          >
-            {status.toUpperCase()}
+            {label.length > 11 ? label.slice(0, 10) + '…' : label}
           </text>
         </g>
       )}
@@ -165,7 +181,7 @@ export function EquipmentMachine({
       {selected && (
         <path
           d="M 44,-12 L 56,-12 L 50,-2 Z"
-          fill="#3b82f6"
+          style={{ fill: 'var(--primary)' }}
           className="anim-short-bounce drop-shadow-md"
         />
       )}

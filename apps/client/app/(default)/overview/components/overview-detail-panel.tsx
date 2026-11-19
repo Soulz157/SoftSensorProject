@@ -1,5 +1,6 @@
 'use client'
 
+import { useRef } from 'react'
 import {
   ArrowRight,
   Building2,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { ScrollMoreHint } from '@/components/scroll-more-hint'
 import { cn } from '@/lib/utils'
 import { workspaceIcons } from '@/store/workspace'
 import { useModels } from '@/hooks/workspace/use-models'
@@ -107,6 +109,8 @@ function PanelContent({
   // This workspace's data sources (shared read: the map and sidebar use it
   // too). A source that is not delivering wins the status line, as on the map.
   const sourceRows = useDataSourceHealth()
+  // Holds the scrolling body, so the "More below" hint can watch it.
+  const scrollBoxRef = useRef<HTMLDivElement>(null)
   const workspaceSources =
     sourceRows === null
       ? null
@@ -158,96 +162,102 @@ function PanelContent({
         </div>
       </div>
 
-      {/* Scrollable content */}
-      <ScrollArea className="min-h-0 flex-1">
-        <div>
-          {/* Status badge */}
-          <div className="border-b border-border/50 px-4 py-3">
-            <div
-              className={cn(
-                'flex w-full items-center justify-center rounded-md border px-3 py-2 text-xs font-semibold',
-                statusBadgeClass,
+      {/* Scrollable content. On a short screen the asset tree sits below
+          the fold: `ScrollMoreHint` says so (a fade + "More below") until
+          the reader reaches the end. */}
+      <div ref={scrollBoxRef} className="relative flex min-h-0 flex-1 flex-col">
+        <ScrollArea className="min-h-0 flex-1">
+          <div>
+            {/* Status badge */}
+            <div className="border-b border-border/50 px-4 py-3">
+              <div
+                className={cn(
+                  'flex w-full items-center justify-center rounded-md border px-3 py-2 text-xs font-semibold',
+                  statusBadgeClass,
+                )}
+              >
+                {panelState === 'data' && (
+                  <DatabaseZap
+                    aria-hidden="true"
+                    className="mr-1.5 h-3.5 w-3.5"
+                  />
+                )}
+                {panelState === 'abnormal' && (
+                  <AlertCircle
+                    aria-hidden="true"
+                    className="mr-1.5 h-3.5 w-3.5"
+                  />
+                )}
+                {statusBadgeText}
+              </div>
+
+              {failedCount > 0 && (
+                <div className="mt-2 flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700 dark:text-amber-400">
+                  <AlertTriangle
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0"
+                  />
+                  {failedCount} model deploy{failedCount > 1 ? 's' : ''} failed
+                </div>
               )}
-            >
-              {panelState === 'data' && (
-                <DatabaseZap
-                  aria-hidden="true"
-                  className="mr-1.5 h-3.5 w-3.5"
-                />
-              )}
-              {panelState === 'abnormal' && (
-                <AlertCircle
-                  aria-hidden="true"
-                  className="mr-1.5 h-3.5 w-3.5"
-                />
-              )}
-              {statusBadgeText}
             </div>
 
-            {failedCount > 0 && (
-              <div className="mt-2 flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700 dark:text-amber-400">
-                <AlertTriangle
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 shrink-0"
-                />
-                {failedCount} model deploy{failedCount > 1 ? 's' : ''} failed
-              </div>
-            )}
-          </div>
-
-          {/* One Summary (MODEL-SERVE-040 folded Quota into it). The one status
+            {/* One Summary (MODEL-SERVE-040 folded Quota into it). The one status
               figure keeps the full-width cell on top (Von Restorff); under it
               the counts share one list — Equipment, then Models and Members
               against their cap (Proximity: all "what is in this workspace"). */}
-          <div className="border-b border-border/50 px-4 py-4">
-            <div className="mb-3 text-xs font-medium text-muted-foreground">
-              Summary
-            </div>
-            <StatCell
-              label="Abnormal"
-              value={abnormalCount}
-              valueClass={
-                abnormalCount > 0
-                  ? 'text-destructive'
-                  : 'text-green-700 dark:text-green-400'
-              }
-            />
-            <div className="mt-4">
-              <WorkspaceQuota
-                quota={detail?.quota}
-                owner={detail?.owner}
-                loading={detailLoading}
-              >
-                <div className="space-y-2">
-                  <CountRow
-                    label="Equipment"
-                    icon={Cpu}
-                    value={equipmentCount}
-                  />
-                  {workspaceSources !== null && workspaceSources.length > 0 && (
+            <div className="border-b border-border/50 px-4 py-4">
+              <div className="mb-3 text-xs font-medium text-muted-foreground">
+                Summary
+              </div>
+              <StatCell
+                label="Abnormal"
+                value={abnormalCount}
+                valueClass={
+                  abnormalCount > 0
+                    ? 'text-destructive'
+                    : 'text-green-700 dark:text-green-400'
+                }
+              />
+              <div className="mt-4">
+                <WorkspaceQuota
+                  quota={detail?.quota}
+                  owner={detail?.owner}
+                  loading={detailLoading}
+                >
+                  <div className="space-y-2">
                     <CountRow
-                      label="Data sources not delivering"
-                      icon={DatabaseZap}
-                      value={dataIssueCount}
+                      label="Equipment"
+                      icon={Cpu}
+                      value={equipmentCount}
                     />
-                  )}
-                </div>
-              </WorkspaceQuota>
+                    {workspaceSources !== null &&
+                      workspaceSources.length > 0 && (
+                        <CountRow
+                          label="Data sources not delivering"
+                          icon={DatabaseZap}
+                          value={dataIssueCount}
+                        />
+                      )}
+                  </div>
+                </WorkspaceQuota>
+              </div>
             </div>
-          </div>
 
-          {/* Right under the Summary: with a source down, the equipment
+            {/* Right under the Summary: with a source down, the equipment
               and model statuses below cannot be trusted. */}
-          <OverviewDataSources sources={workspaceSources} />
+            <OverviewDataSources sources={workspaceSources} />
 
-          <OverviewAssetTree
-            plants={plants ?? []}
-            equipmentList={equipmentList}
-            models={models}
-            loading={modelsLoading}
-          />
-        </div>
-      </ScrollArea>
+            <OverviewAssetTree
+              plants={plants ?? []}
+              equipmentList={equipmentList}
+              models={models}
+              loading={modelsLoading}
+            />
+          </div>
+        </ScrollArea>
+        <ScrollMoreHint boxRef={scrollBoxRef} />
+      </div>
 
       {/* Sticky actions footer, ordered by Laws of UX:
           - Von Restorff: the alert action is the one destructive control,

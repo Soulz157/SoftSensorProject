@@ -230,7 +230,7 @@ Status dots and badges are core SoftSensor primitives — they appear in the sid
 
 - **Status dot:** 0.5rem circle, no label. Dense lists where space is at a premium.
 - **Status badge:** Dot + short capitalized label (`Alarm`, `Warning`, `Offline`, `Normal`). Tables and detail panels. Color AND label always — never color alone.
-- **Color map:** alarm → `bg-red-500`, warning → `bg-amber-500`, offline → `bg-zinc-500`, normal → `bg-emerald-500`.
+- **Color map:** alarm → `bg-red-500`, warning → `bg-amber-500`, offline → `bg-zinc-500`, normal → `bg-green-500` (word `text-green-700 dark:text-green-400`; see DESIGN_SYSTEM §5).
 - **Alarm pulse:** Active alarm dots use an animated ring (`ring-2 ring-red-500/40 animate-pulse`). Must degrade to a static ring under `prefers-reduced-motion: reduce`.
 
 ### Badges / Tags

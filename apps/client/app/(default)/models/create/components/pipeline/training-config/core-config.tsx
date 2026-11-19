@@ -156,7 +156,7 @@ export function CoreConfig({
             Loss function
           </Label>
           <Select value={lossFunction} onValueChange={onLossChange}>
-            <SelectTrigger id="loss-function" className="h-9 text-sm">
+            <SelectTrigger id="loss-function" className="w-full cursor-pointer">
               {/* MODEL-FLOW-019-T37. A bare `SelectValue` renders NOTHING when
                   the value matches no item — which is how a default of 'mse',
                   never a `LOSS_OPTIONS` member, showed as an empty control
@@ -169,7 +169,11 @@ export function CoreConfig({
             </SelectTrigger>
             <SelectContent>
               {LOSS_OPTIONS.map(opt => (
-                <SelectItem key={opt.value} value={opt.value}>
+                <SelectItem
+                  key={opt.value}
+                  value={opt.value}
+                  className="cursor-pointer"
+                >
                   {opt.label}
                 </SelectItem>
               ))}

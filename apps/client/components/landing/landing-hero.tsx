@@ -53,10 +53,10 @@ export function LandingHero({
         drifts.
       </p>
       <div className="flex flex-wrap gap-3">
-        <Button asChild className="h-10 px-5">
+        <Button asChild size="lg">
           <Link href="/auth/login">Sign in</Link>
         </Button>
-        <Button asChild variant="outline" className="h-10 px-5">
+        <Button asChild variant="outline" size="lg">
           <Link href="/auth/register">Create account</Link>
         </Button>
       </div>

@@ -161,7 +161,7 @@ export default function PlansPage() {
               )}
             >
               {meta.badge && (
-                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 rounded-full bg-blue-500 px-3 py-1 text-[11px] font-semibold text-white whitespace-nowrap">
+                <div className="absolute -top-3 left-1/2 flex h-5 -translate-x-1/2 items-center rounded-full bg-primary px-2 text-xs font-medium whitespace-nowrap text-primary-foreground">
                   {meta.badge}
                 </div>
               )}
@@ -201,12 +201,7 @@ export default function PlansPage() {
                 variant={isCurrent ? 'outline' : meta.ctaVariant}
                 disabled={isCurrent}
                 onClick={() => handleSelectPlan(plan)}
-                className={cn(
-                  'w-full text-sm',
-                  meta.highlighted &&
-                    !isCurrent &&
-                    'bg-blue-500 hover:bg-blue-600 text-white border-0',
-                )}
+                className="w-full"
               >
                 {isCurrent ? 'Current Plan' : meta.cta}
               </Button>

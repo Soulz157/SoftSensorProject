@@ -13,7 +13,9 @@ import { useModels } from '../workspace/use-models'
 import {
   abnormalModelCountByEquipmentId,
   failedDeploys,
+  isDeployFailed,
 } from '@/lib/model-status'
+import { normalizeModelStatus } from '@/lib/overview-tree'
 
 type ViewMode = 'plants' | 'equipment'
 type DisplayMode = 'map' | 'grid'
@@ -64,6 +66,20 @@ export function usePlantsController(
   const abnormalModelEquipmentIds = useMemo(
     () =>
       new Set(Object.keys(abnormalModelCountByEquipmentId(modelsRaw ?? []))),
+    [modelsRaw],
+  )
+
+  // Each model's reading, computed the way the Overview's Asset Hierarchy
+  // does (`normalizeModelStatus`, `isDeployFailed`) so a model reads the same
+  // on both pages.
+  const modelStatusById = useMemo(
+    () =>
+      new Map(
+        (modelsRaw ?? []).map(m => [
+          m.id,
+          { status: normalizeModelStatus(m), deployFailed: isDeployFailed(m) },
+        ]),
+      ),
     [modelsRaw],
   )
 
@@ -290,6 +306,7 @@ export function usePlantsController(
       deployFailedCount,
       failedEquipmentIds,
       abnormalModelEquipmentIds,
+      modelStatusById,
     },
     setters: {
       setDisplayMode,

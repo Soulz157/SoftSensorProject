@@ -4,7 +4,6 @@ import { useMemo, useState } from 'react'
 import {
   BarChart3,
   BoxSelect,
-  Check,
   ChevronLeft,
   ChevronRight,
   ChevronsUpDown,
@@ -37,12 +36,11 @@ import {
   Command,
   CommandEmpty,
   CommandInput,
-  CommandItem,
   CommandList,
 } from '@/components/ui/command'
+import { TagOptionItem, useKeyboardCue } from '@/components/tag-option-item'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { cn } from '@/lib/utils'
 import { chartColorVar, resolveTagMeta } from '@/lib/mock-readings'
 import type { Cell, Dataset } from '@/lib/preprocessing'
 import { inverseScale, isInvertible } from '@/lib/inverse-scale'
@@ -1536,6 +1534,7 @@ export function DatasetCompareModal({
   const [compareMode, setCompareMode] = useState<'side' | 'month'>('side')
   const [monthTagPick, setMonthTagPick] = useState<string | null>(null)
   const [draft, setDraft] = useState<string[]>([])
+  const keyboardCue = useKeyboardCue()
   const [axis, setAxis] = useState<CompareAxis>('time')
   const [tickUnit, setTickUnit] = useState<TickUnit>('auto')
   // One period per SIDE: train and validation cover different spans, and
@@ -2191,7 +2190,10 @@ export function DatasetCompareModal({
                 </Button>
               </div>
 
-              <Command className="gap-2 rounded-lg ring-1 ring-foreground/10">
+              <Command
+                className="gap-2 rounded-lg ring-1 ring-foreground/10"
+                {...keyboardCue}
+              >
                 <CommandInput placeholder="Search signals…" />
                 <CommandList className="max-h-60 overflow-y-auto px-1.5 py-1.5">
                   <CommandEmpty>
@@ -2214,47 +2216,17 @@ export function DatasetCompareModal({
                     // hence no dot.
                     const draftIndex = draft.indexOf(tag)
                     return (
-                      <CommandItem
+                      <TagOptionItem
                         key={tag}
-                        value={`${tag} ${meta.label}`}
+                        tag={tag}
+                        label={meta.label}
+                        unit={meta.unit}
+                        dotColor={isSelected ? tagColor(draftIndex) : null}
+                        mode="multi"
+                        checked={isSelected}
                         disabled={atCap}
                         onSelect={() => toggleDraft(tag)}
-                        className={cn(
-                          'mb-2 last:mb-0',
-                          'flex items-center gap-3',
-                          'gap-5 rounded-lg border border-transparent px-3 py-2.5 text-sm text-foreground',
-                          'transition-colors',
-                          isSelected
-                            ? 'border-primary/20 bg-primary/10'
-                            : 'hover:bg-muted',
-                          atCap && 'opacity-40',
-                        )}
-                      >
-                        <Check
-                          className={cn(
-                            'h-4 w-4 shrink-0 text-primary transition-opacity',
-                            isSelected ? 'opacity-100' : 'opacity-0',
-                          )}
-                        />
-                        <span
-                          className={cn(
-                            'h-2.5 w-2.5 shrink-0 rounded-full',
-                            !isSelected && 'opacity-0',
-                          )}
-                          style={
-                            isSelected
-                              ? { backgroundColor: tagColor(draftIndex) }
-                              : undefined
-                          }
-                        />
-                        <div className="grid flex-1 grid-cols-2 items-center gap-4">
-                          <span className="truncate font-medium">{tag}</span>
-                          <span className="truncate text-left text-xs text-muted-foreground">
-                            {meta.label}
-                            {meta.unit ? ` · ${meta.unit}` : ''}
-                          </span>
-                        </div>
-                      </CommandItem>
+                      />
                     )
                   })}
                 </CommandList>

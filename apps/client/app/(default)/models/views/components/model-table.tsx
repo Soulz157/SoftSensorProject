@@ -290,7 +290,6 @@ export function ModelTable({
                         <Button
                           variant="outline"
                           size="sm"
-                          className="h-7 gap-1.5 px-2.5 text-xs"
                           disabled={deployKey === 'initializing' || isMutating}
                           onClick={() =>
                             setDeployTarget({ model: m, next: 'stopped' })
@@ -306,8 +305,8 @@ export function ModelTable({
                         </Button>
                       ) : (
                         <Button
+                          variant="outline"
                           size="sm"
-                          className="h-7 gap-1.5 px-2.5 text-xs"
                           disabled={isMutating}
                           onClick={() =>
                             setDeployTarget({ model: m, next: 'running' })

@@ -148,6 +148,20 @@ export function WorkspaceAlertsContent({
 
   const workspaceName = workspace?.name || workspaceId
 
+  // `?nodeId=` — one piece of equipment's alerts (the plant page's inspector
+  // links here). The row list narrows to it; data sources are not per
+  // equipment, so they step aside until the filter is cleared.
+  const rawNodeId = params.nodeId
+  const nodeFilter =
+    (Array.isArray(rawNodeId) ? rawNodeId[0] : rawNodeId) || null
+  const filteredName = nodeFilter
+    ? ((equipmentList ?? []).find(e => e.id === nodeFilter)?.data.name ??
+      'this equipment')
+    : null
+  const visibleAlerts = nodeFilter
+    ? alerts.filter(a => a.nodeId === nodeFilter)
+    : alerts
+
   return (
     <div className="flex-1 overflow-auto bg-background p-6 md:p-8">
       <div className="mx-auto max-w-7xl space-y-6">
@@ -233,7 +247,21 @@ export function WorkspaceAlertsContent({
           <>
             {/* First: without data, the equipment statuses below can't be
             trusted. Same rows, words and colour as the global Alerts page. */}
-            {dataIssues.length > 0 && (
+            {nodeFilter && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/30 px-4 py-2 text-sm">
+                <span className="text-foreground">
+                  Showing alerts for{' '}
+                  <span className="font-semibold">{filteredName}</span>
+                </span>
+                <Button asChild variant="outline" size="sm">
+                  <Link href={`/workspaces/${workspaceId}/alerts`}>
+                    Show all
+                  </Link>
+                </Button>
+              </div>
+            )}
+
+            {!nodeFilter && dataIssues.length > 0 && (
               <section
                 aria-labelledby="ws-data-sources-heading"
                 className="space-y-2"
@@ -299,7 +327,17 @@ export function WorkspaceAlertsContent({
               </section>
             )}
 
-            {alerts.length === 0 && dataIssues.length === 0 ? (
+            {nodeFilter && visibleAlerts.length === 0 ? (
+              <Card className="border-border bg-card p-12 text-center">
+                <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-emerald-500" />
+                <p className="text-lg font-semibold text-foreground">
+                  No active alert for {filteredName}
+                </p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  It may have recovered since you opened this link.
+                </p>
+              </Card>
+            ) : visibleAlerts.length === 0 && dataIssues.length === 0 ? (
               <Card className="border-border bg-card p-12 text-center">
                 <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-emerald-500" />
                 <p className="text-lg font-semibold text-foreground">
@@ -309,7 +347,7 @@ export function WorkspaceAlertsContent({
                   All systems in this workspace are operating normally
                 </p>
               </Card>
-            ) : alerts.length === 0 ? null : (
+            ) : visibleAlerts.length === 0 ? null : (
               <Card className="overflow-hidden border-border bg-card">
                 <Table>
                   <TableHeader>
@@ -322,7 +360,7 @@ export function WorkspaceAlertsContent({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {alerts.map((alert, index) => {
+                    {visibleAlerts.map((alert, index) => {
                       const Icon = getEquipmentTypeIcon(alert.nodeType)
                       return (
                         <TableRow key={alert.nodeId}>

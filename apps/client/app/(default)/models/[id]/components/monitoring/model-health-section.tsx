@@ -492,12 +492,7 @@ function NowCard({
         {canManage && canAct && !offline && !handling.maintenance && (
           <>
             {!handling.ack && !handling.shelve && (
-              <Button
-                size="sm"
-                className="h-7 gap-1.5 text-xs"
-                disabled={busy}
-                onClick={onAcknowledge}
-              >
+              <Button size="sm" disabled={busy} onClick={onAcknowledge}>
                 <Hand className="h-3.5 w-3.5" />
                 Acknowledge
               </Button>
@@ -516,7 +511,6 @@ function NowCard({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-7 gap-1.5 text-xs"
                 disabled={busy}
                 onClick={onShelve}
               >
@@ -530,7 +524,6 @@ function NowCard({
           <Button
             variant="outline"
             size="sm"
-            className="h-7 gap-1.5 text-xs"
             onClick={() => onShowOnChart(now.since ?? now.checkedAt)}
           >
             <LineChart className="h-3.5 w-3.5" />
@@ -755,7 +748,6 @@ function TimelineRow({
           <Button
             variant="outline"
             size="sm"
-            className="h-7 gap-1.5 text-xs"
             onClick={() => onShowOnChart(e.startedAt)}
           >
             <LineChart className="h-3.5 w-3.5" />

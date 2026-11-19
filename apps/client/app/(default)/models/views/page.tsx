@@ -5,10 +5,8 @@ import {
   Activity,
   AlertCircle,
   AlertTriangle,
-  Check,
   ChevronDown,
   Cpu,
-  Layers,
   Plus,
   Power,
   RefreshCw,
@@ -19,6 +17,13 @@ import { useAtomValue } from 'jotai'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { FieldMultiOptions } from '@/components/field-multi-options'
+import {
+  FIELD_MENU_CLASS,
+  FIELD_TRIGGER_CLASS,
+  FIELD_TRIGGER_ICON_CLASS,
+} from '@/lib/field-trigger'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Popover,
@@ -32,13 +37,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command'
 import { workspacesAtom } from '@/store/workspace'
 import { useWorkspaceUrlFilter } from '@/hooks/workspace/use-workspace-url-filter'
 import {
@@ -253,12 +251,13 @@ function ModelsPageContent() {
               Filters
             </p>
             <div className="flex flex-wrap items-center gap-3">
-              <input
+              <Input
                 type="text"
                 placeholder="Search models…"
+                aria-label="Search models"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                className="h-9 w-56 rounded-md border border-border bg-input px-3 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                className="w-56"
               />
 
               {/* Workspace selector */}
@@ -268,13 +267,22 @@ function ModelsPageContent() {
                   selectWorkspace(val === '__all__' ? '' : val)
                 }
               >
-                <SelectTrigger className="h-9 w-48">
+                <SelectTrigger
+                  className="w-48 cursor-pointer"
+                  aria-label="Workspace"
+                >
                   <SelectValue placeholder="All Workspaces" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__all__">All Workspaces</SelectItem>
+                  <SelectItem value="__all__" className="cursor-pointer">
+                    All Workspaces
+                  </SelectItem>
                   {workspaces.map(ws => (
-                    <SelectItem key={ws.id} value={ws.id}>
+                    <SelectItem
+                      key={ws.id}
+                      value={ws.id}
+                      className="cursor-pointer"
+                    >
                       {ws.name}
                     </SelectItem>
                   ))}
@@ -285,55 +293,34 @@ function ModelsPageContent() {
               {workspaceId && (
                 <Popover>
                   <PopoverTrigger asChild>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-9 gap-1.5 text-sm"
+                    <button
+                      type="button"
+                      aria-label="Plants"
+                      className={cn(FIELD_TRIGGER_CLASS, 'w-40')}
                     >
-                      <Layers className="h-3.5 w-3.5" />
-                      {plantFilter.length > 0
-                        ? `${plantFilter.length} plant${plantFilter.length > 1 ? 's' : ''}`
-                        : 'All Plants'}
-                      <ChevronDown className="h-3 w-3 opacity-60" />
-                    </Button>
+                      <span className="truncate">
+                        {plantFilter.length > 0
+                          ? `${plantFilter.length} plant${plantFilter.length > 1 ? 's' : ''}`
+                          : 'All Plants'}
+                      </span>
+                      <ChevronDown className={FIELD_TRIGGER_ICON_CLASS} />
+                    </button>
                   </PopoverTrigger>
-                  <PopoverContent className="w-56 p-0" align="start">
-                    <Command>
-                      <CommandList>
-                        <CommandEmpty>No plants found.</CommandEmpty>
-                        <CommandGroup heading="Plants">
-                          {(plants ?? []).map(p => (
-                            <CommandItem
-                              key={p.id}
-                              value={p.name}
-                              onSelect={() => togglePlant(p.id)}
-                            >
-                              <Check
-                                className={cn(
-                                  'mr-2 h-4 w-4 shrink-0',
-                                  plantFilter.includes(p.id)
-                                    ? 'opacity-100'
-                                    : 'opacity-0',
-                                )}
-                              />
-                              <span className="truncate">{p.name}</span>
-                            </CommandItem>
-                          ))}
-                        </CommandGroup>
-                      </CommandList>
-                      {plantFilter.length > 0 && (
-                        <div className="border-t p-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="w-full text-xs text-muted-foreground"
-                            onClick={() => setPlantFilter([])}
-                          >
-                            × Clear plants
-                          </Button>
-                        </div>
-                      )}
-                    </Command>
+                  <PopoverContent className={FIELD_MENU_CLASS} align="start">
+                    {/* `SelectContent`'s surface; rows with checkboxes so
+                        it reads as MULTI-select, "All Plants" first (picking
+                        it clears), tinted only on hover / keyboard focus. */}
+                    <FieldMultiOptions
+                      label="Plants"
+                      allLabel="All Plants"
+                      options={(plants ?? []).map(p => ({
+                        id: p.id,
+                        label: p.name,
+                      }))}
+                      selected={plantFilter}
+                      onToggle={togglePlant}
+                      onClear={() => setPlantFilter([])}
+                    />
                   </PopoverContent>
                 </Popover>
               )}
@@ -342,7 +329,7 @@ function ModelsPageContent() {
               {scope && (
                 <button
                   onClick={() => setScope(null)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-red-500 ring-1 ring-red-500/30 hover:bg-primary/10"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-red-500 ring-1 ring-red-500/30 hover:bg-primary/10"
                 >
                   x clear
                 </button>
