@@ -80,6 +80,8 @@ function buildPrisma(overrides: Record<string, unknown> = {}) {
     // MODEL-SERVE-035. assertWorkspaceCapacity locks the row and reads the
     // cap; no cap by default, so every existing case saves as before.
     $queryRaw: jest.fn().mockResolvedValue([]),
+    // Written inside the Save Model transaction.
+    workspaceLog: { create: jest.fn() },
     workspace: {
       findUnique: jest
         .fn()

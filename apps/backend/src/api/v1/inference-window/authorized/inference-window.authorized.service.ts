@@ -1,7 +1,10 @@
+import { writeTagBlock } from '@/lib/notification-tags';
+import { logEntry } from '@/lib/workspace-log';
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
 import { wallClockToUtc } from '@/lib/plant-time';
+import { notificationHeadline } from '@/lib/notification-headline';
 import { SEQUENCE_ALGORITHMS } from '@/lib/sequence-model';
 import { mintRunToken } from '@/lib/mint-run-token';
 import {
@@ -227,7 +230,8 @@ export class InferenceWindowAuthorizedService {
         severity: event === 'PREFLIGHT_FAILED' ? 'CRITICAL' : 'INFO',
         // The wire code stays PREFLIGHT_FAILED (persisted on events and
         // channel subscriptions); only the wording a user reads changes.
-        title: `${model.name}: ${event === 'PREFLIGHT_FAILED' ? 'deploy failed' : event.replace(/_/g, ' ').toLowerCase()}`,
+        title: notificationHeadline({ kind: event, modelName: model.name })
+          .headline,
         detail,
         rawDetailSuffix,
         at: now,
@@ -256,7 +260,7 @@ export class InferenceWindowAuthorizedService {
   ) {
     const model = await this.prisma.model.findUnique({
       where: { id: modelId },
-      select: { id: true, workspaceId: true },
+      select: { id: true, workspaceId: true, name: true },
     });
     if (!model) {
       throw new AppException({
@@ -869,6 +873,12 @@ export class InferenceWindowAuthorizedService {
       // container is already in flight and stays owned by the reconcile
       // sweep. One transaction so a disable can never record as having
       // happened while its queued rows are left stranded PENDING.
+      // Only a schedule that WAS running is a "stop": a relink of one that
+      // is already stopped is not.
+      const prior = await this.prisma.inferenceSchedule.findUnique({
+        where: { modelId },
+        select: { enabled: true },
+      });
       const [, canceled] = await this.prisma.$transaction([
         this.prisma.inferenceSchedule.updateMany({
           where: { modelId },
@@ -891,6 +901,17 @@ export class InferenceWindowAuthorizedService {
             tokenExpiresAt: new Date(0),
           },
         }),
+        // The workspace log, in the same transaction as the stop.
+        ...(prior?.enabled
+          ? [
+              logEntry(this.prisma, {
+                workspaceId: model.workspaceId,
+                userId: user.id,
+                action: 'MODEL_STOPPED' as const,
+                details: { subject: model.name },
+              }),
+            ]
+          : []),
       ]);
       // MODEL-SERVE-022. Best-effort, after the durable disable above —
       // ON->OFF is one of the two DEPLOY-axis transitions this feature
@@ -1149,7 +1170,15 @@ export class InferenceWindowAuthorizedService {
         modelId,
         'PREFLIGHT_FAILED',
         'running -> error (deploy failed)',
-        preflight.reason,
+        // Tags one per line when there are any (Teams / e-mail / bell draw
+        // them as a list); the flat sentence otherwise.
+        preflight.reasonParts && preflight.reasonParts.tags.length > 0
+          ? writeTagBlock(
+              preflight.reasonParts.lead,
+              preflight.reasonParts.tags,
+              preflight.reasonParts.tail,
+            )
+          : preflight.reason,
       );
       throw new AppException({
         statusCode: 422,
@@ -1162,7 +1191,9 @@ export class InferenceWindowAuthorizedService {
       });
     }
 
-    await this.prisma.inferenceSchedule.upsert({
+    // The upsert and its workspace-log row commit together: a start (or a
+    // settings change on a running schedule) is on the record or did not happen.
+    const upsertSchedule = this.prisma.inferenceSchedule.upsert({
       where: { modelId },
       create: {
         modelId,
@@ -1240,6 +1271,18 @@ export class InferenceWindowAuthorizedService {
             }),
       },
     });
+    await this.prisma.$transaction([
+      upsertSchedule,
+      logEntry(this.prisma, {
+        workspaceId: model.workspaceId,
+        userId: user.id,
+        action: wasEnabled ? 'MODEL_UPDATED' : 'MODEL_STARTED',
+        details: {
+          subject: model.name,
+          ...(wasEnabled ? { detail: '(monitoring settings)' } : {}),
+        },
+      }),
+    ]);
 
     // MODEL-SERVE-006-T12. Provenance only — WHO turned this on and WHEN,
     // displayed on the model detail page and the models table
@@ -1536,7 +1579,7 @@ export class InferenceWindowAuthorizedService {
     dto: BackfillInferenceWindowsDto,
     user: Auth.UserPayload,
   ) {
-    await this.assertModelAccess(modelId, user);
+    const model = await this.assertModelAccess(modelId, user);
     const schedule = await this.prisma.inferenceSchedule.findUnique({
       where: { modelId },
     });
@@ -1564,18 +1607,29 @@ export class InferenceWindowAuthorizedService {
     const starts = windowStartsBetween(from, to, schedule.cadenceMinutes);
     const tokenExpiresAt = new Date(Date.now() + INFERENCE_WINDOW_TOKEN_TTL_MS);
 
-    const result = await this.prisma.inferenceWindow.createMany({
-      data: starts.map((windowStart) => ({
-        modelId,
-        modelVersionId: version.id,
-        windowStart,
-        windowEnd: windowEndFor(windowStart, schedule.cadenceMinutes),
-        status: 'PENDING' as const,
-        tokenHash: mintRunToken().tokenHash,
-        tokenExpiresAt,
-      })),
-      skipDuplicates: true,
-    });
+    const [result] = await this.prisma.$transaction([
+      this.prisma.inferenceWindow.createMany({
+        data: starts.map((windowStart) => ({
+          modelId,
+          modelVersionId: version.id,
+          windowStart,
+          windowEnd: windowEndFor(windowStart, schedule.cadenceMinutes),
+          status: 'PENDING' as const,
+          tokenHash: mintRunToken().tokenHash,
+          tokenExpiresAt,
+        })),
+        skipDuplicates: true,
+      }),
+      logEntry(this.prisma, {
+        workspaceId: model.workspaceId,
+        userId: user.id,
+        action: 'BACKFILL_RUN',
+        details: {
+          subject: model.name,
+          detail: `(${starts.length} window${starts.length === 1 ? '' : 's'})`,
+        },
+      }),
+    ]);
 
     return {
       statusCode: 201,

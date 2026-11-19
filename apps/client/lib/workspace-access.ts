@@ -210,17 +210,28 @@ export function invitableRoleOptions(access: MemberManagementAccess) {
  * workspace creator, a global ADMIN) is NOT denied: the backend stays the
  * authority, and an editor must never see a false lock.
  */
-export function isMonitoringDenied({
-  member,
-  membersLoading,
-  isWorkspaceCreator,
-  isAdmin,
-}: {
+export interface GrantDenialInput {
   member: Pick<WorkspaceMember, 'role' | 'permissions'> | null
   membersLoading: boolean
   isWorkspaceCreator: boolean
   isAdmin: boolean
-}): boolean {
+}
+
+function isGrantDenied(
+  grant: ReadGrant,
+  { member, membersLoading, isWorkspaceCreator, isAdmin }: GrantDenialInput,
+): boolean {
   if (membersLoading || isWorkspaceCreator || isAdmin || !member) return false
-  return !memberCan(member, 'MONITORING_VIEW')
+  return !memberCan(member, grant)
+}
+
+export function isMonitoringDenied(input: GrantDenialInput): boolean {
+  return isGrantDenied('MONITORING_VIEW', input)
+}
+
+/** Same rule for the workspace Settings "Notifications" tab: hidden only
+ *  when we KNOW the caller is a VIEWER without NOTIFICATIONS_VIEW (the
+ *  backend's `canReadWithGrant`), never while anything is uncertain. */
+export function isNotificationsDenied(input: GrantDenialInput): boolean {
+  return isGrantDenied('NOTIFICATIONS_VIEW', input)
 }

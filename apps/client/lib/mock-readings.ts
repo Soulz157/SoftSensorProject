@@ -11,8 +11,6 @@
  * (tag, timestamp) so re-renders and range switches stay stable (no flicker).
  */
 
-import type { SavedDataSource } from './mock-data-sources'
-
 /** PI value quality, per `docs/PLAN.md` §6 (`Good | Bad | Questionable`). */
 export type SensorQuality = 'Good' | 'Bad' | 'Questionable'
 
@@ -318,7 +316,7 @@ export interface MockTagRow {
 /**
  * Phase 6 placeholder tag-discovery catalog, keyed by `SavedDataSource.id`.
  * Demo seed sources (`ds-1`/`ds-2`/`ds-3`) get a fixed hand-authored list;
- * every other real source falls back to `defaultMockTags`. Swap path: replace
+ * every other source gets none (see `getSourceTagCatalog`). Swap path: replace
  * with a real tag-discovery API response keyed by source id.
  */
 export const SOURCE_MOCK_TAGS: Record<string, MockTagRow[]> = {
@@ -370,27 +368,13 @@ export const SOURCE_MOCK_TAGS: Record<string, MockTagRow[]> = {
 }
 
 /**
- * User-added sources (random UUID) have no preset mock tags — synthesize a
- * small deterministic set so the new connection shows up in tag-selection
- * tables. Phase 6 placeholder, same approved mock pattern as `SOURCE_MOCK_TAGS`.
+ * The demo seed catalog for `sourceId`, or nothing.
+ *
+ * A real source (random UUID) gets NO rows here. It used to fall back to a
+ * synthesized `<name>_signal_1..3` set, which made a source whose tags cannot
+ * be read (CSV, SQL, REST, or PI before its metadata arrives) look like it had
+ * three healthy tags that no fetch could ever return.
  */
-export function defaultMockTags(source: SavedDataSource): MockTagRow[] {
-  const base =
-    source.name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '_')
-      .replace(/^_+|_+$/g, '') || 'tag'
-  return [
-    { tagName: `${base}_signal_1`, status: 'good' },
-    { tagName: `${base}_signal_2`, status: 'good' },
-    { tagName: `${base}_signal_3`, status: 'good' },
-  ]
-}
-
-/** Looks up the mock tag catalog for a source, falling back to a synthesized set. */
-export function getSourceTagCatalog(
-  sourceId: string,
-  source?: SavedDataSource,
-): MockTagRow[] {
-  return SOURCE_MOCK_TAGS[sourceId] ?? (source ? defaultMockTags(source) : [])
+export function getSourceTagCatalog(sourceId: string): MockTagRow[] {
+  return SOURCE_MOCK_TAGS[sourceId] ?? []
 }

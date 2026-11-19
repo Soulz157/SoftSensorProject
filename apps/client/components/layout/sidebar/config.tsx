@@ -88,7 +88,7 @@ export const getUserNavItems = (alertCount: number): NavItem[] => [
       },
       {
         id: 'datasets',
-        name: 'Datasets',
+        name: 'Local Datasets',
         icon: <Table className="h-4 w-4" />,
         href: '/datasets',
       },

@@ -49,6 +49,10 @@ def test_computes_scalars_over_the_full_frame() -> None:
     # precision.
     assert result["residual_sd"] == pytest.approx(0.025**0.5, abs=1e-6)
     assert result["residual_rmse_check"] == pytest.approx(0.025**0.5, abs=1e-6)
+    # SD of the lab values themselves: population SD of [1, 2, 3, 4].
+    assert result["y_true_sd"] == pytest.approx(1.25**0.5, abs=1e-6)
+    # y_pred [1.1, 1.9, 3.2, 3.8]: population SD = sqrt(1.125).
+    assert result["y_pred_sd"] == pytest.approx(1.125**0.5, abs=1e-6)
     assert result["y_true_min"] == 1.0
     assert result["y_true_max"] == 4.0
     assert result["y_pred_min"] == 1.1

@@ -21,7 +21,7 @@ export default function DatasetsPage() {
           </span>
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-              Datasets
+              Local Datasets
             </h1>
             <p className="mt-0.5 text-sm text-muted-foreground">
               Curated, cleaned subsets of tag data prepared for modeling.

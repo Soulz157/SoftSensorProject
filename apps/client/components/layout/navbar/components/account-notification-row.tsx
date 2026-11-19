@@ -5,8 +5,8 @@ import { formatDistanceToNow } from 'date-fns'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import {
-  NOTIFICATION_SEVERITY_CLASS,
   NOTIFICATION_SEVERITY_LABEL,
+  notificationDotClass,
 } from '@/lib/notification-severity-style'
 import {
   PLANS_HREF,
@@ -41,26 +41,33 @@ export function AccountNotificationRow({
           href={PLANS_HREF}
           className="flex w-full flex-col items-start gap-1"
         >
-          <span className="flex w-full items-start gap-1.5">
-            {!item.read && (
-              <span
-                className="mt-1.5 size-2 shrink-0 rounded-full bg-primary"
-                aria-label="unread"
-              />
-            )}
-            <span className="min-w-0 flex-1 break-words text-sm font-medium">
-              {userNotificationTitle(item)}
-            </span>
+          <span className="flex w-full items-start gap-2">
+            {/* Same §5 status dot as a model row — the level is a colour,
+                not a word. */}
             <span
+              aria-hidden="true"
               className={cn(
-                'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium',
-                NOTIFICATION_SEVERITY_CLASS[item.severity],
+                'mt-1.5 size-2 shrink-0 rounded-full',
+                notificationDotClass({
+                  severity: item.severity,
+                  toStatus: null,
+                }),
               )}
-            >
+            />
+            <span className="sr-only">
               {NOTIFICATION_SEVERITY_LABEL[item.severity]}
             </span>
+            {!item.read && <span className="sr-only">unread</span>}
+            <span
+              className={cn(
+                'min-w-0 flex-1 break-words text-sm',
+                item.read ? 'font-medium' : 'font-semibold',
+              )}
+            >
+              {userNotificationTitle(item)}
+            </span>
           </span>
-          <span className="w-full text-xs text-muted-foreground">
+          <span className="w-full pl-4 text-xs text-muted-foreground">
             {userNotificationDetail(item)} · {relative}
           </span>
         </Link>

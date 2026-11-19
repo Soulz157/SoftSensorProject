@@ -33,6 +33,7 @@ import { InferenceWindowModule } from './api/v1/inference-window/inference-windo
 import { ModelEvaluationModule } from './api/v1/model-evaluation/model-evaluation.module';
 import { MetricRegistryModule } from './api/v1/metric-registry/metric-registry.module';
 import { NotificationModule } from './api/v1/notification/notification.module';
+import { ActivityModule } from './api/v1/activity/activity.module';
 import { UserNotificationModule } from './api/v1/user-notification/user-notification.module';
 
 @Module({
@@ -84,6 +85,7 @@ import { UserNotificationModule } from './api/v1/user-notification/user-notifica
     ModelEvaluationModule,
     MetricRegistryModule,
     NotificationModule,
+    ActivityModule,
     UserNotificationModule,
     PredictionLogModule,
   ],

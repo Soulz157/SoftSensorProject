@@ -1,3 +1,4 @@
+import { logEntry } from '@/lib/workspace-log';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
@@ -66,10 +67,16 @@ export class NotificationChannelAuthorizedService {
    * their own workspace's notifications). A VIEWER stays out by default —
    * channel rows name recipients and targets — unless an OWNER granted them
    * NOTIFICATIONS_VIEW (user's call, 2026-10-07: the grant is that explicit
-   * opt-in). Every MUTATING route keeps `assertIsOwner`. Same
-   * not-special-casing-ADMIN convention as `assertIsOwner` above.
+   * opt-in). A global ADMIN may READ too (user's call, 2026-11-11: admins
+   * support every workspace, and the Teams URL is never returned anyway).
+   * Every MUTATING route keeps `assertIsOwner`, which still does NOT admit
+   * ADMIN — read-only for them, on purpose.
    */
-  private async assertCanView(workspaceId: string, userId: string) {
+  private async assertCanView(
+    workspaceId: string,
+    user: Pick<Auth.UserPayload, 'id' | 'role'>,
+  ) {
+    const userId = user.id;
     const workspace = await this.prisma.workspace.findUnique({
       where: { id: workspaceId },
       select: { ownerId: true },
@@ -81,7 +88,7 @@ export class NotificationChannelAuthorizedService {
         type: 'ERROR',
       });
     }
-    if (workspace.ownerId === userId) return;
+    if (workspace.ownerId === userId || user.role === 'ADMIN') return;
     const member = await this.prisma.workspaceMember.findUnique({
       where: { workspaceId_userId: { workspaceId, userId } },
       select: { role: true, permissions: true },
@@ -108,9 +115,13 @@ export class NotificationChannelAuthorizedService {
     const known = new Set(found.map((m) => m.id));
     const invalid = focusModelIds.filter((id) => !known.has(id));
     if (invalid.length > 0) {
+      // No ids (meaningless to a user) and no names: an unknown id is a
+      // deleted model, which has none, or another workspace's model, whose
+      // name this caller may not be allowed to see.
+      const n = invalid.length;
       throw new AppException({
         statusCode: 422,
-        message: `focusModelIds includes models that are not in this workspace: ${invalid.join(', ')}`,
+        message: `${n} selected model${n === 1 ? ' is' : 's are'} no longer in this workspace (deleted or moved). Reopen the channel, check Focus models, and save again.`,
         type: 'ERROR',
       });
     }
@@ -158,7 +169,7 @@ export class NotificationChannelAuthorizedService {
   }
 
   async listChannelsService(workspaceId: string, user: Auth.UserPayload) {
-    await this.assertCanView(workspaceId, user.id);
+    await this.assertCanView(workspaceId, user);
     const channels = await this.prisma.notificationChannel.findMany({
       where: { workspaceId },
       orderBy: { createdAt: 'asc' },
@@ -195,23 +206,33 @@ export class NotificationChannelAuthorizedService {
     if (dto.kind === 'EMAIL' && dto.recipientUserIds) {
       await this.assertRecipientsAreMembers(workspaceId, dto.recipientUserIds);
     }
-    const channel = await this.prisma.notificationChannel.create({
-      data: {
+    const channel = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.notificationChannel.create({
+        data: {
+          workspaceId,
+          kind: dto.kind,
+          name: dto.name,
+          encryptedTarget:
+            dto.kind === 'TEAMS_WORKFLOW' && dto.target
+              ? encryptSecret(dto.target)
+              : null,
+          recipientUserIds: dto.recipientUserIds ?? [],
+          enabled: dto.enabled ?? true,
+          minSeverity: dto.minSeverity ?? 'WARNING',
+          events: dto.events ?? DEFAULT_ON_EVENT_KINDS,
+          cooldownMinutes: dto.cooldownMinutes ?? 0,
+          focusModelIds: dto.focusModelIds,
+          createdById: user.id,
+        },
+      });
+      // Name only: never the Teams URL or the recipients.
+      await logEntry(tx, {
         workspaceId,
-        kind: dto.kind,
-        name: dto.name,
-        encryptedTarget:
-          dto.kind === 'TEAMS_WORKFLOW' && dto.target
-            ? encryptSecret(dto.target)
-            : null,
-        recipientUserIds: dto.recipientUserIds ?? [],
-        enabled: dto.enabled ?? true,
-        minSeverity: dto.minSeverity ?? 'WARNING',
-        events: dto.events ?? DEFAULT_ON_EVENT_KINDS,
-        cooldownMinutes: dto.cooldownMinutes ?? 0,
-        focusModelIds: dto.focusModelIds,
-        createdById: user.id,
-      },
+        userId: user.id,
+        action: 'CHANNEL_CREATED',
+        details: { subject: created.name },
+      });
+      return created;
     });
     return {
       statusCode: 201,
@@ -255,21 +276,39 @@ export class NotificationChannelAuthorizedService {
         type: 'ERROR',
       });
     }
-    const updated = await this.prisma.notificationChannel.update({
-      where: { id: channelId },
-      data: {
-        name: dto.name,
-        encryptedTarget:
-          existing.kind === 'TEAMS_WORKFLOW' && dto.target
-            ? encryptSecret(dto.target)
-            : undefined,
-        recipientUserIds: dto.recipientUserIds,
-        enabled: dto.enabled,
-        minSeverity: dto.minSeverity,
-        events: dto.events,
-        cooldownMinutes: dto.cooldownMinutes,
-        focusModelIds: dto.focusModelIds,
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const next = await tx.notificationChannel.update({
+        where: { id: channelId },
+        data: {
+          name: dto.name,
+          encryptedTarget:
+            existing.kind === 'TEAMS_WORKFLOW' && dto.target
+              ? encryptSecret(dto.target)
+              : undefined,
+          recipientUserIds: dto.recipientUserIds,
+          enabled: dto.enabled,
+          minSeverity: dto.minSeverity,
+          events: dto.events,
+          cooldownMinutes: dto.cooldownMinutes,
+          focusModelIds: dto.focusModelIds,
+        },
+      });
+      await logEntry(tx, {
+        workspaceId,
+        userId: user.id,
+        action: 'CHANNEL_UPDATED',
+        details: {
+          subject: next.name,
+          ...(existing.name !== next.name
+            ? {
+                changed: [
+                  { field: 'name', from: existing.name, to: next.name },
+                ],
+              }
+            : {}),
+        },
+      });
+      return next;
     });
     return {
       statusCode: 200,
@@ -287,7 +326,7 @@ export class NotificationChannelAuthorizedService {
     await this.assertIsOwner(workspaceId, user.id);
     const existing = await this.prisma.notificationChannel.findFirst({
       where: { id: channelId, workspaceId },
-      select: { id: true },
+      select: { id: true, name: true },
     });
     if (!existing) {
       throw new AppException({
@@ -296,7 +335,15 @@ export class NotificationChannelAuthorizedService {
         type: 'ERROR',
       });
     }
-    await this.prisma.notificationChannel.delete({ where: { id: channelId } });
+    await this.prisma.$transaction([
+      this.prisma.notificationChannel.delete({ where: { id: channelId } }),
+      logEntry(this.prisma, {
+        workspaceId,
+        userId: user.id,
+        action: 'CHANNEL_DELETED',
+        details: { subject: existing.name },
+      }),
+    ]);
     return {
       statusCode: 200,
       message: 'Notification channel deleted',
@@ -374,7 +421,7 @@ export class NotificationChannelAuthorizedService {
     page: number,
     limit: number,
   ) {
-    await this.assertCanView(workspaceId, user.id);
+    await this.assertCanView(workspaceId, user);
     const channel = await this.prisma.notificationChannel.findFirst({
       where: { id: channelId, workspaceId },
       select: { id: true },

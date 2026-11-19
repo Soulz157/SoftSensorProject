@@ -327,6 +327,9 @@ describe('Phase4ModelSelection (MODEL-FLOW-013)', () => {
       downsampled: false,
       error: null,
       ...overrides,
+      // The SD column reads the predictions' SD; tests that set a residual SD
+      // mean "the SD figure", so it follows unless given explicitly.
+      yPredSd: overrides.yPredSd ?? overrides.residualSd ?? 0.1,
     }
   }
 
@@ -802,7 +805,7 @@ describe('Phase4ModelSelection — the ranked candidate table (MODEL-FLOW-019-T0
     // per selected metric column since it describes the SAME holdout
     // sample each column reads from — `getAllByText` for the shared rate,
     // singular for the one rmse value this fixture set.
-    expect(screen.getByText('0.169')).toBeInTheDocument()
+    expect(screen.getByText('0.1690')).toBeInTheDocument()
     expect(screen.getAllByText('0.0% missing (n=1153)').length).toBeGreaterThan(
       0,
     )
@@ -1072,6 +1075,55 @@ describe('Phase4ModelSelection — advisory acceptance criteria (MODEL-FLOW-019-
     expect(screen.getByText(/Validate R² > Test R²/)).toBeInTheDocument()
   })
 
+  it('judges Test RMSE against the Test SD of the lab values, from the test-split batch', () => {
+    h.predictionsResult.byRunId = new Map([
+      [
+        'run-1',
+        {
+          runId: 'run-1',
+          sourceKey: 'predictions.parquet',
+          rowCount: 100,
+          residualSd: 0.3,
+          yPredSd: 0.3,
+          yTrueSd: 1.2,
+          residualRmseCheck: 0.42,
+          yTrueMin: 0,
+          yTrueMax: 5,
+          yPredMin: 0,
+          yPredMax: 5,
+          points: [],
+          downsampled: false,
+          error: null,
+        },
+      ],
+    ])
+    setup(
+      job({
+        bestRunId: null,
+        candidates: [
+          {
+            ...candidateWithBothSources(),
+            predictionsKey: 'predictions.parquet',
+          },
+        ],
+      }),
+      [
+        {
+          kind: 'comparison',
+          left: { metric: 'rmse', source: 'test-split' },
+          operator: 'lt',
+          right: { metric: 'target-sd', source: 'test-split' },
+        },
+      ],
+    )
+    // The legend names it by what each side measures.
+    expect(
+      screen.getByText(/Test RMSE < Test SD of lab values/),
+    ).toBeInTheDocument()
+    // 0.42 < 1.2 holds on the row: 1 of 1 criteria met.
+    expect(screen.getByText('1/1')).toBeInTheDocument()
+  })
+
   it('marks the Validate R² ≥ 0 floor independently of any comparison (AC33)', () => {
     setup(job({ bestRunId: null, candidates: [candidateWithBothSources()] }), [
       { kind: 'r2-floor' },
@@ -1207,6 +1259,9 @@ describe('Phase4ModelSelection — per-candidate Test/Validate pair (MODEL-FLOW-
       downsampled: false,
       error: null,
       ...overrides,
+      // The SD column reads the predictions' SD; tests that set a residual SD
+      // mean "the SD figure", so it follows unless given explicitly.
+      yPredSd: overrides.yPredSd ?? overrides.residualSd ?? 0.1,
     }
   }
 
@@ -1402,7 +1457,7 @@ describe('Phase4ModelSelection — standalone comparison (MODEL-FLOW-018-T04)', 
       screen.queryByText('Ridge Regression trained'),
     ).not.toBeInTheDocument()
     expect(screen.getByText('Ridge Regression')).toBeInTheDocument()
-    expect(screen.getByText('0.500')).toBeInTheDocument()
+    expect(screen.getByText('0.5000')).toBeInTheDocument()
     // Nothing selected yet, so the lone row still offers Select — a real
     // question about this one run, not "nothing to choose."
     expect(screen.getByText('Select')).toBeInTheDocument()
@@ -1462,8 +1517,8 @@ describe('Phase4ModelSelection — standalone comparison (MODEL-FLOW-018-T04)', 
     // `StandaloneRunRow`'s own correct rendering; neither run has a
     // `predictionsKey` (awaiting scoring), so the estimate is never
     // mistaken for the shipped model's own score.
-    expect(screen.getAllByText('0.400').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('0.600').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('0.4000').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('0.6000').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Est. CV').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Select')).toHaveLength(2)
   })
@@ -1755,11 +1810,11 @@ describe('Phase4ModelSelection — an honest metric column across run kinds (MOD
     // it is named here rather than folded into the same dash count.
     expect(screen.getAllByText('—').length).toBeGreaterThan(0)
     expect(screen.getAllByText('No predictions series').length).toBe(2)
-    expect(screen.getByText('0.600')).toBeInTheDocument()
+    expect(screen.getByText('0.6000')).toBeInTheDocument()
     // The real failure mode a `0` fallback would produce — `'0'` alone can
     // never appear here even from a bug, since the row always formats via
-    // `toFixed(3)`.
-    expect(screen.queryByText('0.000')).not.toBeInTheDocument()
+    // `formatMetric` (4 decimals).
+    expect(screen.queryByText('0.0000')).not.toBeInTheDocument()
   })
 
   it('shows the fold-mean ESTIMATE, labelled distinctly, for an awaiting-scoring CV run not yet selected — no scoring action offered', () => {
@@ -1773,7 +1828,7 @@ describe('Phase4ModelSelection — an honest metric column across run kinds (MOD
     ]
     renderStep(store => setupNoJob(store))
 
-    expect(screen.getAllByText('0.400').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('0.4000').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Est. CV').length).toBeGreaterThan(0)
     expect(
       screen.getByText(
@@ -1850,12 +1905,12 @@ describe('Phase4ModelSelection — an honest metric column across run kinds (MOD
     ]
     renderStep(store => setupNoJob(store))
 
-    expect(screen.getByText('0.350')).toBeInTheDocument()
+    expect(screen.getByText('0.3500')).toBeInTheDocument()
     // The fold mean must not leak through once a real holdout score exists
     // — the Test column reads a plain dash instead of the estimate
     // (MODEL-FLOW-019-T08's own inherited rule, checked structurally in
     // the next test's "renders an em dash" case).
-    expect(screen.queryByText('0.400')).not.toBeInTheDocument()
+    expect(screen.queryByText('0.4000')).not.toBeInTheDocument()
     expect(
       screen.queryByText(/estimate of the configuration/),
     ).not.toBeInTheDocument()
@@ -1877,9 +1932,9 @@ describe('Phase4ModelSelection — an honest metric column across run kinds (MOD
     // Both the Test column (suppressed — the run is scored) and the
     // Holdout column (the figure itself is missing) read a plain dash.
     expect(screen.getAllByText('—').length).toBeGreaterThan(0)
-    expect(screen.getByText('0.600')).toBeInTheDocument()
-    expect(screen.getByText('0.910')).toBeInTheDocument()
-    expect(screen.queryByText('0.400')).not.toBeInTheDocument()
+    expect(screen.getByText('0.6000')).toBeInTheDocument()
+    expect(screen.getByText('0.9100')).toBeInTheDocument()
+    expect(screen.queryByText('0.4000')).not.toBeInTheDocument()
   })
 
   // Advisor-found gap, 2026-09-04, closed by MODEL-FLOW-019-T08 part 4: the
@@ -1901,11 +1956,11 @@ describe('Phase4ModelSelection — an honest metric column across run kinds (MOD
     h.selectionResult.selectedRunId = 'run-cv'
     renderStep(store => setupNoJob(store))
 
-    expect(screen.getByText('0.350')).toBeInTheDocument()
+    expect(screen.getByText('0.3500')).toBeInTheDocument()
     expect(
       screen.queryByText(/estimate of the configuration/),
     ).not.toBeInTheDocument()
-    expect(screen.queryByText('0.400')).not.toBeInTheDocument()
+    expect(screen.queryByText('0.4000')).not.toBeInTheDocument()
   })
 })
 
@@ -1940,12 +1995,15 @@ describe('Phase4ModelSelection — residual SD, tagged with its population (MODE
       downsampled: false,
       error: null,
       ...overrides,
+      // The SD column reads the predictions' SD; tests that set a residual SD
+      // mean "the SD figure", so it follows unless given explicitly.
+      yPredSd: overrides.yPredSd ?? overrides.residualSd ?? 0.1,
     }
   }
 
-  // MODEL-FLOW-019-V11. "PROVE SD'S SOURCE BITES" — a non-CV run beside a
-  // SCORED CV run must show their SD cells in DIFFERENT columns.
-  it('renders a non-CV run’s SD under Test and a SCORED CV run’s SD under Validate', () => {
+  // The SD column is Test-only: the compare page computes no Validate SD, so
+  // a CV run (no test split) has none, and says why.
+  it('renders a non-CV run’s SD under Test, and a CV run’s as "no test split"', () => {
     h.runsResult.runs = [
       trainingRun({ id: 'run-a', predictionsKey: 'predictions.parquet' }),
       trainingRun({
@@ -1956,14 +2014,6 @@ describe('Phase4ModelSelection — residual SD, tagged with its population (MODE
         holdoutMetrics: { rmse: 0.35, r2: 0.91 },
       }),
     ]
-    // MODEL-FLOW-019-T33. The CV run's SD moved from the TEST batch to the
-    // HOLDOUT one, and that is the architecture asserting itself rather than
-    // a fixture convenience: a CV run's holdout series is served under the
-    // `holdout` population (`predictionKeyFor` resolves it to that run's own
-    // `predictionsKey` server-side), so the Validate column reads the holdout
-    // batch for BOTH run kinds. Before T33 one cell was derived and routed to
-    // whichever column its source named, so the test batch happened to feed
-    // both columns; now each column reads the batch it belongs to.
     h.predictionsResult.byRunId = new Map([
       ['run-a', predictionsItem({ runId: 'run-a', residualSd: 0.12 })],
     ])
@@ -1972,19 +2022,15 @@ describe('Phase4ModelSelection — residual SD, tagged with its population (MODE
     ])
     renderStep(store => setupNoJob(store))
 
-    // Two different SD figures, each printed exactly once — proving each
-    // landed in its OWN column rather than both racing for the same cell.
-    expect(screen.getByText('0.120')).toBeInTheDocument()
-    expect(screen.getByText('0.090')).toBeInTheDocument()
+    expect(screen.getByText('0.1200')).toBeInTheDocument()
+    expect(
+      screen.getByText('No test split (cross-validated)'),
+    ).toBeInTheDocument()
+    // The holdout batch's SD is never shown.
+    expect(screen.queryByText('0.0900')).not.toBeInTheDocument()
   })
 
-  /**
-   * MODEL-FLOW-019-T33. The column T10 could not fill. A non-CV run now
-   * carries an SD in BOTH columns — its own test split and its scored
-   * validation holdout — which is what makes the bias readable per
-   * population (RMSE >= SD always, and the gap is exactly the bias).
-   */
-  it('fills BOTH SD columns for one non-CV run, from the two batches already fetched', () => {
+  it('shows only the Test SD for a non-CV run — there is no Validate SD column', () => {
     h.runsResult.runs = [
       trainingRun({
         id: 'run-a',
@@ -2001,8 +2047,11 @@ describe('Phase4ModelSelection — residual SD, tagged with its population (MODE
     ])
     renderStep(store => setupNoJob(store))
 
-    expect(screen.getByText('0.120')).toBeInTheDocument()
-    expect(screen.getByText('0.147')).toBeInTheDocument()
+    expect(screen.getByText('0.1200')).toBeInTheDocument()
+    expect(screen.queryByText('0.1470')).not.toBeInTheDocument()
+    // The SD header spans a single Test column.
+    const sdHeader = screen.getByText('SD').closest('th')
+    expect(sdHeader?.getAttribute('colspan')).toBe('1')
   })
 
   /**
@@ -2010,7 +2059,7 @@ describe('Phase4ModelSelection — residual SD, tagged with its population (MODE
    * DEFINITIONAL absence (a CV run has no test split) looked exactly like a
    * fixable one (this run was never scored). Each column now names its own.
    */
-  it('names why a CV run’s Test SD is absent, rather than showing a bare dash', () => {
+  it('names why a CV run has no SD, rather than showing a bare dash', () => {
     h.runsResult.runs = [
       trainingRun({
         id: 'run-cv',
@@ -2020,20 +2069,16 @@ describe('Phase4ModelSelection — residual SD, tagged with its population (MODE
         holdoutMetrics: { rmse: 0.35, r2: 0.91 },
       }),
     ]
-    h.holdoutPredictionsResult.byRunId = new Map([
-      ['run-cv', predictionsItem({ runId: 'run-cv', residualSd: 0.09 })],
-    ])
     renderStep(store => setupNoJob(store))
 
     expect(
       screen.getByText('No test split (cross-validated)'),
     ).toBeInTheDocument()
-    expect(screen.getByText('0.090')).toBeInTheDocument()
   })
 
   // MODEL-FLOW-019-V12. Three causes, three different strings — never one
   // em dash for all of them.
-  it('reads three different reasons for three different null causes', () => {
+  it('reads different reasons for different null causes', () => {
     h.runsResult.runs = [
       // Awaiting scoring — a CV run with no predictions.parquet by design.
       trainingRun({
@@ -2060,11 +2105,11 @@ describe('Phase4ModelSelection — residual SD, tagged with its population (MODE
     ])
     renderStep(store => setupNoJob(store))
 
-    // "Awaiting scoring" is shared with `HOLDOUT_ABSENCE_TEXT`'s own
-    // 'not-scored-yet' reason — the same string names both this run's
-    // absent holdout r2/rmse/mae AND its absent SD, so `getAllByText`
-    // rather than a uniqueness assumption this fixture doesn't have.
-    expect(screen.getAllByText('Awaiting scoring').length).toBeGreaterThan(0)
+    // A CV run has no test split whatever its scoring state, so its SD
+    // says that rather than "awaiting scoring" (its holdout figures do).
+    expect(
+      screen.getByText('No test split (cross-validated)'),
+    ).toBeInTheDocument()
     expect(screen.getByText('No predictions series')).toBeInTheDocument()
     expect(screen.getByText(/Unreadable — NoSuchKey/)).toBeInTheDocument()
   })

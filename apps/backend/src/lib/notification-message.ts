@@ -1,3 +1,9 @@
+import {
+  TAG_BULLET,
+  inColumns,
+  readTagBlock,
+  writeTagBlock,
+} from './notification-tags';
 import { env } from '@/config/env.config';
 import { redactUrls } from './redact-urls';
 import type { HealthReason, HealthStatus } from './model-health';
@@ -7,7 +13,15 @@ import {
   type EffectiveProdStatus,
 } from './notification-monitoring-status';
 import { formatHealthReason } from './notification-health-reason-label';
-import type { DigestBand, DigestData, DigestRow } from './notification-digest';
+import { statusChangeSentence } from './notification-headline';
+import type { DataSourceNotice } from './data-source-notify';
+import type {
+  DigestBand,
+  DigestData,
+  DigestRow,
+  DigestThresholds,
+} from './notification-digest';
+import type { DailySummaryData, DailyNow } from './notification-daily-summary';
 
 /**
  * MODEL-SERVE-022-T04. ONE message builder, rendered by two channel-specific
@@ -33,6 +47,8 @@ export interface NotificationMessageInput {
    *  guarantee rather than remembering to call redactUrls itself (V02). */
   rawDetailSuffix?: string | null;
   at: Date;
+  tone?: NotificationTone;
+  hint?: string | null;
 }
 
 export interface RenderedMessage {
@@ -47,6 +63,69 @@ export interface RenderedMessage {
    *  carries the plain-text version, so a payload stored before this field
    *  existed (or a channel that cannot draw a table) still renders. */
   digest?: DigestData;
+  /** Present only on a daily summary — rendered as its own table. */
+  daily?: DailySummaryData;
+  /** Single-event cards only: drives the Teams status emoji. Absent on
+   *  payloads stored before it existed (the card then shows no emoji). */
+  tone?: NotificationTone;
+  /** Single-event cards only: "what to do next", when there is one. */
+  hint?: string | null;
+  /** Single-event cards only: the button's label. Absent = "Open model". */
+  actionLabel?: string;
+}
+
+export type NotificationTone = 'critical' | 'warning' | 'good' | 'info';
+
+// ── Teams emoji (option A, 2026-11-11) ─────────────────────────────────────
+// Teams-only presentation: titles, the bell and the plain-text body never
+// carry these, so nothing that parses or stores wording changes.
+
+const TONE_EMOJI: Record<NotificationTone, string> = {
+  critical: '🔴',
+  warning: '🟡',
+  good: '🟢',
+  info: 'ℹ️',
+};
+const STATUS_EMOJI: Record<string, string> = {
+  alert: '🔴',
+  warning: '🟡',
+  frozen: '❄️',
+  normal: '🟢',
+  offline: '⚫',
+};
+const REASON_EMOJI: Record<string, string> = {
+  Drift: '📈',
+  'Residual SD': '📉',
+  'Source down': '🔌',
+  Frozen: '🧊',
+  Stale: '⏳',
+  'No predictions': '🚫',
+  'Bad data': '⚠️',
+};
+const STATUS_LEGEND = '🔴 critical · 🟡 warning · ❄️ frozen · 🟢 normal';
+const KPI_EMOJI: Record<string, string> = {
+  Watched: '📊',
+  Alerted: '🚨',
+  'Still alerting': '🔴',
+  Recovered: '✅',
+  'Reached critical': '🔥',
+};
+
+function withEmoji(emoji: string | undefined, text: string): string {
+  return emoji ? `${emoji} ${text}` : text;
+}
+/** "ALERT" -> "🔴 ALERT"; the word stays for readers who skip colour. */
+function statusText(word: string | null): string {
+  return word === null
+    ? '—'
+    : withEmoji(STATUS_EMOJI[word], word.toUpperCase());
+}
+function reasonText(reason: string): string {
+  return withEmoji(REASON_EMOJI[reason], reason);
+}
+/** A graded number as its band dot + value ("🔴 24.3"). */
+function bandText(c: { text: string; band: DigestBand | null }): string {
+  return c.band ? `${BAND_DOT[c.band]} ${c.text}` : c.text;
 }
 
 const MONTH_NAMES = [
@@ -100,14 +179,19 @@ export function buildNotificationMessage(
   }
 
   if (input.frozenColumns && input.frozenColumns.length > 0) {
-    const cols = input.frozenColumns
-      .map((f) =>
-        f.flatMinutes !== null
-          ? `${f.column} (flat ${f.flatMinutes}min)`
-          : f.column,
-      )
-      .join(', ');
-    lines.push(`Frozen: ${cols}`);
+    const n = input.frozenColumns.length;
+    // One tag per line: a model can have a dozen frozen inputs, and a comma
+    // sentence of them is exactly what nobody can scan.
+    lines.push(
+      `Frozen: ${writeTagBlock(
+        `${n} tag${n === 1 ? '' : 's'} not moving`,
+        input.frozenColumns.map((f) =>
+          f.flatMinutes !== null
+            ? `${f.column} (flat ${f.flatMinutes}min)`
+            : f.column,
+        ),
+      )}`,
+    );
   }
 
   lines.push(`Timestamp: ${formatTimestamp(input.at)}`);
@@ -117,6 +201,8 @@ export function buildNotificationMessage(
     title: input.title,
     bodyText: lines.join('\n'),
     modelUrl,
+    ...(input.tone ? { tone: input.tone } : {}),
+    ...(input.hint ? { hint: input.hint } : {}),
   };
 }
 
@@ -206,8 +292,92 @@ export function monitoringTransitionDetail(
  * Adaptive Card inside an `attachments` array is the documented, supported
  * body for that trigger.
  */
+/** Tags per Teams row group: three columns read as a table, not a wall. */
+const TAG_COLUMNS = 3;
+
+/** A titled grid of tags for an Adaptive Card: a ColumnSet of three columns,
+ *  one monospace TextBlock per tag (a line break inside one TextBlock is not
+ *  reliable across Teams clients, so each tag is its own block). */
+function teamsTagSection(section: {
+  title: string;
+  tags: string[];
+  note: string | null;
+}): unknown[] {
+  return [
+    {
+      type: 'TextBlock',
+      text: section.title,
+      weight: 'Bolder',
+      size: 'Small',
+      spacing: 'Medium',
+      separator: true,
+    },
+    {
+      type: 'ColumnSet',
+      columns: inColumns(section.tags, TAG_COLUMNS).map((col) => ({
+        type: 'Column',
+        width: 'stretch',
+        items: col.map((tag) => ({
+          type: 'TextBlock',
+          text: tag,
+          fontType: 'Monospace',
+          size: 'Small',
+          wrap: true,
+          spacing: 'None',
+        })),
+      })),
+    },
+    ...(section.note
+      ? [
+          {
+            type: 'TextBlock',
+            text: section.note,
+            wrap: true,
+            isSubtle: true,
+            spacing: 'Small',
+          },
+        ]
+      : []),
+  ];
+}
+
 export function renderTeamsCard(msg: RenderedMessage): unknown {
+  if (msg.daily) return renderTeamsDailyCard(msg, msg.daily);
   if (msg.digest) return renderTeamsDigestCard(msg, msg.digest);
+  const f = parseNotificationBody(msg.bodyText);
+  // A tag list in the Reason or Frozen field is drawn as a grid below the
+  // facts instead of one long comma sentence inside a fact row.
+  const reasonBlock = f.reason ? readTagBlock(f.reason) : null;
+  const frozenBlock = f.frozen ? readTagBlock(f.frozen) : null;
+  const tagSections = [
+    reasonBlock && {
+      title: `🏷️ Tags (${reasonBlock.tags.length})`,
+      tags: reasonBlock.tags,
+      note: reasonBlock.tail,
+    },
+    frozenBlock && {
+      title: `❄️ Frozen tags (${frozenBlock.tags.length})`,
+      tags: frozenBlock.tags,
+      note: frozenBlock.tail,
+    },
+  ].filter((x): x is { title: string; tags: string[]; note: string | null } =>
+    Boolean(x),
+  );
+  const facts = [
+    f.workspace && { title: '🏭 Workspace', value: f.workspace },
+    f.detail && {
+      title: '🔀 What changed',
+      value: f.detail.replace(/ -> /g, ' → '),
+    },
+    reasonBlock
+      ? { title: '📌 Reason', value: reasonBlock.lead }
+      : f.reason && { title: '📌 Reason', value: f.reason },
+    frozenBlock
+      ? { title: '❄️ Frozen', value: frozenBlock.lead }
+      : f.frozen && { title: '❄️ Frozen', value: f.frozen },
+    msg.hint && { title: '👉 Next', value: msg.hint },
+    f.timestamp && { title: '🕒 Time', value: f.timestamp },
+  ].filter((x): x is { title: string; value: string } => Boolean(x));
   return {
     type: 'message',
     attachments: [
@@ -217,24 +387,27 @@ export function renderTeamsCard(msg: RenderedMessage): unknown {
           $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
           type: 'AdaptiveCard',
           version: '1.4',
+          // Teams draws cards at a narrow fixed width by default, which
+          // wraps every table cell; Full uses the whole chat column.
+          msteams: { width: 'Full' },
           body: [
             {
               type: 'TextBlock',
-              text: msg.title,
+              text: withEmoji(msg.tone && TONE_EMOJI[msg.tone], msg.title),
               weight: 'Bolder',
               size: 'Medium',
               wrap: true,
             },
-            {
-              type: 'TextBlock',
-              text: msg.bodyText,
-              wrap: true,
-            },
+            // An older or unlabelled body falls back to its plain text.
+            facts.length > 0
+              ? { type: 'FactSet', facts }
+              : { type: 'TextBlock', text: msg.bodyText, wrap: true },
+            ...tagSections.flatMap(teamsTagSection),
           ],
           actions: [
             {
               type: 'Action.OpenUrl',
-              title: 'Open model',
+              title: msg.actionLabel ?? 'Open model',
               url: msg.modelUrl,
             },
           ],
@@ -254,20 +427,69 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** A run of tag lines as a 3-column table (inline styles: e-mail clients strip
+ *  <style>). Table cells, not CSS columns, which Outlook ignores. */
+function tagTableHtml(tags: string[]): string {
+  const cols = inColumns(tags, TAG_COLUMNS);
+  const rows = Math.max(...cols.map((c) => c.length));
+  const cell = (tag: string | undefined) =>
+    `<td style="padding:2px 18px 2px 0;font-family:Consolas,Menlo,monospace;font-size:13px;vertical-align:top">${
+      tag ? escapeHtml(tag) : ''
+    }</td>`;
+  const body = Array.from(
+    { length: rows },
+    (_, r) => `<tr>${cols.map((c) => cell(c[r])).join('')}</tr>`,
+  ).join('');
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 8px 12px;border-collapse:collapse">${body}</table>`;
+}
+
+/** The plain-text body as HTML: lines as before, but each run of "• tag"
+ *  lines becomes a table so a long tag list is a grid, not a column of 21. */
+function renderBodyHtml(bodyText: string): string {
+  const out: string[] = [];
+  let tags: string[] = [];
+  let text: string[] = [];
+  const flushText = () => {
+    if (text.length > 0) out.push(`<p>${text.join('<br/>')}</p>`);
+    text = [];
+  };
+  const flushTags = () => {
+    if (tags.length > 0) out.push(tagTableHtml(tags));
+    tags = [];
+  };
+  for (const line of bodyText.split('\n')) {
+    if (line.startsWith(TAG_BULLET)) {
+      flushText();
+      tags.push(line.slice(TAG_BULLET.length).trim());
+    } else {
+      flushTags();
+      text.push(escapeHtml(line));
+    }
+  }
+  flushTags();
+  flushText();
+  return out.join('');
+}
+
 export function renderEmail(msg: RenderedMessage): {
   html: string;
   text: string;
 } {
+  if (msg.daily) {
+    return {
+      text: msg.bodyText,
+      html: renderDailyHtml(msg.title, msg.daily),
+    };
+  }
   if (msg.digest) {
     return {
       text: msg.bodyText,
       html: renderDigestHtml(msg.title, msg.digest),
     };
   }
-  const htmlBody = escapeHtml(msg.bodyText).replace(/\n/g, '<br/>');
   return {
     text: msg.bodyText,
-    html: `<p><strong>${escapeHtml(msg.title)}</strong></p><p>${htmlBody}</p>`,
+    html: `<p><strong>${escapeHtml(msg.title)}</strong></p>${renderBodyHtml(msg.bodyText)}`,
   };
 }
 
@@ -401,7 +623,7 @@ function cellText(c: DigestCell): string {
   return c.band ? `${c.text} ${BAND_LABEL[c.band]}` : c.text;
 }
 
-function legendLines(d: DigestData): string[] {
+function legendLines(d: { legend: DigestThresholds }): string[] {
   const l = d.legend;
   return [
     'Band legend (green OK / yellow WARN / red CRIT):',
@@ -427,9 +649,58 @@ function changeLines(d: DigestData): string[] {
   if (d.changes.length === 0) return [];
   return [
     `Changed this check: ${d.changes
-      .map((c) => `${c.model} ${c.from ?? 'new'} -> ${c.to}`)
+      .map((c) => statusChangeSentence(c.model, c.from, c.to))
       .join(' · ')}`,
   ];
+}
+
+/**
+ * A data source going down / coming back. Carries only what the reader
+ * already knows — the source's NAME, the workspace, a fixed sentence — never
+ * its host, login or the connector's error text, which can echo a connection
+ * string. The name is user-typed, so it still goes through `redactUrls`.
+ */
+export function buildDataSourceMessage(input: {
+  notice: DataSourceNotice;
+  sourceName: string;
+  workspaceName: string;
+  health: 'CONNECTION_FAILED' | 'FETCH_FAILED' | 'CONNECTED';
+  /** Deployed models that cannot read from it (FETCH_FAILED). */
+  fetchFailingModels: number;
+  at: Date;
+}): RenderedMessage {
+  const name = redactUrls(input.sourceName);
+  const modelUrl = `${env.CLIENT_APP_URL}/data-sources`;
+  const down = input.notice === 'DOWN';
+
+  let detail: string;
+  if (!down) {
+    detail = 'Connecting again; data is flowing.';
+  } else if (input.health === 'FETCH_FAILED') {
+    const n = input.fetchFailingModels;
+    detail = `Connects, but ${n} deployed model${n === 1 ? '' : 's'} cannot read data from it.`;
+  } else {
+    detail = 'Cannot connect to the data source.';
+  }
+
+  const lines = [
+    `Workspace: ${redactUrls(input.workspaceName)}`,
+    `Detail: ${detail}`,
+    `Timestamp: ${formatTimestamp(input.at)}`,
+    modelUrl,
+  ];
+  return {
+    title: down
+      ? `SoftSensor — data source "${name}" is not delivering data`
+      : `SoftSensor — data source "${name}" is back online`,
+    bodyText: lines.join('\n'),
+    modelUrl,
+    tone: down ? 'critical' : 'good',
+    hint: down
+      ? 'Check the data source in Data Sources; plant statuses are unreliable until it is back.'
+      : null,
+    actionLabel: 'Open data sources',
+  };
 }
 
 export function buildDigestMessage(input: {
@@ -473,14 +744,24 @@ export function buildDigestMessage(input: {
   return { title, bodyText: lines.join('\n'), modelUrl, digest: d };
 }
 
+/** Teams table header cell: bold, accent-coloured text on the shaded
+ *  `emphasis` band the header ColumnSet sets. */
+const HEADER_CELL = { weight: 'Bolder', color: 'Accent' } as const;
+
 function renderTeamsDigestCard(msg: RenderedMessage, d: DigestData): unknown {
-  const col = (text: string, opts: Record<string, unknown> = {}) => ({
+  // Relative weights: the model name gets the most room.
+  const col = (
+    text: string,
+    opts: Record<string, unknown> = {},
+    width: number = 2,
+  ) => ({
     type: 'Column',
-    width: 'stretch',
+    width,
     items: [{ type: 'TextBlock', text, wrap: true, size: 'Small', ...opts }],
   });
   const header = {
     type: 'ColumnSet',
+    style: 'emphasis',
     columns: [
       ...[
         'Model',
@@ -490,13 +771,13 @@ function renderTeamsDigestCard(msg: RenderedMessage, d: DigestData): unknown {
         'Worst input',
         'OoR %',
         'SD ratio',
-      ].map((h) => col(h, { weight: 'Bolder' })),
+      ].map((h, i) => col(h, HEADER_CELL, i === 0 ? 4 : 2)),
     ],
   };
   const rows = d.rows.map((r) => {
     const cells = digestCells(r);
     const bandCol = (c: DigestCell) =>
-      col(cellText(c), c.band ? { color: BAND_TEAMS_COLOR[c.band] } : {});
+      col(bandText(c), c.band ? { color: BAND_TEAMS_COLOR[c.band] } : {});
     const sdBand =
       r.warnSd !== null && r.criticalSd !== null
         ? ` (${r.warnSd.toFixed(1)}/${r.criticalSd.toFixed(1)})`
@@ -505,14 +786,14 @@ function renderTeamsDigestCard(msg: RenderedMessage, d: DigestData): unknown {
       type: 'ColumnSet',
       separator: true,
       columns: [
-        col(r.model),
-        col(cells[1].text),
+        col(r.model, {}, 4),
+        col(statusText(r.status)),
         col(cells[2].text),
-        col(cells[3].text),
+        col(reasonText(cells[3].text)),
         col(cells[4].text),
         bandCol(cells[5]),
         col(
-          `${cellText(cells[6])}${sdBand}`,
+          `${bandText(cells[6])}${sdBand}`,
           cells[6].band ? { color: BAND_TEAMS_COLOR[cells[6].band] } : {},
         ),
       ],
@@ -555,6 +836,7 @@ function renderTeamsDigestCard(msg: RenderedMessage, d: DigestData): unknown {
         ];
   const footer = [
     ...changeLines(d),
+    ...(d.rows.length > 0 ? [STATUS_LEGEND] : []),
     ...legendLines(d),
     `Timestamp: ${
       msg.bodyText
@@ -579,10 +861,13 @@ function renderTeamsDigestCard(msg: RenderedMessage, d: DigestData): unknown {
           $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
           type: 'AdaptiveCard',
           version: '1.4',
+          // Teams draws cards at a narrow fixed width by default, which
+          // wraps every table cell; Full uses the whole chat column.
+          msteams: { width: 'Full' },
           body: [
             {
               type: 'TextBlock',
-              text: msg.title,
+              text: withEmoji(d.rows.length > 0 ? '🚨' : '✅', msg.title),
               weight: 'Bolder',
               size: 'Medium',
               wrap: true,
@@ -591,7 +876,7 @@ function renderTeamsDigestCard(msg: RenderedMessage, d: DigestData): unknown {
               ? [
                   {
                     type: 'TextBlock',
-                    text: longestLine(d),
+                    text: `⏱️ ${longestLine(d)}`,
                     wrap: true,
                     weight: 'Bolder',
                     color: 'Attention',
@@ -615,7 +900,7 @@ function renderTeamsDigestCard(msg: RenderedMessage, d: DigestData): unknown {
   };
 }
 
-function openButton(r: DigestRow): string {
+function openButton(r: Pick<DigestRow, 'modelId' | 'model'>): string {
   return `<a href="${escapeHtml(digestModelUrl(r.modelId))}" style="display:inline-block;padding:4px 12px;border-radius:6px;background:#18181b;color:#ffffff;font-size:12px;text-decoration:none">Open ${escapeHtml(r.model)}</a>`;
 }
 
@@ -655,4 +940,301 @@ function renderDigestHtml(title: string, d: DigestData): string {
     ? `<p style="color:#b91c1c;font-weight:600;margin:4px 0">${escapeHtml(longest)}</p>`
     : '';
   return `<p><strong>${escapeHtml(title)}</strong></p>${longestHtml}${table}${models}<p style="color:#52525b;font-size:12px">${legend}</p>${changes}`;
+}
+
+// ── Daily summary (Layer 1) ────────────────────────────────────────────────
+
+function dailyHeadline(d: DailySummaryData): string {
+  const k = d.kpi;
+  if (k.alerted === 0) {
+    return `${d.workspaceName}: all ${k.watched} models normal in the last 24h`;
+  }
+  return `${d.workspaceName}: ${k.alerted} of ${k.watched} models alerted in the last 24h`;
+}
+
+/** "Watched 12 · Alerted 3 · Still alerting 1 · Recovered 2 · Reached critical 1". */
+function dailyKpiFacts(
+  d: DailySummaryData,
+): { title: string; value: string }[] {
+  const k = d.kpi;
+  return [
+    { title: 'Watched', value: String(k.watched) },
+    { title: 'Alerted', value: String(k.alerted) },
+    { title: 'Still alerting', value: String(k.stillOpen) },
+    { title: 'Recovered', value: String(k.recovered) },
+    { title: 'Reached critical', value: String(k.reachedCritical) },
+  ];
+}
+
+const NOW_TEAMS_COLOR: Record<string, string> = {
+  alert: 'Attention',
+  warning: 'Warning',
+  frozen: 'Warning',
+  normal: 'Good',
+};
+const NOW_HEX: Record<string, string> = {
+  alert: '#b91c1c',
+  warning: '#b45309',
+  frozen: '#b45309',
+  normal: '#15803d',
+};
+
+function nowText(now: DailyNow): string {
+  return now === null ? '—' : now.toUpperCase();
+}
+
+const DAILY_HEADERS = [
+  'Model',
+  'Worst',
+  'Alerts',
+  'Now',
+  'Reason',
+  'Worst input',
+  'OoR %',
+  'SD ratio',
+  'Last alert',
+];
+
+/** Column indexes of DAILY_HEADERS the Teams card shows. */
+const TEAMS_DAILY_COLUMNS = [0, 1, 2, 3, 4, 6, 7];
+/** Relative Teams column widths, by DAILY_HEADERS index. */
+const DAILY_COLUMN_WEIGHT = [4, 2, 2, 2, 3, 2, 2, 2, 3];
+
+/** One daily row as display cells — shared by text, Teams and e-mail. */
+function dailyCells(r: DailySummaryData['rows'][number]): DigestCell[] {
+  return [
+    { text: r.model, band: null },
+    { text: r.worst.toUpperCase(), band: null },
+    { text: String(r.alerts), band: null },
+    { text: nowText(r.now), band: null },
+    { text: r.reason, band: null },
+    { text: r.worstInput ?? '—', band: null },
+    { text: fmtNum(r.outOfRangePct, 1), band: r.outOfRangeBand },
+    { text: fmtNum(r.sdRatio, 1, 'x'), band: r.sdBand },
+    { text: formatTimestamp(new Date(r.lastAlertAt)), band: null },
+  ];
+}
+
+function dailyWindowLine(d: DailySummaryData): string {
+  return `Window: ${formatTimestamp(new Date(d.windowStart))} – ${formatTimestamp(new Date(d.windowEnd))}`;
+}
+
+export function buildDailySummaryMessage(input: {
+  daily: DailySummaryData;
+  workspaceId: string;
+}): RenderedMessage {
+  const d = input.daily;
+  const title = `SoftSensor daily summary — ${dailyHeadline(d)}`;
+  const modelUrl = `${env.CLIENT_APP_URL}/workspaces/${input.workspaceId}`;
+  const lines: string[] = [
+    dailyHeadline(d),
+    dailyKpiFacts(d)
+      .map((f) => `${f.title} ${f.value}`)
+      .join(' · '),
+  ];
+  if (d.rows.length > 0) {
+    const table = [
+      DAILY_HEADERS,
+      ...d.rows.map((r) => dailyCells(r).map(cellText)),
+    ];
+    const widths = DAILY_HEADERS.map((_, i) =>
+      Math.max(...table.map((row) => row[i].length)),
+    );
+    const fmt = (row: string[]) =>
+      `| ${row.map((c, i) => c.padEnd(widths[i])).join(' | ')} |`;
+    lines.push('', fmt(table[0]));
+    lines.push(`|${widths.map((w) => '-'.repeat(w + 2)).join('|')}|`);
+    for (const row of table.slice(1)) lines.push(fmt(row));
+    lines.push('', 'Models:');
+    for (const r of d.rows) {
+      lines.push(`  Open ${r.model}: ${digestModelUrl(r.modelId)}`);
+    }
+    lines.push('', ...legendLines(d));
+  }
+  lines.push('', dailyWindowLine(d), modelUrl);
+  return { title, bodyText: lines.join('\n'), modelUrl, daily: d };
+}
+
+function renderTeamsDailyCard(
+  msg: RenderedMessage,
+  d: DailySummaryData,
+): unknown {
+  // Relative weights: the model name gets the most room.
+  const col = (
+    text: string,
+    opts: Record<string, unknown> = {},
+    width: number = 2,
+  ) => ({
+    type: 'Column',
+    width,
+    items: [{ type: 'TextBlock', text, wrap: true, size: 'Small', ...opts }],
+  });
+  // Teams cards are narrow: drop "Worst input" and "Last alert" (the e-mail
+  // and text tables keep all nine).
+  const keep = (_: unknown, i: number) => TEAMS_DAILY_COLUMNS.includes(i);
+  const header = {
+    type: 'ColumnSet',
+    style: 'emphasis',
+    columns: DAILY_HEADERS.map((h, i) =>
+      col(h, HEADER_CELL, DAILY_COLUMN_WEIGHT[i]),
+    ).filter(keep),
+  };
+  const rows = d.rows.map((r) => {
+    const cells = dailyCells(r);
+    return {
+      type: 'ColumnSet',
+      separator: true,
+      columns: cells.filter(keep).map((c) => {
+        const i = cells.indexOf(c);
+        const w = DAILY_COLUMN_WEIGHT[i];
+        if (i === 1) return col(statusText(r.worst), {}, w);
+        if (i === 3) {
+          return col(
+            statusText(r.now),
+            r.now && NOW_TEAMS_COLOR[r.now]
+              ? { color: NOW_TEAMS_COLOR[r.now], weight: 'Bolder' }
+              : {},
+            w,
+          );
+        }
+        if (i === 4) return col(reasonText(c.text), {}, w);
+        return col(
+          bandText(c),
+          c.band ? { color: BAND_TEAMS_COLOR[c.band] } : {},
+          w,
+        );
+      }),
+    };
+  });
+  // One block per model, each with its OWN ActionSet — the digest card's
+  // pattern. A single ActionSet would push buttons past Teams' visible-action
+  // limit into an overflow menu.
+  const buttons =
+    d.rows.length === 0
+      ? []
+      : [
+          {
+            type: 'TextBlock',
+            text: 'Models',
+            weight: 'Bolder',
+            spacing: 'Medium',
+            wrap: true,
+          },
+          ...d.rows.map((r) => ({
+            type: 'Container',
+            spacing: 'Small',
+            items: [
+              {
+                type: 'TextBlock',
+                text: `${withEmoji(r.now ? STATUS_EMOJI[r.now] : undefined, r.model)} — worst ${statusText(r.worst)}, now ${statusText(r.now)} · ${r.alerts} alert${r.alerts === 1 ? '' : 's'} · 🕒 last ${formatTimestamp(new Date(r.lastAlertAt))}`,
+                wrap: true,
+                size: 'Small',
+              },
+              {
+                type: 'ActionSet',
+                actions: [
+                  {
+                    type: 'Action.OpenUrl',
+                    title: `Open ${r.model}`,
+                    url: digestModelUrl(r.modelId),
+                  },
+                ],
+              },
+            ],
+          })),
+        ];
+  const footer = [
+    ...(d.rows.length > 0 ? [STATUS_LEGEND, ...legendLines(d)] : []),
+    dailyWindowLine(d),
+  ].map((text) => ({
+    type: 'TextBlock',
+    text,
+    wrap: true,
+    size: 'Small',
+    isSubtle: true,
+  }));
+
+  return {
+    type: 'message',
+    attachments: [
+      {
+        contentType: 'application/vnd.microsoft.card.adaptive',
+        content: {
+          $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+          type: 'AdaptiveCard',
+          version: '1.4',
+          // Teams draws cards at a narrow fixed width by default, which
+          // wraps every table cell; Full uses the whole chat column.
+          msteams: { width: 'Full' },
+          body: [
+            {
+              type: 'TextBlock',
+              text: withEmoji(d.kpi.alerted > 0 ? '🚨' : '✅', msg.title),
+              weight: 'Bolder',
+              size: 'Medium',
+              wrap: true,
+            },
+            {
+              type: 'FactSet',
+              facts: dailyKpiFacts(d).map((f) => ({
+                ...f,
+                title: withEmoji(KPI_EMOJI[f.title], f.title),
+              })),
+            },
+            ...(d.rows.length > 0 ? [header, ...rows] : []),
+            ...buttons,
+            ...footer,
+          ],
+          actions: [
+            {
+              type: 'Action.OpenUrl',
+              title: 'Open workspace',
+              url: msg.modelUrl,
+            },
+          ],
+        },
+      },
+    ],
+  };
+}
+
+function renderDailyHtml(title: string, d: DailySummaryData): string {
+  const th =
+    'style="text-align:left;padding:4px 8px;border-bottom:1px solid #d4d4d8;font-size:12px"';
+  const td =
+    'style="padding:4px 8px;border-bottom:1px solid #f4f4f5;font-size:13px"';
+  const kpis = dailyKpiFacts(d)
+    .map(
+      (f) =>
+        `<td style="padding:6px 14px 6px 0"><div style="font-size:20px;font-weight:700">${escapeHtml(f.value)}</div><div style="font-size:12px;color:#52525b">${escapeHtml(f.title)}</div></td>`,
+    )
+    .join('');
+  const cell = (c: DigestCell, i: number, now: DailyNow): string => {
+    const text = escapeHtml(c.text);
+    if (i === 3 && now && NOW_HEX[now]) {
+      return `<td ${td}><span style="color:${NOW_HEX[now]};font-weight:600">${text}</span></td>`;
+    }
+    if (!c.band) return `<td ${td}>${text}</td>`;
+    return `<td ${td}><span style="color:${BAND_HEX[c.band]};font-weight:600">${BAND_DOT[c.band]} ${text} ${BAND_LABEL[c.band]}</span></td>`;
+  };
+  const table =
+    d.rows.length === 0
+      ? ''
+      : `<table style="border-collapse:collapse;margin:8px 0"><thead><tr>${DAILY_HEADERS.map((h) => `<th ${th}>${escapeHtml(h)}</th>`).join('')}<th ${th}></th></tr></thead><tbody>${d.rows
+          .map(
+            (r) =>
+              `<tr>${dailyCells(r)
+                .map((c, i) => cell(c, i, r.now))
+                .join(
+                  '',
+                )}<td ${td}>${openButton({ modelId: r.modelId, model: r.model })}</td></tr>`,
+          )
+          .join('')}</tbody></table>`;
+  const legend =
+    d.rows.length === 0
+      ? ''
+      : `<p style="color:#52525b;font-size:12px">${legendLines(d)
+          .map((l) => escapeHtml(l))
+          .join('<br/>')}</p>`;
+  return `<p><strong>${escapeHtml(title)}</strong></p><table style="border-collapse:collapse"><tr>${kpis}</tr></table>${table}${legend}<p style="color:#52525b;font-size:12px">${escapeHtml(dailyWindowLine(d))}</p>`;
 }

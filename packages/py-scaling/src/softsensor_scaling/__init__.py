@@ -12,7 +12,7 @@ This package has NO project-specific import (no `config`, no `intergrations`,
 no `services`) — only `numpy`/`pandas` — precisely so `apps/serving` can
 depend on it without pulling in `apps/python`'s PI/MinIO/DB-credentialed
 import chain (`intergrations.object_store` imports `config.settings`, which
-requires `SYS_USER`/`SYS_PASS`/`PI_NAME` at import time).
+requires `SYS_USER`/`SYS_PASS` at import time).
 
 `apps/python` re-exports these same names from their original locations
 (`object_store.STATUS_GOOD`, `feature_service.to_model_ready`, ...) so every

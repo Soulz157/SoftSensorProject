@@ -80,6 +80,8 @@ function buildPrisma(overrides: Record<string, unknown> = {}) {
         ),
     },
     datasetDraft: { update: jest.fn().mockResolvedValue(DRAFT) },
+    // The workspace log is written inside this transaction.
+    workspaceLog: { create: jest.fn() },
     dataset: {
       create: jest
         .fn()

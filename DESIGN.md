@@ -147,6 +147,7 @@ These four colors are semantic infrastructure. They communicate operating state 
 - **Warning Amber** (`#f59e0b`): Warning condition, degraded performance.
 - **Offline Gray** (`#71717a`): Device unreachable, disconnected.
 - **Normal Green** (`#10b981`): Healthy operating state.
+- **Data Purple** (`#a855f7`, Tailwind purple-500): Anything wrong with the data itself — frozen or bad readings, failed joins, a data source that can't be reached or read (so the operating state above can't be trusted). Its own axis, not a fifth equipment status: on the Overview map it overrides the plant's red/green, with the DatabaseZap icon and the words "Data issue". Purple is for data only: "Silenced" (shelved / maintenance) is sky blue with BellOff.
 
 **The Signal Rule.** Signal Blue is used on ≤15% of any given screen. Its rarity is how it communicates activity — if Signal Blue covers half the screen, it stops being a signal and becomes noise.
 
@@ -229,7 +230,7 @@ Status dots and badges are core SoftSensor primitives — they appear in the sid
 
 - **Status dot:** 0.5rem circle, no label. Dense lists where space is at a premium.
 - **Status badge:** Dot + short capitalized label (`Alarm`, `Warning`, `Offline`, `Normal`). Tables and detail panels. Color AND label always — never color alone.
-- **Color map:** alarm → `bg-red-500`, warning → `bg-amber-500`, offline → `bg-zinc-500`, normal → `bg-emerald-500`.
+- **Color map:** alarm → `bg-red-500`, warning → `bg-amber-500`, offline → `bg-zinc-500`, normal → `bg-green-500` (word `text-green-700 dark:text-green-400`; see DESIGN_SYSTEM §5).
 - **Alarm pulse:** Active alarm dots use an animated ring (`ring-2 ring-red-500/40 animate-pulse`). Must degrade to a static ring under `prefers-reduced-motion: reduce`.
 
 ### Badges / Tags

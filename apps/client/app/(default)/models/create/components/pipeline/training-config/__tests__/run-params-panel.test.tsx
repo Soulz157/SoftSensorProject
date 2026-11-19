@@ -250,7 +250,7 @@ describe('RunParamsPanel (MODEL-FLOW-012)', () => {
   it('shows RMSE only for a SUCCEEDED run with recorded metrics', () => {
     renderPanel([run()])
     expect(screen.getByText('rmse')).toBeInTheDocument()
-    expect(screen.getByText('1.23')).toBeInTheDocument()
+    expect(screen.getByText('1.2340')).toBeInTheDocument()
   })
 
   it('labels a hyperparameter build_model does not read for that algorithm as "unused"', () => {

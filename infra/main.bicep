@@ -73,7 +73,6 @@ param smtpPort string = '25'
 param smtpUser string = ''
 param smtpFrom string
 param piSysUser string
-param piName string
 param piApiServer string
 param teamsAllowedCallerIps array = []
 @description('Entra object id of a developer allowed to read/write blobs. Leave empty outside dev.')
@@ -466,7 +465,6 @@ module python 'modules/containerapp.bicep' = if (deployApps) {
       { name: 'PORT', value: '8000' }
       { name: 'SYS_USER', value: piSysUser }
       { name: 'SYS_PASS', secretRef: 'pi-sys-pass' }
-      { name: 'PI_NAME', value: piName }
       { name: 'PI_API_SERVER', value: piApiServer }
       { name: 'STORAGE_BACKEND', value: 'azure' }
       { name: 'AZURE_STORAGE_ACCOUNT_URL', value: storage.outputs.blobEndpoint }

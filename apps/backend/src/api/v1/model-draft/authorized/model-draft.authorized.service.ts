@@ -1,7 +1,9 @@
+import { logEntry } from '@/lib/workspace-log';
 import { Injectable } from '@nestjs/common';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
 import { assertWorkspaceCapacity } from '@/lib/workspace-limits';
+import { noteIfAtLimit } from '@/lib/activity';
 import { getRunManifest } from '@/lib/python-preprocess-client';
 import { buildModelVersionData } from '@/lib/model-version-from-run';
 import { ModelConfigSchema } from '@/api/v1/model/authorized/dto/model.authorized.dto';
@@ -658,6 +660,14 @@ export class ModelDraftAuthorizedService {
           where: { id: draftId },
           data: { status: 'SAVED', savedModelId: created.id },
         });
+        // The workspace log, in the Save Model transaction: the model exists
+        // only if the row saying who saved it does. Not a new commit point.
+        await logEntry(tx, {
+          workspaceId: draft.workspaceId,
+          userId: user.id,
+          action: 'MODEL_ADDED',
+          details: { subject: created.name },
+        });
 
         // MODEL-SERVE-001-T03. Save Model creates version 1 in STAGING,
         // never PRODUCTION — saving is not deploying (CLAUDE.md §8/§13). In
@@ -691,6 +701,10 @@ export class ModelDraftAuthorizedService {
 
         return { model: created, version };
       });
+
+      // AFTER Save has committed, outside its transaction: the persistence
+      // boundary stays exactly as it was. Never throws.
+      await noteIfAtLimit(this.prisma, draft.workspaceId, 'models', user.id);
 
       return {
         statusCode: 201,

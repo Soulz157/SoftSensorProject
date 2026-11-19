@@ -1,4 +1,5 @@
 import { fetchClient } from '@/lib/fetcher'
+import type { DataSourceHealthRow } from '@/lib/data-source-health'
 import type {
   SavedDataSource,
   DataSourceConfig,
@@ -97,9 +98,75 @@ export interface AdHocSourceInput {
   config?: DataSourceConfig
 }
 
+/** One model that depends on a tag. */
+export interface ImpactModelRef {
+  id: string
+  name: string
+  workspaceName: string
+}
+
+export interface ImpactTag {
+  tag: string
+  /** Fetch this tag every window: a failure hits them now. */
+  running: ImpactModelRef[]
+  /** Trained from this source but not running from it: hit at deploy/retrain. */
+  trainedOn: ImpactModelRef[]
+  /** Models in workspaces the viewer is not in: counted, never named. */
+  hiddenRunning: number
+  hiddenTrainedOn: number
+  /** Running models whose own monitoring reports this tag frozen now. */
+  frozenIn: ImpactModelRef[]
+}
+
+export interface DataSourceImpact {
+  source: { id: string; name: string; type: string }
+  tags: ImpactTag[]
+  runningWithoutTags: ImpactModelRef[]
+  hiddenRunningWithoutTags: number
+  totals: { tags: number; runningModels: number; trainedOnModels: number }
+}
+
+export type PiTagStatus = 'Good' | 'Questionable' | 'Bad' | 'UNKNOWN'
+
+export interface TagCheck {
+  tag: string
+  status: PiTagStatus
+  reason?: string
+  value: number | string | null
+  timestamp: string | null
+  /** Good by PI's flag but not updated for several intervals. */
+  stale: boolean
+}
+
+export interface DataSourceCheck {
+  checkedAt: string
+  staleAfterMinutes: number
+  /** More tags than one check reads: only the most exposed were checked. */
+  truncated: boolean
+  tags: TagCheck[]
+}
+
 export const dataSourceService = {
   list: (): Promise<ApiResponse<SavedDataSource[]>> =>
     fetchClient('/api/v1/authorized/data-source', { method: 'GET' }),
+
+  /** Connection health of the sources shared with the user's workspaces. */
+  health: (): Promise<ApiResponse<DataSourceHealthRow[]>> =>
+    fetchClient('/api/v1/authorized/data-source/health', { method: 'GET' }),
+
+  /** The source's tags and the models that depend on each. */
+  impact: (id: string): Promise<ApiResponse<DataSourceImpact>> =>
+    fetchClient(
+      `/api/v1/authorized/data-source/${encodeURIComponent(id)}/impact`,
+      { method: 'GET' },
+    ),
+
+  /** Read PI's current quality and time for the source's tags, now. */
+  checkImpact: (id: string): Promise<ApiResponse<DataSourceCheck>> =>
+    fetchClient(
+      `/api/v1/authorized/data-source/${encodeURIComponent(id)}/impact/check`,
+      { method: 'POST' },
+    ),
 
   create: (
     body: CreateDataSourceInput,
@@ -108,6 +175,45 @@ export const dataSourceService = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  /**
+   * Create a CSV source from a file. Multipart, and the text fields go BEFORE
+   * the file: the server only sees the fields that arrive ahead of it.
+   */
+  createCsv: (input: {
+    name: string
+    workspaceId: string | null
+    timestampColumn?: string
+    file: File
+  }): Promise<ApiResponse<SavedDataSource>> => {
+    const form = new FormData()
+    form.append('name', input.name)
+    if (input.workspaceId) form.append('workspaceId', input.workspaceId)
+    if (input.timestampColumn) {
+      form.append('timestampColumn', input.timestampColumn)
+    }
+    form.append('file', input.file)
+    return fetchClient('/api/v1/authorized/data-source/csv', {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  /** Replace a CSV source's file (also gives an old file-less one its first). */
+  replaceCsv: (
+    id: string,
+    input: { timestampColumn?: string; file: File },
+  ): Promise<ApiResponse<SavedDataSource>> => {
+    const form = new FormData()
+    if (input.timestampColumn) {
+      form.append('timestampColumn', input.timestampColumn)
+    }
+    form.append('file', input.file)
+    return fetchClient(
+      `/api/v1/authorized/data-source/${encodeURIComponent(id)}/csv`,
+      { method: 'PUT', body: form },
+    )
+  },
 
   update: (
     id: string,

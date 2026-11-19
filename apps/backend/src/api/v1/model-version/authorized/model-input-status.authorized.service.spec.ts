@@ -76,6 +76,7 @@ type StatusData = {
     value?: number | string | null;
   }>;
   unavailableReason: string | null;
+  sourceId?: string;
 };
 
 beforeEach(() => {
@@ -231,6 +232,9 @@ describe('ModelInputStatusAuthorizedService.getInputStatusService', () => {
     expect(result.statusCode).toBe(200);
     expect(data.unavailableReason).toMatch(/PI Web API error/);
     expect(data.features).toEqual([]);
+    // The source is known even though PI is not answering: the tab can still
+    // offer its tags and models — most needed when the source is failing.
+    expect(data.sourceId).toBeDefined();
   });
 
   it('refuses to guess a source when there is no schedule and the dataset has several', async () => {
@@ -416,6 +420,36 @@ describe('preflightSourceService — override needs every mapped tag (MODEL-SERV
     );
     expect(res.ok).toBe(false);
     expect(res.reason).toContain('TI-102 → PI_TYPO.PV');
+    // The same content, with the pairs pulled out for the notification.
+    expect(res.reasonParts).toEqual({
+      lead: 'PI returned no current reading for these mapped tags:',
+      tags: ['TI-102 → PI_TYPO.PV'],
+      tail: 'Check the column-to-tag mapping.',
+    });
+  });
+
+  it('PI answering for none of the model’s columns lists every column, one per tag', async () => {
+    // PI is reachable but returns nothing for any feature column.
+    const connect = makeConnect([]);
+    const res = await build(overridePrisma(), connect).preflightSourceService(
+      'm1',
+      ADMIN,
+      'pi-1',
+    );
+    expect(res.ok).toBe(false);
+    // The flat sentence the API error and the toast show is unchanged...
+    expect(res.reason).toBe(
+      'PI is reachable but returned no current reading for any of this ' +
+        "model's 2 feature column(s): TI-101, TI-102.",
+    );
+    // ...and the parts carry the same columns as a list.
+    expect(res.reasonParts).toEqual({
+      lead:
+        'PI is reachable but returned no current reading for any of this ' +
+        "model's 2 feature column(s):",
+      tags: ['TI-101', 'TI-102'],
+      tail: null,
+    });
   });
 
   it('passes when every mapped tag answers', async () => {

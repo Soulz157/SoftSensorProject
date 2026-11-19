@@ -56,7 +56,11 @@ export function FocusModelSelect({
     )
 
   return (
-    <Popover>
+    // `modal`: this select lives inside a Dialog, whose scroll lock only
+    // lets wheel/touch scroll through inside the dialog's DOM. The popover
+    // portals to <body>, so without its own (topmost) lock the list could
+    // only be scrolled by dragging the scrollbar.
+    <Popover modal>
       <PopoverTrigger asChild>
         <Button
           type="button"

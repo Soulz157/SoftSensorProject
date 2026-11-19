@@ -370,6 +370,10 @@ class ModelRunPredictionsResponse(BaseModel):
     #: Residual population SD, computed over the full frame — the number the
     #: Actual-vs-Predicted and Residual charts draw their ±k·SD bands around.
     residual_sd: float
+    #: Population SD of the lab values (y_true) over the full frame.
+    y_true_sd: float
+    #: Population SD of the predictions (y_pred) over the full frame.
+    y_pred_sd: float
     #: Cross-check only. The run's own `metrics.json` (`r2`/`rmse`, already
     #: on the `ModelTrainingRun` row) are the numbers the UI displays; this
     #: is recomputed from `predictions.parquet` so a divergence between the
@@ -426,6 +430,8 @@ class RunPredictionsBatchItem(BaseModel):
     source_key: str
     row_count: int | None = None
     residual_sd: float | None = None
+    y_true_sd: float | None = None
+    y_pred_sd: float | None = None
     residual_rmse_check: float | None = None
     y_true_min: float | None = None
     y_true_max: float | None = None

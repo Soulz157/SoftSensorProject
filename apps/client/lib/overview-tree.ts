@@ -68,9 +68,10 @@ export function normalizeModelStatus(m: AIModel): NodeStatus {
   //
   // 'warning' is the honest substitute: a frozen tag is a real fault the
   // operator must act on, and it is less severe than an ALERT, which is
-  // precisely what amber means here. The map still has no purple; what it
-  // no longer has is a fault that hides in the one rank nothing escalates
-  // out of.
+  // precisely what amber means here. (Purple on the map is NOT this: it is
+  // the plant's data source failing, drawn from `useDataSourceHealth`, not
+  // from a model's status.) What this no longer has is a fault that hides in
+  // the one rank nothing escalates out of.
   if (s === 'frozen') return 'warning'
   // A RUNNING MODEL IS NEVER OFFLINE ON THIS MAP.
   //

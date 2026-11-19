@@ -259,6 +259,33 @@ describe('useNotifications — removing history (silent, per user)', () => {
     expect(toastError).not.toHaveBeenCalled()
   })
 
+  it('Clear all up to a time the bell computed across both feeds clears that far', async () => {
+    const a = ev('a', { createdAt: '2026-10-08T02:00:00.000Z' })
+    const { result } = await loaded([a], 1)
+    await act(async () => {
+      // A platform event newer than any model event is on the bell too.
+      await result.current.clearAll('2026-10-30T00:00:00.000Z')
+    })
+    expect(clearApi).toHaveBeenCalledWith('2026-10-30T00:00:00.000Z')
+    expect(result.current.items).toEqual([])
+  })
+
+  it('with no model events but a platform one, Clear all still clears the shared watermark', async () => {
+    const { result } = await loaded([], 0)
+    await act(async () => {
+      await result.current.clearAll('2026-10-30T00:00:00.000Z')
+    })
+    expect(clearApi).toHaveBeenCalledWith('2026-10-30T00:00:00.000Z')
+  })
+
+  it('nothing shown and no time given: nothing to clear', async () => {
+    const { result } = await loaded([], 0)
+    await act(async () => {
+      await result.current.clearAll()
+    })
+    expect(clearApi).not.toHaveBeenCalled()
+  })
+
   it('after Clear all, the next new event still toasts', async () => {
     const { result } = await loaded([ev('old')], 1)
     await act(async () => {

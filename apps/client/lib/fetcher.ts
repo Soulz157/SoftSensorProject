@@ -50,7 +50,15 @@ function sendAs(
   // Only advertise a JSON body when one is actually sent. Fastify rejects a
   // bodyless request (e.g. DELETE) that carries `Content-Type: application/json`
   // with "Body cannot be empty when content-type is set to 'application/json'".
-  if (options.body != null && !headers.has('Content-Type')) {
+  //
+  // Never for a FormData body: the browser must write `multipart/form-data`
+  // itself, because only it knows the boundary. A JSON header here would make
+  // the server reject the upload as malformed.
+  if (
+    options.body != null &&
+    !(options.body instanceof FormData) &&
+    !headers.has('Content-Type')
+  ) {
     headers.set('Content-Type', 'application/json')
   }
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)

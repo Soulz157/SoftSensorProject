@@ -1,3 +1,4 @@
+import { logEntry } from '@/lib/workspace-log';
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
@@ -1917,6 +1918,15 @@ export class DatasetDraftAuthorizedService {
           await tx.datasetDraft.update({
             where: { id: draftId },
             data: { savedDatasetId: dataset.id, status: 'SAVED' },
+          });
+
+          // The workspace log, in the same transaction: the dataset and its
+          // version exist only if the row saying who made them does.
+          await logEntry(tx, {
+            workspaceId: dataset.workspaceId,
+            userId: user.id,
+            action: isEditSave ? 'DATASET_UPDATED' : 'DATASET_CREATED',
+            details: { subject: dataset.name, version: versionNumber },
           });
 
           return { dataset, version };

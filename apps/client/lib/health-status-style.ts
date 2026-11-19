@@ -23,6 +23,22 @@ export type HealthReason = NonNullable<
 >
 
 /**
+ * SILENCED (shelved alert, plant maintenance window): "known, and muted on
+ * purpose". Sky blue, with the BellOff icon beside the words. It is never a
+ * severity — the status dot keeps its own colour — and it is NOT purple:
+ * purple means a DATA problem (frozen, bad data, data source down), and a
+ * shelved model with frozen data has to read as both.
+ */
+export const SILENCED_STYLE = {
+  /** Outline chip: "Shelved until…", "Maintenance until…", the bell's chip. */
+  chip: 'border-sky-500/40 text-sky-700 dark:text-sky-300',
+  /** Full-width banner on the Health card. */
+  banner: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  /** The Health card's ring while silenced. */
+  ring: 'ring-sky-500/35',
+} as const
+
+/**
  * Why a reason is RENDERED and never inferred from the status: the codes
  * collapse faults with OPPOSITE ACTIONS. `SOURCE_UNREACHABLE` sends a reader
  * to the connector; `STALE` sends them to the scheduler; a drift code sends

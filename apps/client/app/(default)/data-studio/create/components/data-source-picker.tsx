@@ -1,6 +1,6 @@
 'use client'
 
-import { Check, Pencil, Trash2 } from 'lucide-react'
+import { Check, Info, Pencil, Trash2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { SavedDataSource } from '@/lib/mock-data-sources'
 import { KIND_META } from './add-connection-dialog'
@@ -28,6 +28,7 @@ export function SourceCard({
   onSelect,
   onEdit,
   onDelete,
+  onViewDetails,
   multiple,
 }: {
   source: SavedDataSource
@@ -35,6 +36,8 @@ export function SourceCard({
   onSelect: () => void
   onEdit?: () => void
   onDelete?: () => void
+  /** Opens the source's tags and the models that depend on them. */
+  onViewDetails?: () => void
   multiple?: boolean
 }) {
   const { icon: Icon, label } = KIND_META[source.type]
@@ -81,6 +84,20 @@ export function SourceCard({
           </p>
         </div>
         <div className="flex items-center gap-1.5">
+          {onViewDetails && (
+            <button
+              type="button"
+              aria-label="View details"
+              title="Tags and the models that use them"
+              onClick={e => {
+                e.stopPropagation()
+                onViewDetails()
+              }}
+              className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
+            >
+              <Info className="h-3.5 w-3.5" />
+            </button>
+          )}
           {onEdit && (
             <button
               type="button"

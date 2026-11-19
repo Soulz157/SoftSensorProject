@@ -5,7 +5,7 @@ import { Loader2 } from 'lucide-react'
 import { useCandidatePredictions } from '@/hooks/model/use-candidate-predictions'
 import { useRunCvFolds } from '@/hooks/model/use-run-cv-folds'
 import { sourcedMetricsOf, type CvFoldEstimate } from '@/lib/metric-source'
-import { METRIC_META } from '@/lib/model-metrics'
+import { formatMetric, METRIC_META } from '@/lib/model-metrics'
 import type { RankMetricKey } from '@/lib/metric-ranking'
 import type {
   ModelTrainingRunListItem,
@@ -31,7 +31,7 @@ export function cvEstimateOf(
  *  2026-10-19, MODEL-FLOW-035) — it read as part of the score. */
 export function formatCvScore(
   mean: number | null,
-  format: (v: number) => string = v => v.toFixed(3),
+  format: (v: number) => string = formatMetric,
 ): string {
   return mean === null ? '—' : format(mean)
 }

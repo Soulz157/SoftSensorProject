@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { residualSdOf, type ResidualSdRun } from './residual-sd'
+import { labSdOf, residualSdOf, type ResidualSdRun } from './residual-sd'
 import type { RunPredictionsBatchItem } from '@/services/model-draft'
 
 /**
@@ -39,6 +39,9 @@ function item(
     downsampled: false,
     error: null,
     ...overrides,
+    // The SD figure is the predictions' SD; a test that sets `residualSd`
+    // means "the SD", so it follows unless given explicitly.
+    yPredSd: overrides.yPredSd ?? overrides.residualSd ?? 0.42,
   }
 }
 
@@ -259,5 +262,44 @@ describe('residualSdOf — each column names its OWN absence', () => {
     expect(test.absence).toBe('no-test-split')
     expect(validate.absence).toBeNull()
     expect(validate.value).toBe(0.28)
+  })
+})
+
+describe('labSdOf — the SD of the lab values, test split only', () => {
+  it('reads the lab SD off the same test-split batch item', () => {
+    const cell = labSdOf(run(), item({ yTrueSd: 1.7 }), false)
+    expect(cell).toEqual({ value: 1.7, source: 'test-split', absence: null })
+  })
+
+  it('gives residualSdOf’s own reasons: a CV run has no test split', () => {
+    const cell = labSdOf(
+      run({ cvFoldsKey: 'cv_folds.json' }),
+      item({ yTrueSd: 1.7 }),
+      false,
+    )
+    expect(cell.value).toBeNull()
+    expect(cell.absence).toBe('no-test-split')
+  })
+
+  it('an item that failed reads unreadable, not a number', () => {
+    const cell = labSdOf(
+      run(),
+      item({ error: 'NoSuchKey', yTrueSd: null }),
+      false,
+    )
+    expect(cell.absence).toBe('unreadable')
+  })
+
+  it('an older python that sent no yTrueSd reads not-recorded, never 0', () => {
+    const cell = labSdOf(run(), item({ yTrueSd: null }), false)
+    expect(cell).toEqual({
+      value: null,
+      source: 'test-split',
+      absence: 'not-recorded',
+    })
+  })
+
+  it('stays blank while the batch is loading', () => {
+    expect(labSdOf(run(), undefined, true).absence).toBeNull()
   })
 })

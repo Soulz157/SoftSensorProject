@@ -93,10 +93,14 @@ describe('DataSourceAuthorizedService — workspace sharing', () => {
   it('an ADMIN may share into any live workspace, member or not', async () => {
     const findFirst = jest.fn().mockResolvedValue({ id: 'ws-9' });
     const create = jest.fn().mockResolvedValue(row({ workspaceId: 'ws-9' }));
-    const service = new DataSourceAuthorizedService({
+    const logCreate = jest.fn();
+    const db = {
       workspace: { findFirst },
       dataSource: { create },
-    } as never);
+      workspaceLog: { create: logCreate },
+      $transaction: jest.fn((fn: (t: unknown) => unknown) => fn(db)),
+    };
+    const service = new DataSourceAuthorizedService(db as never);
 
     await service.createDataSourceService(
       'admin-1',
@@ -118,6 +122,15 @@ describe('DataSourceAuthorizedService — workspace sharing', () => {
       deletedAt: null,
     });
     expect(create).toHaveBeenCalled();
+    // The workspace's own trail records who shared it in.
+    expect(logCreate).toHaveBeenCalledWith({
+      data: {
+        workspaceId: 'ws-9',
+        userId: 'admin-1',
+        action: 'DATA_SOURCE_SHARED',
+        details: { subject: expect.any(String) as string },
+      },
+    });
   });
 
   it('a teammate still cannot edit or delete a shared source', async () => {

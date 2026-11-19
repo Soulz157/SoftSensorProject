@@ -24,12 +24,31 @@ import { AlertsKpiCards } from './alerts-kpi-cards'
 import { AlertsToolbar } from './alerts-toolbar'
 import { AlertsGroupList } from './alerts-group-list'
 import AlertsLoading from '../loading'
+import { AlertsViewTabs } from '@/components/daily-summary/alerts-view-tabs'
+import { GlobalDailySummaryPanel } from './global-daily-summary-panel'
+import {
+  isSummaryTab,
+  parseSummaryParams,
+  type SearchParams,
+} from '@/lib/summary-period'
 
-export function AlertsPageContent() {
+export function AlertsPageContent({
+  tab,
+  params = {},
+}: {
+  /** `?tab=summary` (or the older `daily`) opens the Summary; anything else
+   *  is the live list. */
+  tab?: string
+  /** The page's search parameters: the Summary's period, anchor and
+   *  filters (`lib/summary-period.ts` reads them). */
+  params?: SearchParams
+} = {}) {
+  const isDaily = isSummaryTab(tab)
   const { alerts, loading } = useAlerts()
   const { workspaces } = useWorkspaces()
   const [filters, setFilters] = useState<AlertFilters>(EMPTY_FILTERS)
-  if (loading) return <AlertsLoading />
+  // The Daily summary is its own read: it must not wait on the live list.
+  if (loading && !isDaily) return <AlertsLoading />
 
   const tabRows = alerts
   const filteredRows = filterAlerts(tabRows, filters)
@@ -60,21 +79,31 @@ export function AlertsPageContent() {
           Alerts Overview
         </h1>
 
-        <AlertsKpiCards counts={counts} />
+        <AlertsViewTabs
+          liveHref="/alerts"
+          summaryHref="/alerts?tab=summary"
+          isSummary={isDaily}
+        />
 
-        {alerts.length === 0 ? (
-          <Card className="rounded-xl bg-card p-12 text-center shadow-none ring-1 ring-foreground/10">
-            <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-emerald-500" />
-            <p className="text-lg font-semibold text-foreground">
-              No active alerts
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              All systems operating normally
-            </p>
-          </Card>
+        {isDaily ? (
+          <GlobalDailySummaryPanel query={parseSummaryParams(params)} />
         ) : (
           <>
-            {/* <Tabs value={activeTab} onValueChange={v => setTab(v as Tab)}>
+            <AlertsKpiCards counts={counts} />
+
+            {alerts.length === 0 ? (
+              <Card className="rounded-xl bg-card p-12 text-center shadow-none ring-1 ring-foreground/10">
+                <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-emerald-500" />
+                <p className="text-lg font-semibold text-foreground">
+                  No active alerts
+                </p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  All systems operating normally
+                </p>
+              </Card>
+            ) : (
+              <>
+                {/* <Tabs value={activeTab} onValueChange={v => setTab(v as Tab)}>
               <TabsList className="flex h-auto w-full flex-row flex-wrap justify-start gap-2 bg-transparent p-0">
                 <TabsTrigger
                   value="equipment"
@@ -112,9 +141,11 @@ export function AlertsPageContent() {
               </TabsList>
             </Tabs> */}
 
-            <AlertsToolbar filters={filters} onChange={setFilters} />
+                <AlertsToolbar filters={filters} onChange={setFilters} />
 
-            <AlertsGroupList groups={groups} workspaces={workspaces} />
+                <AlertsGroupList groups={groups} workspaces={workspaces} />
+              </>
+            )}
           </>
         )}
       </div>

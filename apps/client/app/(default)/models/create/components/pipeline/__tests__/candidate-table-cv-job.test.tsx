@@ -68,8 +68,8 @@ describe('CandidateTable with a cross-validated search job (MODEL-FLOW-029)', ()
       [cvCandidate('run-a', 0.6, 0.01), cvCandidate('run-b', 0.4, 0.05)],
       'run-b',
     )
-    expect(screen.getByText('0.600')).toBeTruthy()
-    expect(screen.getByText('0.400')).toBeTruthy()
+    expect(screen.getByText('0.6000')).toBeTruthy()
+    expect(screen.getByText('0.4000')).toBeTruthy()
     expect(screen.queryByText(/±/)).toBeNull()
     expect(screen.getAllByText('Est. CV').length).toBeGreaterThanOrEqual(2)
   })
@@ -79,8 +79,8 @@ describe('CandidateTable with a cross-validated search job (MODEL-FLOW-029)', ()
       [cvCandidate('run-a', 0.6, 0.01), cvCandidate('run-b', 0.4, 0.05)],
       'run-b',
     )
-    const scores = screen.getAllByText(/^0\.[46]00$/).map(el => el.textContent)
-    expect(scores).toEqual(['0.400', '0.600'])
+    const scores = screen.getAllByText(/^0\.[46]000$/).map(el => el.textContent)
+    expect(scores).toEqual(['0.4000', '0.6000'])
   })
 
   it('headers the first metric column "Test / CV" when a group has a CV row', () => {
