@@ -468,7 +468,10 @@ export class DatasetVersionAuthorizedService {
             holdout: { from_time: dto.holdout.from, to_time: dto.holdout.to },
           }),
         },
-        PYTHON_TIMEOUT.preprocess,
+        // A CSV source scans its whole stored file, which can be gigabytes.
+        source.type === 'csv'
+          ? PYTHON_TIMEOUT.csvRead
+          : PYTHON_TIMEOUT.preprocess,
       ),
     );
 

@@ -29,6 +29,8 @@ from schemas.csv_source import CsvUploadResponse
 from config import settings
 from services.csv_source_service import (
     CsvRowsSpec,
+    delete_stored,
+    is_csv_source_scope,
     inspect_and_store,
     read_rows,
     spec_from_bytes,
@@ -60,6 +62,12 @@ class RecordingStore:
         self.objects[key] = data
         self.upload_lengths[key] = length
 
+    def delete_prefix(self, prefix):
+        gone = [k for k in self.objects if k.startswith(prefix)]
+        for k in gone:
+            del self.objects[k]
+        return len(gone)
+
     @contextmanager
     def open_binary_stream(self, key, *, chunk_bytes=8 * 1024 * 1024):
         if key not in self.objects:
@@ -69,7 +77,7 @@ class RecordingStore:
     def __getattr__(self, name: str):
         raise AssertionError(
             f"csv service called {name!r} on the object store. It may only "
-            "put_object_stream and open_binary_stream."
+            "put_object_stream, open_binary_stream and delete_prefix."
         )
 
 
@@ -494,3 +502,63 @@ class TestWideFirstRow:
         # or silently drop the extra value: the file must not load with data lost.
         with pytest.raises(ValueError, match="more fields than the header"):
             upload("timestamp,TI-101\n2026-01-01 00:00:00,1,2,3\n")
+
+
+# ── removal (CSV-B4) ─────────────────────────────────────────────────────────
+
+
+class TestDelete:
+    def test_only_a_source_or_one_of_its_uploads_is_a_deletable_scope(self):
+        assert is_csv_source_scope("csv-sources/src-1/")
+        assert is_csv_source_scope("csv-sources/src-1/up-1/")
+        for bad in (
+            "csv-sources/",  # would wipe every source's file
+            "csv-sources",
+            "csv-sources/src-1",  # no trailing slash: could match src-10
+            "csv-sources/src-1/up-1/data.csv",
+            "csv-sources/src-1/up-1/extra/",
+            "csv-sources/../",
+            "csv-sources/src-1/../",
+            "csv-sources//",
+            "datasets/src-1/",
+            "feature-presets/src-1/up-1/",
+            "",
+        ):
+            assert not is_csv_source_scope(bad), bad
+
+    def test_deleting_a_source_removes_every_upload_and_nothing_else(self):
+        store = RecordingStore(
+            {
+                "csv-sources/src-1/up-1/data.csv": b"a",
+                "csv-sources/src-1/up-2/data.csv": b"b",
+                "csv-sources/src-10/up-1/data.csv": b"c",  # a sibling that shares a prefix
+                "datasets/ds-1/artifacts/a/data_gold.parquet": b"d",
+            }
+        )
+
+        assert delete_stored(store, "csv-sources/src-1/") == 2
+        assert sorted(store.objects) == [
+            "csv-sources/src-10/up-1/data.csv",
+            "datasets/ds-1/artifacts/a/data_gold.parquet",
+        ]
+
+    def test_deleting_one_upload_leaves_the_others(self):
+        store = RecordingStore(
+            {
+                "csv-sources/src-1/up-1/data.csv": b"a",
+                "csv-sources/src-1/up-2/data.csv": b"b",
+            }
+        )
+
+        assert delete_stored(store, "csv-sources/src-1/up-1/") == 1
+        assert list(store.objects) == ["csv-sources/src-1/up-2/data.csv"]
+
+    def test_a_bad_scope_is_refused_and_deletes_nothing(self):
+        store = RecordingStore({"csv-sources/src-1/up-1/data.csv": b"a"})
+
+        with pytest.raises(ValueError, match="key_prefix"):
+            delete_stored(store, "csv-sources/")
+        assert len(store.objects) == 1
+
+    def test_deleting_what_is_not_there_is_zero_not_an_error(self):
+        assert delete_stored(RecordingStore(), "csv-sources/ghost/") == 0

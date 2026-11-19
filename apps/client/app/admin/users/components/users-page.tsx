@@ -2,14 +2,10 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { Search } from 'lucide-react'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { useUsersSummary } from '@/hooks/admin/use-users-summary'
+import { usersSummarySegments } from '@/lib/user-plan-period'
 import { UserTable } from './user-table'
+import { UsersSummaryHeader } from './users-summary-header'
 
 const ROLE_OPTIONS = [
   { value: '', label: 'All Roles' },
@@ -32,6 +28,7 @@ export function UsersPageClient() {
   const [role, setRole] = useState('')
   const [status, setStatus] = useState('')
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const summary = useUsersSummary()
 
   useEffect(() => {
     if (timerRef.current) clearTimeout(timerRef.current)
@@ -42,29 +39,29 @@ export function UsersPageClient() {
   }, [search])
 
   return (
-    <div className="p-6 space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          User Management
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Manage all users — change roles, block accounts, or remove users.
-        </p>
-      </div>
+    <div className="flex flex-1 overflow-auto bg-background p-6 md:p-8">
+      <div className="mx-auto w-full max-w-7xl space-y-6">
+        <UsersSummaryHeader segments={usersSummarySegments(summary.data)} />
 
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <CardTitle className="text-base">All Users</CardTitle>
-              <CardDescription>
-                Showing users with their current role and account status.
-              </CardDescription>
+        <section
+          aria-labelledby="users-all"
+          className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10"
+        >
+          <div className="flex flex-col gap-3 p-4 pb-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-0.5">
+              <h2 id="users-all" className="text-base font-medium">
+                All users
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Role, account status, and each person&apos;s plan: how long is
+                left, or when it ended.
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {/* Role filter */}
               <select
                 value={role}
+                aria-label="Filter by role"
                 onChange={e => setRole(e.target.value)}
                 className={selectClass}
               >
@@ -77,6 +74,7 @@ export function UsersPageClient() {
               {/* Status filter */}
               <select
                 value={status}
+                aria-label="Filter by status"
                 onChange={e => setStatus(e.target.value)}
                 className={selectClass}
               >
@@ -92,6 +90,7 @@ export function UsersPageClient() {
                 <input
                   type="text"
                   value={search}
+                  aria-label="Search users"
                   onChange={e => setSearch(e.target.value)}
                   placeholder="Search users…"
                   className="h-9 w-full rounded-md border border-input bg-background pl-8 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
@@ -99,15 +98,13 @@ export function UsersPageClient() {
               </div>
             </div>
           </div>
-        </CardHeader>
-        <CardContent className="p-0">
           <UserTable
             search={debouncedSearch}
             role={role || undefined}
             status={status || undefined}
           />
-        </CardContent>
-      </Card>
+        </section>
+      </div>
     </div>
   )
 }

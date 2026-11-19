@@ -26,6 +26,8 @@ import { usePreloadedProgress } from '@/hooks/dataset/use-preloaded-progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useCsvMaterialize } from '@/hooks/dataset/use-csv-materialize'
+import { useCsvSourceRows } from '@/hooks/dataset/use-csv-source-rows'
+import { CsvSourceRowsStatus } from './csv-source-rows-status'
 import { useDatasetStudioFetch } from '@/hooks/dataset/use-dataset-studio-fetch'
 import { useDatasetResumeRefetch } from '@/hooks/dataset/use-dataset-resume-refetch'
 import { useDatasetStudioPreview } from '@/hooks/dataset/use-dataset-studio-preview'
@@ -109,6 +111,9 @@ export function Step2RawData({ nav }: Props) {
   // All-CSV runs need no fetch — this materializes the uploaded file into the
   // raw dataset and settles the fetch state, so the step gate passes untouched.
   const csv = useCsvMaterialize()
+  // A CSV SOURCE (as opposed to a file uploaded in Step 1) supplies its rows from
+  // the server; this loads them into the same atoms `useCsvMaterialize` reads.
+  const csvRows = useCsvSourceRows()
   const preview = useDatasetStudioPreview()
   const verify = useSourceConnectionVerify()
   const [customInterval, setCustomInterval] = useAtom(dwCustomIntervalAtom)
@@ -325,6 +330,21 @@ export function Step2RawData({ nav }: Props) {
               fetching. CSV uploaded successfully — ready to continue.
             </span>
           </div>
+          {csvRows.state.status === 'done' && csvRows.state.interval && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-md bg-muted p-2.5 text-xs text-muted-foreground"
+            >
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                The whole file is averaged into {csvRows.state.interval} steps,
+                and the dataset is built from the same averages on the server. A
+                step with no reading shows as missing.
+                {csvRows.state.truncated &&
+                  ` Only the first ${csvRows.state.rowLimit.toLocaleString()} steps are shown here; choose fewer tags to see more.`}
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -791,6 +811,9 @@ export function Step2RawData({ nav }: Props) {
           </div>
           <LabStaleNotice dataset={raw} />
         </div>
+      ) : csvBypass && csvRows.active ? (
+        /* A CSV source: its rows are read from the stored file. */
+        <CsvSourceRowsStatus state={csvRows.state} onRetry={csvRows.retry} />
       ) : csvBypass ? (
         /* CSV with nothing uploaded yet — Step 1 owns the file. */
         <div className="flex items-start gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10">

@@ -19,7 +19,13 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from dependencies import get_object_store
 from intergrations.object_store import ObjectStore, ObjectStoreError
-from schemas.csv_source import CsvRowsRequest, CsvRowsResponse, CsvUploadResponse
+from schemas.csv_source import (
+    CsvDeleteRequest,
+    CsvDeleteResponse,
+    CsvRowsRequest,
+    CsvRowsResponse,
+    CsvUploadResponse,
+)
 from services import csv_source_service
 from services.csv_source_service import CsvRowsSpec, CsvUploadSpec
 
@@ -97,5 +103,24 @@ async def read_csv_rows(
         start_time=body.start_time,
         end_time=body.end_time,
         limit=body.limit,
+        interval=body.interval,
     )
     return await _run(csv_source_service.read_rows, store, spec)
+
+
+@router.post(
+    "/delete",
+    response_model=CsvDeleteResponse,
+    summary="Delete the stored file(s) of a CSV source",
+    description=(
+        "Removes one upload or every upload of a source. Called by NestJS when a "
+        "source is deleted or its file is replaced; the prefix must be one of the "
+        "two CSV-source shapes."
+    ),
+)
+async def delete_csv_files(
+    body: CsvDeleteRequest,
+    store: ObjectStore = Depends(get_object_store),
+):
+    deleted = await _run(csv_source_service.delete_stored, store, body.key_prefix)
+    return CsvDeleteResponse(deleted=deleted)

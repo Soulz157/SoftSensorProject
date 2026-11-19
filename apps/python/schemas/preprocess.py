@@ -905,6 +905,26 @@ class SqlMaterializeSpec(BaseModel):
     tags: Optional[list[str]] = None
 
 
+class CsvMaterializeSpec(BaseModel):
+    """A stored CSV data-source file, averaged into time buckets (CSV-B3).
+
+    Not raw rows: every later stage holds its whole frame in memory, so a CSV
+    becomes a frame the way a PI summary does. `interval` is the bucket width
+    (`<number><s|m|h|d>`, the same grammar as `PIFetchRequest.summary_duration`).
+    `object_key` comes from the source's server-owned config, never from the
+    browser; the service re-checks its shape before reading.
+    """
+
+    object_key: str = Field(..., examples=["csv-sources/src-1/up-1/data.csv"])
+    #: Tags (file columns) to include, in this order.
+    tags: list[str] = Field(..., min_length=1)
+    timestamp_column: str = Field(..., examples=["timestamp"])
+    interval: str = Field("1m", examples=["1m"])
+    #: Naive Bangkok wall-clock, both inclusive. Omitted means the whole file.
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+
+
 class HoldoutSplitRequest(BaseModel):
     """DS-LAKE-018-T03: the raw validation holdout window, selected at Step 2
     (`describeHoldoutSelection`, apps/client/lib/holdout.ts). Same string
@@ -935,6 +955,8 @@ class MaterializeRequest(BaseModel):
     target_key: str = Field(..., examples=["ds-1/v1.parquet"])
     pi: Optional[PIFetchRequest] = None
     sql: Optional[SqlMaterializeSpec] = None
+    #: CSV-B3. A stored CSV source file, averaged into time buckets.
+    csv: Optional[CsvMaterializeSpec] = None
     #: Committed keys are immutable; only a retry writing a tmp key sets this.
     overwrite: bool = False
     #: DS-LAKE-018-T03. Absent means no holdout — behaves exactly as today.
@@ -942,10 +964,11 @@ class MaterializeRequest(BaseModel):
 
     @model_validator(mode="after")
     def exactly_one_source(self) -> "MaterializeRequest":
-        if (self.pi is None) == (self.sql is None):
+        given = [s for s in (self.pi, self.sql, self.csv) if s is not None]
+        if len(given) != 1:
             raise ValueError(
-                "Provide exactly one of 'pi' or 'sql'. A materialize with both "
-                "is ambiguous, and one with neither has nothing to read."
+                "Provide exactly one of 'pi', 'sql' or 'csv'. A materialize "
+                "with several is ambiguous, and one with none has nothing to read."
             )
         return self
 

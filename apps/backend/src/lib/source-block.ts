@@ -1,6 +1,7 @@
 import { PrismaTypes } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
 import { decryptSecret } from '@/lib/crypto';
+import { readCsvConfig } from '@/lib/csv-source';
 
 /**
  * Map a stored DataSource onto the connector's credential contract.
@@ -72,6 +73,41 @@ export function buildSourceBlock(
     table?: string;
   },
 ) {
+  // CSV-B3. A stored file has no credential to decrypt, and the block names
+  // the object python reads, taken from the source's SERVER-OWNED config, so a
+  // caller cannot point the read at any other object.
+  if (source.type === 'csv') {
+    const csv = readCsvConfig(source.config);
+    if (!csv) {
+      throw new AppException({
+        statusCode: 400,
+        message:
+          'This CSV data source has no file yet. Upload one in Data Sources.',
+        type: 'ERROR',
+      });
+    }
+    if (!csv.timestampColumn) {
+      throw new AppException({
+        statusCode: 400,
+        message:
+          'This CSV file has no time column, so it cannot be turned into a ' +
+          'time series. Choose a time column on the data source.',
+        type: 'ERROR',
+      });
+    }
+    return {
+      csv: {
+        object_key: csv.objectKey,
+        tags: dto.tags,
+        timestamp_column: csv.timestampColumn,
+        // The same Historical Fetch Settings interval a PI source takes.
+        interval: dto.summaryDuration ?? '1m',
+        start_time: dto.startTime,
+        end_time: dto.endTime,
+      },
+    };
+  }
+
   const secret = decryptSecret(source.secretCiphertext);
 
   if (source.type === 'aveva') {

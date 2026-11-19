@@ -4,6 +4,11 @@ import type { CustomInterval, FetchPeriod } from '@/store/model-pipeline'
 import type { CustomDateRange } from '@/store/data-visualize'
 import type { SavedDataSource } from '@/lib/mock-data-sources'
 import { piSummaryParams, type HistoricalFetchConfig } from '@/lib/fetch-config'
+import {
+  csvSourceHasFile,
+  csvSourceRange,
+  pickCsvInterval,
+} from '@/lib/csv-source'
 
 /**
  * Pure (no React, no atoms) draft/bronze creation logic, extracted from
@@ -73,10 +78,13 @@ export async function ensureDraftId(
 ): Promise<string> {
   if (draftId) return draftId
   return dedup(inFlightDrafts, ctx.workspaceId, async () => {
-    const source = ctx.selectedSources.find(s => s.type === 'aveva')
+    // A CSV source with a stored file is read server-side like PI (CSV-B3).
+    const source =
+      ctx.selectedSources.find(s => s.type === 'aveva') ??
+      ctx.selectedSources.find(s => csvSourceHasFile(s))
     if (!source) {
       throw new Error(
-        'Server sync currently supports PI / AVEVA sources, same as the wizard fetch.',
+        'Server sync currently supports PI / AVEVA sources and CSV sources with an uploaded file, same as the wizard fetch.',
       )
     }
     const res = await datasetDraftService.create({
@@ -125,6 +133,47 @@ export async function ensureBronzeArtifactId(
   tags: string[],
 ): Promise<string> {
   if (artifactId) return artifactId
+
+  // CSV-B3. A stored file has no wizard date range or PI fetch settings: its
+  // span and its bucket come from the file itself, and `pickCsvInterval` is the
+  // SAME function the browser's rows use, so what Step 2 shows is what trains.
+  const csv = ctx.selectedSources.find(s => csvSourceHasFile(s))
+  if (csv && !ctx.selectedSources.some(s => s.type === 'aveva')) {
+    if (ctx.selectedSources.length > 1) {
+      throw new Error(
+        'Select a single CSV source to build the dataset - multi-source merge is not supported yet.',
+      )
+    }
+    const range = csvSourceRange(csv)
+    if (tags.length === 0) throw new Error('No tags selected')
+    if (!range) {
+      throw new Error(
+        'This CSV file has no readable time span, so it cannot be turned into a time series. Choose a time column on the data source.',
+      )
+    }
+    const summaryDuration = pickCsvInterval(csv, tags.length)
+    const csvKey = [
+      draftId,
+      csv.id,
+      summaryDuration,
+      [...tags].sort().join(','),
+    ].join('|')
+    return dedup(inFlightArtifacts, csvKey, async () => {
+      const res = await datasetDraftService.materialize(draftId, {
+        sourceId: csv.id,
+        tags,
+        ...range,
+        summaryDuration,
+      })
+      return res.data.id
+    })
+  }
+  if (ctx.selectedSources.some(s => s.type === 'csv' && !csvSourceHasFile(s))) {
+    throw new Error(
+      'This CSV source has no file. Upload one from Data Sources.',
+    )
+  }
+
   // The fetch window and summary settings are part of the key: a materialize
   // still in flight for the PREVIOUS Step 2 range must not be handed to a
   // caller asking for the new one (it would return the old, shorter BRONZE).

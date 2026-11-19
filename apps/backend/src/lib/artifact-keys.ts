@@ -372,6 +372,11 @@ export function csvSourceKey(prefix: string): string {
   return `${prefix}${CSV_SOURCE_FILENAME}`;
 }
 
+/** Every upload of one CSV source: what deleting the source removes. */
+export function csvSourceScope(sourceId: string): string {
+  return `${CSV_SOURCE_ROOT}${sourceId}/`;
+}
+
 export function tmpKey(datasetId: string, jobId: string, step: number): string {
   return `${datasetId}/tmp/${jobId}/${step}.parquet`;
 }

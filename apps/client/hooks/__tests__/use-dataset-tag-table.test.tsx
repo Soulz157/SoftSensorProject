@@ -1,8 +1,14 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { renderHook } from '@testing-library/react'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
 import { createStore, Provider } from 'jotai'
 import { useDatasetTagTable } from '../dataset/use-dataset-tag-table'
-import { dwSelectedSourcesAtom } from '@/store/dataset-studio'
+import { dwSelectedSourcesAtom, dwWorkspaceIdAtom } from '@/store/dataset-studio'
+import { mpSelectedSavedSourceIdsAtom } from '@/store/model-pipeline'
+
+const up = vi.hoisted(() => ({ createCsv: vi.fn() }))
+vi.mock('@/services/data-sources', () => ({
+  dataSourceService: { createCsv: up.createCsv },
+}))
 import type { SavedDataSource } from '@/lib/mock-data-sources'
 import type { UseDatasetPipelineNavResult } from '../dataset/use-dataset-pipeline-nav'
 
@@ -123,5 +129,79 @@ describe('useDatasetTagTable row source', () => {
     const { result } = render()
 
     expect(result.current.rows.map(r => r.originalName)).toContain('TI-101')
+  })
+})
+
+describe('useDatasetTagTable - Upload CSV stores the file as a CSV source', () => {
+  // Every step after Step 2 runs on server artifacts built from a source, so a
+  // file parsed only in the tab could never reach EDA, features or GOLD.
+  const STORED: SavedDataSource = {
+    id: 'csv-up-1',
+    name: 'lab',
+    type: 'csv',
+    host: '',
+    username: '',
+    dbName: '',
+    status: 'connected',
+    config: { columns: ['TI-1', 'FI-2'], fileName: 'lab.csv' },
+  } as SavedDataSource
+
+  const csvNav = {
+    ...nav,
+    resetFetch: vi.fn(),
+  } as unknown as UseDatasetPipelineNavResult
+
+  function renderWith() {
+    return renderHook(() => useDatasetTagTable(csvNav), {
+      wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
+    })
+  }
+
+  beforeEach(() => {
+    up.createCsv.mockReset()
+    up.createCsv.mockResolvedValue({ data: STORED })
+    store.set(dwWorkspaceIdAtom, 'w1')
+  })
+
+  it('uploads into the wizard workspace and selects the new source', async () => {
+    store.set(dwSelectedSourcesAtom, [])
+    const { result } = renderWith()
+    const file = new File(['timestamp,TI-1\n'], 'lab.csv', { type: 'text/csv' })
+
+    await act(async () => {
+      await result.current.uploadCompare(file)
+    })
+
+    expect(up.createCsv).toHaveBeenCalledWith({
+      name: 'lab',
+      workspaceId: 'w1',
+      file,
+    })
+    expect(store.get(dwSelectedSourcesAtom)).toEqual([STORED])
+    expect(store.get(mpSelectedSavedSourceIdsAtom)).toEqual(['csv-up-1'])
+    // Rows come from the source's columns, not from a browser parse.
+    expect(result.current.rows.map(r => r.originalName)).toEqual([
+      'TI-1',
+      'FI-2',
+    ])
+    expect(result.current.csvUpload).toEqual({ status: 'idle' })
+  })
+
+  it('reports a refused upload and selects nothing', async () => {
+    up.createCsv.mockRejectedValue(new Error('The file is not UTF-8.'))
+    store.set(dwSelectedSourcesAtom, [])
+    const { result } = renderWith()
+
+    await act(async () => {
+      await result.current.uploadCompare(
+        new File(['x'], 'bad.csv', { type: 'text/csv' }),
+      )
+    })
+
+    expect(store.get(dwSelectedSourcesAtom)).toEqual([])
+    expect(result.current.csvUpload).toEqual({
+      status: 'error',
+      message: 'The file is not UTF-8.',
+    })
   })
 })

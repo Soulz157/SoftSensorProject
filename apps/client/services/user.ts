@@ -1,5 +1,5 @@
 import { fetchClient } from '@/lib/fetcher'
-import type { AdminUser, Paginated, UserRole } from '@/types'
+import type { AdminUser, Paginated, UserRole, UsersSummary } from '@/types'
 
 function buildQuery(params: Record<string, string | number | undefined>) {
   const search = new URLSearchParams()
@@ -28,6 +28,10 @@ export const userService = {
     })
     return fetchClient(`/api/v1/auth/admin/users${query}`, { method: 'GET' })
   },
+
+  /** Paid plans running, ending within 30 days and expired, platform-wide. */
+  getUsersSummary: (): Promise<{ data: UsersSummary }> =>
+    fetchClient('/api/v1/auth/admin/users-summary', { method: 'GET' }),
 
   updateUserRole: (userId: string, role: UserRole): Promise<unknown> =>
     fetchClient(`/api/v1/auth/admin/users/${userId}/role`, {

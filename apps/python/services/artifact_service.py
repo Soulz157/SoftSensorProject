@@ -120,6 +120,7 @@ from services.feature_spec_service import (
     compute_psi_ref_edges,
     max_replay_lookback,
 )
+from services.csv_source_service import CsvBronzeSpec, aggregate_to_frame
 from services.frame_service import from_pi_response, from_sql_response
 from services.preview_service import _finite, sample_rows
 from services.validation_service import run_validation
@@ -464,6 +465,21 @@ def materialize(store: ObjectStore, request: MaterializeRequest) -> dict[str, An
             _pi.fetch(request.pi, interval=request.pi.summary_duration or "1m")
         )
         frame = from_pi_response(_as_mapping(response))
+    elif request.csv is not None:
+        # CSV-B3. Read in chunks and averaged into time buckets, so memory
+        # follows the bucket count, not the file size. The result is already
+        # the canonical frame, so everything below is source-agnostic.
+        frame = aggregate_to_frame(
+            store,
+            CsvBronzeSpec(
+                object_key=request.csv.object_key,
+                columns=request.csv.tags,
+                timestamp_column=request.csv.timestamp_column,
+                start_time=request.csv.start_time,
+                end_time=request.csv.end_time,
+                interval=request.csv.interval,
+            ),
+        )
     else:
         spec = request.sql
         assert spec is not None  # guaranteed by MaterializeRequest's validator

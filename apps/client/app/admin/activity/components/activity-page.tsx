@@ -1,41 +1,62 @@
 'use client'
 
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ActivityLogTable } from '@/app/admin/activity/components/activity-log-table'
 import { UserStatsTable } from '@/app/admin/activity/components/user-stats-table'
+import { useActivitySummary } from '@/hooks/admin/use-activity-summary'
+import { activitySummarySegments } from '@/lib/admin-activity'
+import { ActivitySummaryHeader } from './activity-summary-header'
+import { WorkspaceActivityCard } from './workspace-activity-card'
 
+/**
+ * Admin Activity Log. One job: who is active, and in which workspaces. The
+ * header carries the 7-day totals; the people table shows each user's
+ * workspaces (role and actions); below it, the busiest workspaces beside the
+ * raw sign-in log.
+ */
 export function ActivityPageClient() {
+  const summary = useActivitySummary()
+
   return (
-    <div className="flex-1 overflow-auto p-6">
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold text-foreground">Activity Log</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Monitor authentication activity and per-user login counts.
-        </p>
-      </div>
+    <div className="flex flex-1 overflow-auto bg-background p-6 md:p-8">
+      <div className="mx-auto w-full max-w-7xl space-y-6">
+        <ActivitySummaryHeader
+          segments={activitySummarySegments(summary.data)}
+        />
 
-      <div className="space-y-6">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base font-medium">
-              Recent Activity
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-0">
+        <section
+          aria-labelledby="activity-people"
+          className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10"
+        >
+          <div className="space-y-0.5 p-4 pb-3">
+            <h2 id="activity-people" className="text-base font-medium">
+              People (7 days)
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Sign-ins, and each person&apos;s workspaces: role, and actions
+              where they worked.
+            </p>
+          </div>
+          <UserStatsTable />
+        </section>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <WorkspaceActivityCard
+            summary={summary.data}
+            error={summary.error}
+            onRetry={summary.refetch}
+          />
+          <section
+            aria-labelledby="activity-signins"
+            className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10"
+          >
+            <div className="p-4 pb-3">
+              <h2 id="activity-signins" className="text-base font-medium">
+                Recent sign-ins
+              </h2>
+            </div>
             <ActivityLogTable />
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base font-medium">
-              User Stats (7 days)
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-0">
-            <UserStatsTable />
-          </CardContent>
-        </Card>
+          </section>
+        </div>
       </div>
     </div>
   )

@@ -52,6 +52,9 @@ class CsvRowsRequest(BaseModel):
     start_time: Optional[str] = None
     end_time: Optional[str] = None
     limit: int = Field(200_000, ge=1, le=2_000_000)
+    #: `<number><s|m|h|d>`. When set, rows are averaged per time bucket (the
+    #: same frame the dataset BRONZE is built from) instead of read raw.
+    interval: Optional[str] = None
 
 
 class CsvRowsResponse(BaseModel):
@@ -65,3 +68,20 @@ class CsvRowsResponse(BaseModel):
     row_limit: int
     scanned_rows: int
     skipped_unreadable_time: int
+
+
+class CsvDeleteRequest(BaseModel):
+    """Remove the stored file(s) of a CSV source (CSV-B4)."""
+
+    key_prefix: str = Field(
+        ...,
+        examples=["csv-sources/src-1/", "csv-sources/src-1/up-1/"],
+        description=(
+            "One upload (`csv-sources/<sourceId>/<uploadId>/`) or every upload of "
+            "a source (`csv-sources/<sourceId>/`). Nothing else is deletable here."
+        ),
+    )
+
+
+class CsvDeleteResponse(BaseModel):
+    deleted: int

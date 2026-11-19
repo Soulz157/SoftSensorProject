@@ -1,4 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call -- jest mocks are `any` by design */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { Readable } from 'node:stream';
 import { AppException } from '@softsensor/common';
 import * as pythonClient from '@/lib/python-client';
 import { readCsvConfig } from '@/lib/csv-source';
@@ -6,7 +9,8 @@ import { DataSourceAuthorizedService } from './data-source.authorized.service';
 
 jest.mock('@/lib/python-client', () => ({
   ...jest.requireActual<typeof pythonClient>('@/lib/python-client'),
-  postMultipartToPython: jest.fn(),
+  postMultipartFileToPython: jest.fn(),
+  postToPython: jest.fn(),
 }));
 
 /**
@@ -15,7 +19,7 @@ jest.mock('@/lib/python-client', () => ({
  * replace never overwrites the previous object.
  */
 
-const postToPython = jest.mocked(pythonClient.postMultipartToPython);
+const postToPython = jest.mocked(pythonClient.postMultipartFileToPython);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const OWNER = { id: 'owner-1', role: 'USER' } as never;
@@ -41,8 +45,8 @@ const pythonAnswer = (
 
 /** Python answering for whatever prefix it was handed, like the real one. */
 function pythonStoresWhatItIsGiven(over: Record<string, unknown> = {}) {
-  postToPython.mockImplementation((_path, form) =>
-    Promise.resolve(pythonAnswer(form.get('key_prefix') as string, over)),
+  postToPython.mockImplementation((_path, parts) =>
+    Promise.resolve(pythonAnswer(parts.fields.key_prefix, over)),
   );
 }
 
@@ -52,16 +56,22 @@ function csvRequest(
   over: {
     filename?: string;
     fields?: Record<string, unknown>;
-    toBuffer?: jest.Mock;
+    /** What the multipart stream carried; `truncated` = it hit the size cap. */
+    content?: string;
+    truncated?: boolean;
     noFile?: boolean;
   } = {},
 ) {
+  // A real stream, as the multipart plugin hands one over: the service pipes it
+  // to a temp file, so what reaches python is read back from disk.
+  const file = Readable.from([
+    Buffer.from(over.content ?? 'timestamp,TI-1,FI-2\n1,2,3\n'),
+  ]) as Readable & { truncated: boolean };
+  file.truncated = over.truncated ?? false;
   const upload = {
     filename: over.filename ?? 'readings.csv',
     fields: over.fields ?? { name: field('Lab import') },
-    toBuffer:
-      over.toBuffer ??
-      jest.fn().mockResolvedValue(Buffer.from('timestamp,TI-1,FI-2\n')),
+    file,
   };
   return {
     file: jest.fn().mockResolvedValue(over.noFile ? undefined : upload),
@@ -119,10 +129,10 @@ describe('createCsvDataSourceService', () => {
     const res = await service.createCsvDataSourceService(OWNER, csvRequest());
 
     expect(postToPython).toHaveBeenCalledTimes(1);
-    const [path, form] = postToPython.mock.calls[0] as [string, FormData];
+    const [path, parts] = postToPython.mock.calls[0];
     expect(path).toBe('/v1/data-sources/csv/upload');
     const match = /^csv-sources\/([^/]+)\/([^/]+)\/$/.exec(
-      form.get('key_prefix') as string,
+      parts.fields.key_prefix,
     );
     expect(match?.[1]).toMatch(UUID);
     expect(match?.[2]).toMatch(UUID);
@@ -143,7 +153,7 @@ describe('createCsvDataSourceService', () => {
       rowCount: 3,
       from: '2026-01-01T00:00:00',
       to: '2026-01-01T02:00:00',
-      objectKey: `${form.get('key_prefix') as string}data.csv`,
+      objectKey: `${parts.fields.key_prefix}data.csv`,
       uploadId: match?.[2],
     });
     expect(res.statusCode).toBe(201);
@@ -160,7 +170,7 @@ describe('createCsvDataSourceService', () => {
       }),
     );
 
-    expect(postToPython.mock.calls[0][1].get('timestamp_column')).toBe(
+    expect(postToPython.mock.calls[0][1].fields.timestamp_column).toBe(
       'logged',
     );
   });
@@ -219,18 +229,25 @@ describe('createCsvDataSourceService', () => {
     },
   );
 
-  it('answers 413 for a file over the limit', async () => {
-    const tooLarge = Object.assign(new Error('too large'), {
-      code: 'FST_REQ_FILE_TOO_LARGE',
-    });
-    const { service } = makeService();
+  it('answers 413 when the stream was cut at the limit, and never calls python', async () => {
+    const { service, db } = makeService();
 
     await expect(
       service.createCsvDataSourceService(
         OWNER,
-        csvRequest({ toBuffer: jest.fn().mockRejectedValue(tooLarge) }),
+        csvRequest({ truncated: true }),
       ),
     ).rejects.toMatchObject({ statusCode: 413 });
+    expect(postToPython).not.toHaveBeenCalled();
+    expect(db.dataSource.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty file before talking to python', async () => {
+    const { service } = makeService();
+
+    await expect(
+      service.createCsvDataSourceService(OWNER, csvRequest({ content: '' })),
+    ).rejects.toMatchObject({ statusCode: 400 });
     expect(postToPython).not.toHaveBeenCalled();
   });
 
@@ -266,7 +283,7 @@ describe('replaceCsvFileService', () => {
       csvRequest({ fields: {} }),
     );
 
-    const prefix = postToPython.mock.calls[0][1].get('key_prefix') as string;
+    const prefix = postToPython.mock.calls[0][1].fields.key_prefix;
     expect(prefix).toMatch(/^csv-sources\/src-1\/[^/]+\/$/);
     const args = db.dataSource.update.mock.calls[0][0];
     expect(args.where).toEqual({ id: 'src-1' });
@@ -376,5 +393,273 @@ describe('the plain create/update routes cannot reach a CSV config', () => {
       dbName: 'd',
       config: { port: 5432 },
     });
+  });
+});
+
+// The upload can be 10 GiB, so it lands on disk, not in memory. A temp file that
+// outlives its request is a disk leak the size of the upload, every time.
+describe('the temp file an upload is streamed to', () => {
+  const leftovers = (before: string[]) =>
+    readdirSync(tmpdir()).filter(
+      (n) => n.startsWith('csv-upload-') && !before.includes(n),
+    );
+  const snapshot = () =>
+    readdirSync(tmpdir()).filter((n) => n.startsWith('csv-upload-'));
+
+  it('holds exactly the uploaded bytes while python is called, then is gone', async () => {
+    let seen: { exists: boolean; content: string } | undefined;
+    postToPython.mockImplementation((_path, parts) => {
+      seen = {
+        exists: existsSync(parts.file.path),
+        content: readFileSync(parts.file.path, 'utf8'),
+      };
+      return Promise.resolve(pythonAnswer(parts.fields.key_prefix));
+    });
+    const before = snapshot();
+    const { service } = makeService();
+
+    await service.createCsvDataSourceService(
+      OWNER,
+      csvRequest({ content: 'timestamp,TI-1\n2026-01-01 00:00:00,5\n' }),
+    );
+
+    expect(seen).toEqual({
+      exists: true,
+      content: 'timestamp,TI-1\n2026-01-01 00:00:00,5\n',
+    });
+    expect(leftovers(before)).toEqual([]);
+  });
+
+  it('is gone when python refuses the file', async () => {
+    postToPython.mockRejectedValue(
+      new AppException({ statusCode: 400, message: 'no', type: 'ERROR' }),
+    );
+    const before = snapshot();
+    const { service } = makeService();
+
+    await expect(
+      service.createCsvDataSourceService(OWNER, csvRequest()),
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    expect(leftovers(before)).toEqual([]);
+  });
+
+  it('is gone when the stream was cut at the size limit', async () => {
+    const before = snapshot();
+    const { service } = makeService();
+
+    await expect(
+      service.createCsvDataSourceService(
+        OWNER,
+        csvRequest({ truncated: true }),
+      ),
+    ).rejects.toMatchObject({ statusCode: 413 });
+
+    expect(leftovers(before)).toEqual([]);
+  });
+
+  it('is gone after a replace, too', async () => {
+    pythonStoresWhatItIsGiven();
+    const before = snapshot();
+    const { service } = makeService();
+
+    await service.replaceCsvFileService(
+      OWNER,
+      'src-1',
+      csvRequest({ fields: {} }),
+    );
+
+    expect(leftovers(before)).toEqual([]);
+  });
+});
+
+// A 10 GiB file left behind is 10 GiB of storage for good, so the files go with
+// the row that pointed at them — but only after the row has changed, and a
+// failed clean-up never turns a finished request into an error.
+describe('removing stored CSV files', () => {
+  const purge = jest.mocked(pythonClient.postToPython);
+
+  const stored = (uploadId: string) => ({
+    objectKey: `csv-sources/src-1/${uploadId}/data.csv`,
+    checksum: 'abc',
+    sizeBytes: 10,
+    fileName: 'readings.csv',
+    columns: ['TI-1'],
+    timestampColumn: 'timestamp',
+    rowCount: 1,
+    from: null,
+    to: null,
+    numericColumns: ['TI-1'],
+    nonNumericColumns: [],
+    warnings: [],
+    uploadId,
+    uploadedAt: '2026-11-19T00:00:00.000Z',
+  });
+
+  beforeEach(() => {
+    purge.mockReset();
+    purge.mockResolvedValue({ deleted: 1 });
+  });
+
+  function deletable(type = 'csv') {
+    const made = makeService({ $transaction: jest.fn().mockResolvedValue([]) });
+    made.db.dataSource.findUnique.mockResolvedValue(
+      row({ type, config: stored('up-1') }),
+    );
+    (made.db.dataSource as Record<string, unknown>).delete = jest.fn();
+    return made;
+  }
+
+  it('deleting a CSV source purges every upload under it, after the row is gone', async () => {
+    const { service, db } = deletable();
+
+    await service.deleteDataSourceService('owner-1', 'src-1');
+
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+    expect(purge).toHaveBeenCalledTimes(1);
+    expect(purge.mock.calls[0][0]).toBe('/v1/data-sources/csv/delete');
+    expect(purge.mock.calls[0][1]).toEqual({
+      key_prefix: 'csv-sources/src-1/',
+    });
+  });
+
+  it('a clean-up that fails does not fail the delete', async () => {
+    purge.mockRejectedValue(new Error('storage down'));
+    const { service } = deletable();
+
+    await expect(
+      service.deleteDataSourceService('owner-1', 'src-1'),
+    ).resolves.toMatchObject({ statusCode: 200 });
+  });
+
+  it('deleting a source that is not CSV purges nothing', async () => {
+    const { service } = deletable('aveva');
+
+    await service.deleteDataSourceService('owner-1', 'src-1');
+
+    expect(purge).not.toHaveBeenCalled();
+  });
+
+  it('replacing purges only the previous upload, once the row points at the new file', async () => {
+    pythonStoresWhatItIsGiven();
+    const { service, db } = makeService();
+    db.dataSource.findUnique.mockResolvedValue(
+      row({ config: stored('up-old') }),
+    );
+
+    await service.replaceCsvFileService(
+      OWNER,
+      'src-1',
+      csvRequest({ fields: {} }),
+    );
+
+    expect(db.dataSource.update).toHaveBeenCalledTimes(1);
+    expect(purge).toHaveBeenCalledTimes(1);
+    expect(purge.mock.calls[0][1]).toEqual({
+      key_prefix: 'csv-sources/src-1/up-old/',
+    });
+  });
+
+  it('replacing a source that never had a file purges nothing', async () => {
+    pythonStoresWhatItIsGiven();
+    const { service } = makeService();
+
+    await service.replaceCsvFileService(
+      OWNER,
+      'src-1',
+      csvRequest({ fields: {} }),
+    );
+
+    expect(purge).not.toHaveBeenCalled();
+  });
+
+  it('a replace python refuses purges nothing: the old file is still the source’s file', async () => {
+    postToPython.mockRejectedValue(
+      new AppException({ statusCode: 400, message: 'bad file', type: 'ERROR' }),
+    );
+    const { service, db } = makeService();
+    db.dataSource.findUnique.mockResolvedValue(
+      row({ config: stored('up-old') }),
+    );
+
+    await expect(
+      service.replaceCsvFileService(OWNER, 'src-1', csvRequest({ fields: {} })),
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    expect(db.dataSource.update).not.toHaveBeenCalled();
+    expect(purge).not.toHaveBeenCalled();
+  });
+});
+
+describe('a stored file whose row could not be written (CSV-B4)', () => {
+  // Upload goes through postMultipartFileToPython (answering like python); the
+  // delete is a plain postToPython call, acknowledged or refused per test.
+  const remove = jest.mocked(pythonClient.postToPython);
+  function pythonWith(deleteFails = false) {
+    pythonStoresWhatItIsGiven();
+    remove.mockReset();
+    if (deleteFails) remove.mockRejectedValue(new Error('storage down'));
+    else remove.mockResolvedValue({ deleted: 1 });
+  }
+  const deletes = () => remove.mock.calls;
+
+  it('create: the object just stored is deleted, and the original error still surfaces', async () => {
+    pythonWith();
+    const { service, db } = makeService();
+    db.dataSource.create.mockRejectedValue(new Error('db down'));
+
+    await expect(
+      service.createCsvDataSourceService(OWNER, csvRequest()),
+    ).rejects.toThrow('db down');
+
+    const uploaded = postToPython.mock.calls[0][1].fields.key_prefix;
+    expect(deletes()).toHaveLength(1);
+    // Exactly the upload just made, never the whole source or its siblings.
+    expect(deletes()[0][1]).toEqual({ key_prefix: uploaded });
+  });
+
+  it('replace: the NEW object is deleted and the previous file is left alone', async () => {
+    pythonWith();
+    const { service, db } = makeService();
+    db.dataSource.findUnique.mockResolvedValue(
+      row({
+        config: {
+          objectKey: 'csv-sources/src-1/up-old/data.csv',
+          checksum: 'abc',
+          sizeBytes: 10,
+          fileName: 'old.csv',
+          columns: ['TI-1'],
+          timestampColumn: 'timestamp',
+          rowCount: 1,
+          from: null,
+          to: null,
+          numericColumns: ['TI-1'],
+          nonNumericColumns: [],
+          warnings: [],
+          uploadId: 'up-old',
+          uploadedAt: '2026-11-19T00:00:00.000Z',
+        },
+      }),
+    );
+    db.dataSource.update.mockRejectedValue(new Error('db down'));
+
+    await expect(
+      service.replaceCsvFileService(OWNER, 'src-1', csvRequest({ fields: {} })),
+    ).rejects.toThrow('db down');
+
+    const uploaded = postToPython.mock.calls[0][1].fields.key_prefix;
+    expect(deletes()).toHaveLength(1);
+    expect(deletes()[0][1]).toEqual({ key_prefix: uploaded });
+    expect(uploaded).not.toContain('up-old');
+  });
+
+  it('a clean-up that itself fails does not hide the original error', async () => {
+    pythonWith(true);
+    const { service, db } = makeService();
+    db.dataSource.create.mockRejectedValue(new Error('db down'));
+
+    await expect(
+      service.createCsvDataSourceService(OWNER, csvRequest()),
+    ).rejects.toThrow('db down');
   });
 });

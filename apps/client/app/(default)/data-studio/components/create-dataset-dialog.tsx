@@ -20,18 +20,22 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Badge } from '@/components/ui/badge'
 import { useWorkspaces } from '@/hooks/workspace/use-workspaces'
 import { useDataSources } from '@/hooks/use-data-sources'
-import { ChevronDown, Database, FileUp, FolderPlus, Layers } from 'lucide-react'
+import {
+  ChevronDown,
+  Database,
+  FileUp,
+  FolderPlus,
+  Layers,
+  Loader2,
+} from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { DataSourceKind } from '@/lib/mock-data-sources'
-import { csvToDataset, parseCsvText } from '@/lib/csv'
+import { MAX_CSV_SOURCE_BYTES } from '@/lib/csv-source'
+import { dataSourceService } from '@/services/data-sources'
 import type { InitDatasetWizardSeed } from '@/store/dataset-studio'
 import { KIND_META } from '../create/components/add-connection-dialog'
-
-/** Same ceiling the CSV source upload will use (CSV-B1): a bigger file would
- *  be parsed into browser memory here and refused at the server anyway. */
-const MAX_CSV_BYTES = 10 * 1024 * 1024 * 1024
 
 type Origin = 'sources' | 'csv'
 
@@ -78,8 +82,12 @@ export function CreateDatasetDialog({
   // A dataset starts from live data sources OR from a CSV file — never needs
   // both. Choosing the file means there is no data source to pick.
   const [origin, setOrigin] = useState<Origin>('sources')
-  const [csv, setCsv] = useState<InitDatasetWizardSeed['csv'] | null>(null)
+  // The file is stored as a CSV data source on Continue: every step after
+  // Step 2 (EDA, features, cleaning, GOLD) runs on server artifacts, which are
+  // built from a source. A copy parsed only in this tab could never reach them.
+  const [csvFile, setCsvFile] = useState<File | null>(null)
   const [csvError, setCsvError] = useState('')
+  const [uploading, setUploading] = useState(false)
   const csvInputRef = useRef<HTMLInputElement>(null)
 
   const toggleSource = (id: string) =>
@@ -90,41 +98,45 @@ export function CreateDatasetDialog({
       return next
     })
 
-  const readCsv = (file: File) => {
-    setCsv(null)
+  const pickCsv = (file: File) => {
+    setCsvFile(null)
     setCsvError('')
-    if (file.size > MAX_CSV_BYTES) {
-      setCsvError('This file is over 10 GB. Split it or trim the date range.')
+    if (file.size > MAX_CSV_SOURCE_BYTES) {
+      setCsvError('This file is over 10 GB, the largest a CSV source accepts.')
       return
     }
-    const reader = new FileReader()
-    reader.onerror = () => setCsvError('Could not read this file.')
-    reader.onload = e => {
-      const text = (e.target?.result as string | null) ?? ''
-      const dataset = csvToDataset(parseCsvText(text))
-      if (dataset.tags.length === 0) {
-        setCsvError('No columns found. The first line must be the header.')
-      } else if (dataset.rows.length === 0) {
-        setCsvError('The file has a header but no data rows.')
-      } else {
-        setCsv({ dataset, fileName: file.name })
-      }
-    }
-    reader.readAsText(file)
+    setCsvFile(file)
   }
 
   const resetCsv = () => {
-    setCsv(null)
+    setCsvFile(null)
     setCsvError('')
     if (csvInputRef.current) csvInputRef.current.value = ''
   }
 
-  const needsFile = origin === 'csv' && csv === null
+  const needsFile = origin === 'csv' && csvFile === null
 
-  const handleConfirm = () => {
-    if (!name.trim() || !workspaceId || needsFile) return
-    if (origin === 'csv' && csv) {
-      onConfirm(name.trim(), description.trim(), workspaceId, [], csv)
+  const handleConfirm = async () => {
+    if (!name.trim() || !workspaceId || needsFile || uploading) return
+    if (origin === 'csv' && csvFile) {
+      setUploading(true)
+      setCsvError('')
+      try {
+        const res = await dataSourceService.createCsv({
+          name: csvFile.name.replace(/\.csv$/i, '') || csvFile.name,
+          workspaceId,
+          file: csvFile,
+        })
+        onConfirm(name.trim(), description.trim(), workspaceId, [res.data])
+      } catch (err) {
+        // Stays open with the file chosen, so the person can fix and retry.
+        setCsvError(
+          err instanceof Error ? err.message : 'Could not upload this file.',
+        )
+        return
+      } finally {
+        setUploading(false)
+      }
     } else {
       const selectedSources = sources.filter(s => selectedSourceIds.has(s.id))
       onConfirm(name.trim(), description.trim(), workspaceId, selectedSources)
@@ -338,7 +350,7 @@ export function CreateDatasetDialog({
                 className="hidden"
                 onChange={e => {
                   const file = e.target.files?.[0]
-                  if (file) readCsv(file)
+                  if (file) pickCsv(file)
                 }}
               />
               <button
@@ -347,15 +359,13 @@ export function CreateDatasetDialog({
                 className="flex w-full flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-border py-5 transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <FileUp className="h-5 w-5 text-muted-foreground" />
-                {csv ? (
+                {csvFile ? (
                   <>
                     <span className="font-mono text-xs text-foreground">
-                      {csv.fileName}
+                      {csvFile.name}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {csv.dataset.tags.length} columns ·{' '}
-                      {csv.dataset.rows.length.toLocaleString()} rows · click to
-                      change
+                      {formatFileSize(csvFile.size)} · click to change
                     </span>
                   </>
                 ) : (
@@ -370,9 +380,10 @@ export function CreateDatasetDialog({
                 </p>
               )}
               <p className="text-xs text-muted-foreground">
-                No data source needed: the file holds the readings. The first
-                line is the header; a column named like time, date or timestamp
-                is used as the time.
+                No data source to pick: on Continue the file (up to 10 GB) is
+                stored as a CSV source in this workspace, so every step can read
+                it. The first line is the header; a column named like time, date
+                or timestamp is used as the time.
               </p>
             </div>
           )}
@@ -388,15 +399,25 @@ export function CreateDatasetDialog({
           </Button>
           <Button
             size="sm"
-            disabled={!name.trim() || !workspaceId || needsFile}
-            onClick={handleConfirm}
+            disabled={!name.trim() || !workspaceId || needsFile || uploading}
+            onClick={() => void handleConfirm()}
             className="gap-1.5"
           >
-            <FolderPlus className="h-3.5 w-3.5" />
-            Continue
+            {uploading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <FolderPlus className="h-3.5 w-3.5" />
+            )}
+            {uploading ? 'Uploading…' : 'Continue'}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   )
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
 }

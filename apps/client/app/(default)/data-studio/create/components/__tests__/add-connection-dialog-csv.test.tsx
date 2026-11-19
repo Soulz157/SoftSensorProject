@@ -146,18 +146,22 @@ describe('AddConnectionDialog — a CSV source with its file', () => {
     expect(onOpenChange).not.toHaveBeenCalled()
   })
 
-  it('refuses a file over 50 MB before sending it', async () => {
+  it('accepts a large file (the server streams it) but refuses one over 10 GB', async () => {
     await openCsvForm()
     await userEvent.type(screen.getByLabelText('Connection name'), 'x')
-    const huge = csvFile()
-    Object.defineProperty(huge, 'size', { value: 51 * 1024 * 1024 })
+    const save = screen.getByRole('button', { name: /Save & Connect/ })
 
+    const big = csvFile()
+    Object.defineProperty(big, 'size', { value: 2 * 1024 * 1024 * 1024 })
+    await userEvent.upload(fileInput(), big)
+    expect(save).toBeEnabled()
+
+    const huge = csvFile('huge.csv')
+    Object.defineProperty(huge, 'size', { value: 11 * 1024 * 1024 * 1024 })
     await userEvent.upload(fileInput(), huge)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('over 50 MB')
-    expect(
-      screen.getByRole('button', { name: /Save & Connect/ }),
-    ).toBeDisabled()
+    expect(await screen.findByRole('alert')).toHaveTextContent('over 10 GB')
+    expect(save).toBeDisabled()
     expect(h.createCsv).not.toHaveBeenCalled()
   })
 

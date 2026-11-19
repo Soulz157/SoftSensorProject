@@ -41,10 +41,15 @@ from config import settings
 from intergrations.object_store import (
     CSV_SOURCE_FILENAME,
     CSV_SOURCE_ROOT,
+    TIMESTAMP_COLUMN,
+    ObjectNotFoundError,
     ObjectStore,
+    assert_frame_shape,
     csv_source_key,
     is_csv_source_prefix,
+    status_column,
 )
+from services.data_service import parse_interval
 
 #: A fence against a pathological header. Wider than any real tag list; the
 #: widest artifact documented in this codebase is 16,001 columns, but that is a
@@ -62,6 +67,13 @@ _MIN_CHUNK_ROWS = 1_000
 #: rows of 50 tags is already ~5M numbers.
 MAX_SLICE_CELLS = 3_000_000
 DEFAULT_SLICE_ROWS = 200_000
+
+#: A CSV source becomes a dataset frame by averaging into time buckets, because
+#: every later stage (cleaning, features, training) holds its whole frame in
+#: memory. These bound that frame: rows, and rows x tags. 2M rows x 10 tags is
+#: ~180 MB as value + status columns; a PI fetch is far below this.
+MAX_BRONZE_ROWS = 2_000_000
+MAX_BRONZE_CELLS = 20_000_000
 
 #: Same test as `detectTimestampColumn` in apps/client/lib/csv.ts.
 _TIME_NAME = re.compile(r"time|date|timestamp", re.IGNORECASE)
@@ -447,6 +459,24 @@ class CsvRowsSpec:
     start_time: str | None
     end_time: str | None
     limit: int
+    #: When set, the rows are averaged into time buckets of this width (CSV-B3)
+    #: instead of read raw -- the same frame the dataset BRONZE is built from.
+    interval: str | None = None
+
+
+@contextmanager
+def _open_stored(store: ObjectStore, key: str) -> Iterator[IO[bytes]]:
+    """Open the stored file for a forward read. A file that is gone (deleted
+    behind the source's back, bucket swapped) is reported as what to do about
+    it, not as an object key; any other storage failure passes through."""
+    try:
+        with store.open_binary_stream(key) as raw:
+            yield raw
+    except ObjectNotFoundError:
+        raise ValueError(
+            "The stored CSV file is missing. Upload the file again from "
+            "Data Sources."
+        ) from None
 
 
 def assert_csv_source_key(key: str) -> None:
@@ -473,6 +503,8 @@ def read_rows(store: ObjectStore, spec: CsvRowsSpec) -> dict[str, Any]:
     assert_csv_source_key(spec.object_key)
     if not spec.columns:
         raise ValueError("Choose at least one tag to read.")
+    if spec.interval:
+        return _read_buckets(store, spec)
 
     start = pd.Timestamp(spec.start_time) if spec.start_time else None
     end = pd.Timestamp(spec.end_time) if spec.end_time else None
@@ -481,7 +513,7 @@ def read_rows(store: ObjectStore, spec: CsvRowsSpec) -> dict[str, Any]:
 
     row_limit = max(1, min(spec.limit, MAX_SLICE_CELLS // max(1, len(spec.columns))))
 
-    with store.open_binary_stream(spec.object_key) as raw:
+    with _open_stored(store, spec.object_key) as raw:
         header = _header_of_unseekable(raw)
     # The header is read from its own short GET, so the scan below can stream a
     # second one from byte 0 without needing a seekable object.
@@ -503,7 +535,7 @@ def read_rows(store: ObjectStore, spec: CsvRowsSpec) -> dict[str, Any]:
     unreadable = 0
     truncated = False
 
-    with store.open_binary_stream(spec.object_key) as raw:
+    with _open_stored(store, spec.object_key) as raw:
         with _chunks_unseekable(raw, header, use) as chunks:
             for chunk in chunks:
                 scanned += len(chunk)
@@ -553,6 +585,185 @@ def read_rows(store: ObjectStore, spec: CsvRowsSpec) -> dict[str, Any]:
         "row_limit": row_limit,
         "scanned_rows": scanned,
         "skipped_unreadable_time": unreadable,
+    }
+
+
+@dataclass(frozen=True)
+class CsvBronzeSpec:
+    object_key: str
+    #: Tags to include, in this order. Each must be a column of the file.
+    columns: list[str]
+    timestamp_column: str | None
+    #: Naive Bangkok wall-clock ISO strings, both inclusive; either may be None.
+    start_time: str | None
+    end_time: str | None
+    #: Bucket width: `<number><s|m|h|d>`, the same grammar as a PI summary.
+    interval: str
+
+
+def aggregate_to_frame(store: ObjectStore, spec: CsvBronzeSpec) -> pd.DataFrame:
+    """The stored file as a canonical value + status frame, averaged per time bucket.
+
+    The WHOLE file (or the chosen range) is read, in chunks, so memory follows
+    the number of buckets and not the number of rows: a 10 GiB file of 65M rows
+    at a one-minute interval is a few hundred thousand buckets.
+
+    * Bucket start is the stamp, like a PI summary; the value is the mean of the
+      finite readings in the bucket.
+    * A bucket (or one tag in it) with no finite reading is the canonical Bad
+      hole (`0.0`, status Bad), never NaN and never a missing row, so the time
+      axis is regular from the first to the last bucket.
+    * File order is irrelevant and duplicate times are simply averaged, so the
+      file needs no sorting; rows whose time cannot be read are skipped.
+    """
+    assert_csv_source_key(spec.object_key)
+    if not spec.columns:
+        raise ValueError("Choose at least one tag to read.")
+    if spec.timestamp_column is None:
+        raise ValueError(
+            "This file has no time column, so it cannot be averaged into time "
+            "buckets. Choose a time column on the data source."
+        )
+    width = pd.Timedelta(parse_interval(spec.interval))
+
+    start = pd.Timestamp(spec.start_time) if spec.start_time else None
+    end = pd.Timestamp(spec.end_time) if spec.end_time else None
+    if start is not None and end is not None and end < start:
+        raise ValueError("end_time must not be before start_time.")
+
+    with _open_stored(store, spec.object_key) as raw:
+        header = _header_of_unseekable(raw)
+    wanted = list(dict.fromkeys(spec.columns))
+    unknown = [c for c in wanted if c not in header]
+    if unknown:
+        shown = ", ".join(unknown[:_PREVIEW_NAMES])
+        raise ValueError(f"These tags are not in the file: {shown}.")
+    if spec.timestamp_column not in header:
+        raise ValueError(f"The time column '{spec.timestamp_column}' is not in the file.")
+
+    positions = {name: header.index(name) for name in wanted}
+    time_pos = header.index(spec.timestamp_column)
+    use = sorted({*positions.values(), time_pos})
+
+    sums = pd.DataFrame(columns=wanted, dtype="float64")
+    counts = pd.DataFrame(columns=wanted, dtype="int64")
+    seen = pd.DatetimeIndex([])
+
+    with _open_stored(store, spec.object_key) as raw:
+        with _chunks_unseekable(raw, header, use) as chunks:
+            for chunk in chunks:
+                times = _parse_times(chunk.iloc[:, use.index(time_pos)])
+                keep = times.notna()
+                if start is not None:
+                    keep &= times >= start
+                if end is not None:
+                    keep &= times <= end
+                if not keep.any():
+                    continue
+
+                picked = chunk[keep]
+                buckets = times[keep].dt.floor(width)
+                numbers = pd.DataFrame(
+                    {
+                        name: pd.to_numeric(
+                            picked.iloc[:, use.index(pos)].str.strip(),
+                            errors="coerce",
+                        )
+                        for name, pos in positions.items()
+                    },
+                    index=picked.index,
+                ).astype("float64")
+                numbers = numbers.where(np.isfinite(numbers))
+
+                grouped = numbers.groupby(buckets)
+                sums = sums.add(grouped.sum(), fill_value=0.0)
+                counts = counts.add(grouped.count(), fill_value=0)
+                seen = seen.union(pd.DatetimeIndex(grouped.size().index))
+
+                if len(seen) > MAX_BRONZE_ROWS:
+                    raise _too_large(len(seen), len(wanted), spec.interval)
+
+    if len(seen) == 0:
+        raise ValueError(
+            "No readable rows in the chosen time range. Check the time column "
+            "and the range."
+        )
+
+    first, last = seen.min(), seen.max()
+    n_rows = int((last - first) // width) + 1
+    if n_rows > MAX_BRONZE_ROWS or n_rows * len(wanted) > MAX_BRONZE_CELLS:
+        raise _too_large(n_rows, len(wanted), spec.interval)
+
+    grid = pd.date_range(first, last, freq=width)
+    sums = sums.reindex(grid)
+    counts = counts.reindex(grid).fillna(0).astype("int64")
+
+    data: dict[str, Any] = {TIMESTAMP_COLUMN: grid.astype("datetime64[ns]")}
+    for name in wanted:
+        good = counts[name].to_numpy() > 0
+        mean = np.zeros(len(grid), dtype="float64")
+        mean[good] = sums[name].to_numpy()[good] / counts[name].to_numpy()[good]
+        data[name] = mean
+        data[status_column(name)] = np.where(good, 0, 1).astype("int8")
+    frame = pd.DataFrame(data)
+    assert_frame_shape(frame)
+    return frame
+
+
+def _too_large(rows: int, tags: int, interval: str) -> ValueError:
+    return ValueError(
+        f"At a {interval} interval this would be {rows:,} rows x {tags} tags, "
+        f"over the limit of {MAX_BRONZE_ROWS:,} rows and {MAX_BRONZE_CELLS:,} "
+        "values. Choose a longer interval or a narrower time range."
+    )
+
+
+def _read_buckets(store: ObjectStore, spec: CsvRowsSpec) -> dict[str, Any]:
+    """`read_rows` for an interval: the whole file (or range) averaged per time
+    bucket, so the browser holds the SAME rows the server builds BRONZE from.
+
+    A Bad hole is a null cell (the client turns null into a Bad cell, as it
+    does for a raw unreadable value). `scanned_rows` counts buckets here: a raw
+    row count is not tracked by the aggregation.
+    """
+    frame = aggregate_to_frame(
+        store,
+        CsvBronzeSpec(
+            object_key=spec.object_key,
+            columns=spec.columns,
+            timestamp_column=spec.timestamp_column,
+            start_time=spec.start_time,
+            end_time=spec.end_time,
+            interval=spec.interval or "",
+        ),
+    )
+    wanted = list(dict.fromkeys(spec.columns))
+    row_limit = max(1, min(spec.limit, MAX_SLICE_CELLS // max(1, len(wanted))))
+    truncated = len(frame) > row_limit
+    shown = frame.iloc[:row_limit]
+    stamps = [t.isoformat() for t in shown[TIMESTAMP_COLUMN]]
+    columns = {
+        name: [
+            _json_number(v) if good else None
+            for v, good in zip(
+                shown[name].to_numpy(dtype="float64"),
+                (shown[status_column(name)].to_numpy() == 0),
+            )
+        ]
+        for name in wanted
+    }
+    rows = [
+        [stamps[i], *(columns[name][i] for name in wanted)]
+        for i in range(len(shown))
+    ]
+    return {
+        "columns": wanted,
+        "timestamp_column": spec.timestamp_column,
+        "rows": rows,
+        "truncated": truncated,
+        "row_limit": row_limit,
+        "scanned_rows": len(frame),
+        "skipped_unreadable_time": 0,
     }
 
 
@@ -616,3 +827,33 @@ def _chunks_unseekable(
             yield generate()
         finally:
             text.detach()
+
+
+# ── removal ──────────────────────────────────────────────────────────────────
+
+
+def is_csv_source_scope(prefix: str) -> bool:
+    """`csv-sources/{sourceId}/` (every upload of a source) or
+    `csv-sources/{sourceId}/{uploadId}/` (one), and nothing else.
+
+    Deleting by prefix is only as safe as the prefix, so the shape is checked
+    here rather than trusted: a bare `csv-sources/` would wipe every source's
+    file, and `..` or an empty segment could climb out of the root.
+    """
+    if not prefix.startswith(CSV_SOURCE_ROOT) or not prefix.endswith("/"):
+        return False
+    parts = prefix[len(CSV_SOURCE_ROOT) : -1].split("/")
+    return len(parts) in (1, 2) and all(
+        segment and segment not in (".", "..") and "\\" not in segment
+        for segment in parts
+    )
+
+
+def delete_stored(store: ObjectStore, prefix: str) -> int:
+    """Remove the stored file(s) under `prefix`; returns how many objects went."""
+    if not is_csv_source_scope(prefix):
+        raise ValueError(
+            f"key_prefix must look like '{CSV_SOURCE_ROOT}<sourceId>/' or "
+            f"'{CSV_SOURCE_ROOT}<sourceId>/<uploadId>/'."
+        )
+    return int(store.delete_prefix(prefix))

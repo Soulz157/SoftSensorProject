@@ -56,11 +56,15 @@ export function UserActionsDialog({
   const [isDeleting, setIsDeleting] = useState(false)
 
   const [plans, setPlans] = useState<PlanInfo[]>([])
-  const [planId, setPlanId] = useState<string>(
-    user.subscriptions?.[0]?.plan?.id ?? '',
-  )
+  // An expired plan is shown on the list for its end date, but it is not the
+  // user's current plan: nothing here should pre-select it as one.
+  const livePlan =
+    user.subscriptions?.[0]?.status === 'EXPIRED'
+      ? undefined
+      : user.subscriptions?.[0]
+  const [planId, setPlanId] = useState<string>(livePlan?.plan?.id ?? '')
   const [isSavingPlan, setIsSavingPlan] = useState(false)
-  const currentPlanName = user.subscriptions?.[0]?.plan?.name ?? null
+  const currentPlanName = livePlan?.plan?.name ?? null
 
   const fullName =
     [user.firstName, user.lastName].filter(Boolean).join(' ') || '—'
@@ -230,7 +234,7 @@ export function UserActionsDialog({
                 isSavingPlan ||
                 isDeleted ||
                 !planId ||
-                planId === (user.subscriptions?.[0]?.plan?.id ?? '')
+                planId === (livePlan?.plan?.id ?? '')
               }
             >
               {isSavingPlan && (

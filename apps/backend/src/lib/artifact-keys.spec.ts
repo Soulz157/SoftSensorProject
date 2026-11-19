@@ -5,6 +5,7 @@ import {
   classForKey,
   csvSourceKey,
   csvSourcePrefix,
+  csvSourceScope,
   draftRunKey,
   isDraftRunKey,
   modelRunKey,
@@ -27,6 +28,14 @@ describe('csv source keys (CSV-B1)', () => {
 
     expect(prefix).toBe('csv-sources/src-1/up-1/');
     expect(csvSourceKey(prefix)).toBe('csv-sources/src-1/up-1/data.csv');
+  });
+
+  it('names every upload of a source by a prefix that cannot match a sibling', () => {
+    expect(csvSourceScope('src-1')).toBe('csv-sources/src-1/');
+    // the trailing slash is what keeps src-1 from matching src-10
+    expect(
+      csvSourcePrefix('src-10', 'up-1').startsWith(csvSourceScope('src-1')),
+    ).toBe(false);
   });
 
   it('classes a csv source file as referenced, never sweepable', () => {

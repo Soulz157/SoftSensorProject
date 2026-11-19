@@ -8,7 +8,7 @@ import type { FastifyRequest } from 'fastify';
 import type { MultipartFields } from '@fastify/multipart';
 import { z } from 'zod';
 import { logEntry } from '@/lib/workspace-log';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import {
   PrismaService,
   PrismaTypes,
@@ -19,16 +19,25 @@ import { encryptSecret } from '@/lib/crypto';
 import { dataSourceAccessWhere } from '@/lib/data-source-access';
 import { activityNames, recordActivityWith } from '@/lib/activity';
 import { ACTIVITY } from '@/lib/activity-events';
-import { csvSourceKey, csvSourcePrefix } from '@/lib/artifact-keys';
+import {
+  csvSourceKey,
+  csvSourcePrefix,
+  csvSourceScope,
+} from '@/lib/artifact-keys';
 import {
   PythonCsvUploadSchema,
   describeBytes,
   maxCsvUploadBytes,
   isCsvSource,
+  readCsvConfig,
   toCsvConfig,
   type CsvSourceConfig,
 } from '@/lib/csv-source';
-import { postMultipartFileToPython, PYTHON_TIMEOUT } from '@/lib/python-client';
+import {
+  postMultipartFileToPython,
+  postToPython,
+  PYTHON_TIMEOUT,
+} from '@/lib/python-client';
 import type {
   CreateDataSourceDto,
   UpdateDataSourceDto,
@@ -52,6 +61,8 @@ type DataSourceWithUser = PrismaModels.DataSourceModel & {
 
 @Injectable()
 export class DataSourceAuthorizedService {
+  private readonly logger = new Logger(DataSourceAuthorizedService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   private mapToResponse(item: DataSourceWithUser, userId: string) {
@@ -279,6 +290,27 @@ export class DataSourceAuthorizedService {
   // ── CSV sources ───────────────────────────────────────────────────────────
 
   /**
+   * Remove stored CSV file(s) after the row that pointed at them has changed.
+   *
+   * Best effort BY DESIGN. By now the database is already right (the source is
+   * gone, or points at the new file), so a storage hiccup must not turn a
+   * completed request into an error; the cost of a miss is an orphaned object,
+   * not a wrong answer. A 10 GiB file makes that cost real, so a failure is
+   * logged with the prefix (never the file name or body).
+   */
+  private async purgeCsvFiles(prefix: string): Promise<void> {
+    try {
+      await postToPython(
+        '/v1/data-sources/csv/delete',
+        { key_prefix: prefix },
+        PYTHON_TIMEOUT.fetch,
+      );
+    } catch {
+      this.logger.warn(`csv_purge_failed prefix=${prefix}`);
+    }
+  }
+
+  /**
    * Land the uploaded part in a temp file and hand it to `use`, deleting the
    * file afterwards whatever happens.
    *
@@ -415,8 +447,9 @@ export class DataSourceAuthorizedService {
 
       // Minted here, before the upload, because it is half the object prefix.
       // The row is written only AFTER python has stored the file, so a refused
-      // file leaves no source behind. (An object stored for a row that then
-      // fails to insert is unreferenced; CSV-B4 sweeps those.)
+      // file leaves no source behind. An object stored for a row that then
+      // fails to insert would be unreferenced, so it is deleted right away
+      // (a crash between the two steps can still orphan one).
       const sourceId = randomUUID();
       const config = await this.storeCsv(sourceId, file);
       const item = await this.persistNewSource(user.id, {
@@ -430,6 +463,9 @@ export class DataSourceAuthorizedService {
         config: this.toJsonInput(config),
         status: 'connected',
         workspaceId: file.workspaceId,
+      }).catch(async (err: unknown) => {
+        await this.purgeCsvFiles(csvSourcePrefix(sourceId, config.uploadId));
+        throw err;
       });
       return {
         statusCode: 201,
@@ -442,9 +478,9 @@ export class DataSourceAuthorizedService {
 
   /**
    * Replace a CSV source's file. Also how a CSV connection saved before upload
-   * existed (config `{}`) gets its first file. The previous object is left in
-   * place for now (CSV-B4 deletes it); datasets already built from it keep
-   * their own BRONZE either way.
+   * existed (config `{}`) gets its first file. The previous object is deleted
+   * once the row points at the new one; datasets already built from it keep
+   * their own data either way.
    */
   async replaceCsvFileService(
     user: Auth.UserPayload,
@@ -465,11 +501,25 @@ export class DataSourceAuthorizedService {
     }
     return this.withCsvUpload(req, async (file) => {
       const config = await this.storeCsv(id, file);
-      const item = await this.prisma.dataSource.update({
-        where: { id },
-        data: { config: this.toJsonInput(config) },
-        include: { createdBy: { select: { firstName: true, lastName: true } } },
-      });
+      const item = await this.prisma.dataSource
+        .update({
+          where: { id },
+          data: { config: this.toJsonInput(config) },
+          include: {
+            createdBy: { select: { firstName: true, lastName: true } },
+          },
+        })
+        .catch(async (err: unknown) => {
+          // The row still points at the previous file, so only the NEW upload
+          // is dead weight; the previous one must stay.
+          await this.purgeCsvFiles(csvSourcePrefix(id, config.uploadId));
+          throw err;
+        });
+      // The row now points at the new file; the old one is dead weight.
+      const previous = readCsvConfig(existing.config);
+      if (previous) {
+        await this.purgeCsvFiles(csvSourcePrefix(id, previous.uploadId));
+      }
       return {
         statusCode: 200,
         message: 'CSV file replaced successfully',
@@ -588,6 +638,10 @@ export class DataSourceAuthorizedService {
       existing.workspaceId,
       null,
     );
+    // A CSV source owns its stored files; they go with it.
+    if (isCsvSource(existing.type)) {
+      await this.purgeCsvFiles(csvSourceScope(id));
+    }
     return {
       statusCode: 200,
       message: 'Data source deleted successfully',

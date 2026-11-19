@@ -400,6 +400,11 @@ export class DataSourceConnectService {
             ...(params.startTime && { start_time: params.startTime }),
             ...(params.endTime && { end_time: params.endTime }),
             ...(params.maxRows && { limit: params.maxRows }),
+            // CSV-B3. With an interval the rows are averaged per time bucket,
+            // the same frame the dataset BRONZE is built from.
+            ...(params.summaryDuration && {
+              interval: params.summaryDuration,
+            }),
           },
           PYTHON_TIMEOUT.csvRead,
         );

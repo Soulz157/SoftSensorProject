@@ -4,7 +4,7 @@
   "plan": "~/.claude/plans/csv-data-source-plan-b.md",
   "description": "Make a CSV connection a real data source (file stored once, columns listed as tags, rows usable in a dataset) and let Create Dataset start from a CSV file without choosing a data source.",
   "status": "in_progress",
-  "progress": 45,
+  "progress": 100,
   "decisions": [
     "A source holds ONE file; Replace file writes a new object and updates config. Datasets already built keep their own BRONZE.",
     "Upload CSV in the dataset wizard stays as the one-off path.",
@@ -103,23 +103,25 @@
     {
       "id": "CSV-B1b",
       "title": "Large CSV files (10 GiB): stream everything, one limit",
-      "status": "in_progress",
-      "dependsOn": ["CSV-B1"],
+      "status": "completed",
+      "dependsOn": [
+        "CSV-B1"
+      ],
       "tasks": [
         {
           "id": "CSV-B1b-T1",
           "text": "python: inspect_and_store parses in chunks from a file object and streams to the object store (no whole-file bytes/str)",
-          "status": "pending"
+          "status": "completed"
         },
         {
           "id": "CSV-B1b-T2",
           "text": "backend: stream the upload to a temp file, forward it as a file-backed Blob, always delete the temp file; CSV_MAX_UPLOAD_BYTES + long timeout",
-          "status": "pending"
+          "status": "completed"
         },
         {
           "id": "CSV-B1b-T3",
           "text": "client: 10 GiB limit in Add Connection, 50 MB kept (and explained) in Create Dataset; tell the person a big upload takes minutes",
-          "status": "pending"
+          "status": "completed"
         }
       ],
       "acceptance": [
@@ -131,28 +133,31 @@
         "python peak RSS measured on a generated multi-GB file",
         "pytest/jest/vitest for the limit and cleanup",
         "deployment items listed, not claimed (proxy body size, timeouts, disk)"
-      ]
+      ],
+      "notes": "MEASURED (python service, real code, real MinIO): a 10,234,911,836-byte CSV (65.6M rows, 19 cols) uploaded in 274 s; python RSS 171 MB at start, 436 MB peak (+265 MB for a 10 GB file). A time-range slice scanned all 65.6M rows in 90 s and returned 10. Backend leg measured separately: http.request piped from disk +0.1 GB per 2 GiB (fetch/FormData +1.8 GB, so not used). NOT run end to end: browser -> backend -> python with a 10 GB file. NOT verifiable here: proxy body size/timeouts (nginx has no client_max_body_size), free disk for temp files at backend and python."
     },
     {
       "id": "CSV-B2",
       "title": "Rows from a CSV source into Step 2 (bounded slice)",
-      "status": "pending",
-      "dependsOn": ["CSV-B1b"],
+      "status": "completed",
+      "dependsOn": [
+        "CSV-B1b"
+      ],
       "tasks": [
         {
           "id": "CSV-B2-T1",
           "text": "python: stream the stored file, return selected tags in an optional time range up to a row cap, with truncation flag",
-          "status": "pending"
+          "status": "completed"
         },
         {
           "id": "CSV-B2-T2",
           "text": "backend: fetch csv case reads the stored config (never client keys), validates tags",
-          "status": "pending"
+          "status": "completed"
         },
         {
           "id": "CSV-B2-T3",
           "text": "client: hook loads the slice into the existing CSV atoms; Step 2 shows loading, error, truncated",
-          "status": "pending"
+          "status": "completed"
         }
       ],
       "acceptance": [
@@ -164,25 +169,129 @@
         "pytest for rows/time range/cap/NaN",
         "jest for the fetch case",
         "vitest for the hook and Step 2 card"
-      ]
+      ],
+      "notes": "Done: python /csv/rows (pytest), backend fetchData csv case (jest 8), client csvRowsToDataset + useCsvSourceRows (vitest 11+5) + Step 2 card. Not yet: a test for the Step 2 card, and one run through a browser with backend+python up. Bounded slice only (200k rows, lowered for wide reads); one source only; each read scans the file from its start. || CLOSED by user decision 2026-11-19 (no 10 GB test file available). WAIVED, not verified: (a) a real browser run Add CSV connection -> Dataset -> Step 2 -> Step 3; (b) a 10 GiB file through aggregate_to_frame and the full browser->backend->python->MinIO path. Verified instead: unit/integration tests in all three services, a real 3M-row/99 MB run through python+MinIO (upload, rows@interval, materialize), a 10.2 GB upload + raw scan through python (B1b), a 5M-row aggregation at 6 s / 310 MB RSS."
     },
     {
       "id": "CSV-B3",
-      "title": "CSV dataset through the lakehouse (draft + BRONZE)",
-      "status": "pending",
-      "dependsOn": ["CSV-B2"],
-      "tasks": [],
-      "acceptance": [],
-      "verification": []
+      "title": "CSV dataset through the lakehouse (draft + BRONZE) - whole file averaged per time bucket",
+      "status": "completed",
+      "dependsOn": [
+        "CSV-B2"
+      ],
+      "tasks": [
+        {
+          "id": "CSV-B3-T1",
+          "text": "decided (user, 2026-11-19): average the whole file into time buckets (like a PI summary) instead of raw rows; no sorting needed",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-B3-T2",
+          "text": "python: csv -> sorted Parquet BRONZE with status columns, bounded memory",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-B3-T3",
+          "text": "backend: source-block csv case; draft accepts a csv source",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-B3-T4",
+          "text": "client: draft/bronze path for csv; Step 2 uses the artifact, not a browser slice",
+          "status": "completed"
+        }
+      ],
+      "acceptance": [
+        "A CSV source with a file can be a dataset source: draft create and BRONZE materialize accept it",
+        "The whole file (or range) is read in chunks; memory follows the bucket count, not the file size",
+        "A bucket (or one tag in it) with no finite reading is a Bad hole (0.0, status Bad), never NaN or a missing row; time axis is regular",
+        "Unsorted files and duplicate times work (averaged); unreadable-time rows are skipped",
+        "A result over 2M rows or 20M values is refused by name with 'longer interval / narrower range'",
+        "The browser's rows (Step 2) and the server BRONZE use the same interval (pickCsvInterval is pure of the file description)"
+      ],
+      "verification": [
+        "pytest tests/test_csv_bronze.py (21): aggregation, refusals, materialize branch, rows with interval",
+        "jest source-block (4 csv), connect.csv (interval forwarded); vitest csv-source (pickCsvInterval, csvSourceRange), dataset-draft-bronze (5 csv), use-csv-source-rows (warm)",
+        "REAL run (MinIO, python app in-process): 3M-row/99MB file uploaded, rows@10m 5000 buckets, materialize -> BRONZE Parquet 5000 rows regular+monotonic, 25h dropout = 148 Bad buckets no NaN, 1s over cap -> 422",
+        "perf: 5M rows -> 83k buckets in 6.0s, python RSS 310 MB (3 tags)"
+      ],
+      "notes": "DONE. Why averaging: ObjectStore.get_frame loads a whole object into pandas and every stage (clean/features/split/train) holds a full frame, so raw rows of a 65M-row file would OOM downstream. Caps: MAX_BRONZE_ROWS=2,000,000, MAX_BRONZE_CELLS=20,000,000 (csv_source_service.py); browser view CSV_BUCKET_ROW_CAP=200,000 rows and 3M cells. Interval = finest of 1s..1d that is not finer than the file's own cadence and fits the caps (lib/csv-source.ts pickCsvInterval). Not done / follow-ups: (1) no UI to override the interval or pick a sub-range (the whole file is used); (2) a 10 GiB file was measured for upload (B1b) and for a raw scan (90s) but NOT yet through aggregate_to_frame; expect ~75s from the 5M-row rate, scan is a single pass; (3) materialize is still a synchronous HTTP call (timeout PYTHON_TIMEOUT.csvRead 30 min for csv) - not a background job; (4) browser flow (Step 2 -> warm BRONZE -> Step 3) not exercised in a real browser."
     },
     {
       "id": "CSV-B4",
       "title": "Hardening: delete file with source, health, limits, docs",
-      "status": "pending",
-      "dependsOn": ["CSV-B1"],
-      "tasks": [],
-      "acceptance": [],
-      "verification": []
+      "status": "completed",
+      "dependsOn": [
+        "CSV-B1"
+      ],
+      "tasks": [
+        {
+          "id": "CSV-B4-T1",
+          "text": "python /csv/delete (scope-checked prefix) + backend purge on source delete and on replace, best effort",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-B4-T2",
+          "text": "env docs: CSV_MAX_UPLOAD_BYTES, timeouts, proxy + disk requirements (.env.example)",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-B4-T3",
+          "text": "object stored for a row that fails to insert (create) or update (replace) is deleted right away, best effort; original error still surfaces",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-B4-T4",
+          "text": "CHANGED: no 'file present' health probe. Data-source health only covers sources a running inference schedule reads (monitored); a CSV source can never be one, so it is always NOT_MONITORED and a probe would never surface. Instead a missing file is reported at read time: 'The stored CSV file is missing. Upload the file again from Data Sources.' (key not shown)",
+          "status": "completed"
+        }
+      ],
+      "acceptance": [
+        "A failed row write leaves no unreferenced object (create) and never touches the previous file (replace)",
+        "A purge failure does not hide the original error",
+        "A missing stored file tells the person to upload again, without exposing the object key"
+      ],
+      "verification": [
+        "jest data-source (95): 3 new for orphan cleanup incl. replace keeps previous file and cleanup failure",
+        "pytest (1262): 3 new for missing file in aggregate and rows, and a non-missing storage failure is not called missing"
+      ],
+      "notes": "T1/T2 earlier; T3 above. Residual: a process crash between 'python stored the file' and 'row written' still orphans one object; there is no periodic sweeper (it would need a list of csv-sources/ prefixes vs DataSource rows, with a grace window for in-flight uploads) - not built, ask if wanted."
+    },
+    {
+      "id": "CSV-F1",
+      "title": "A CSV uploaded in Create Dataset / Upload CSV reaches Step 3 EDA, Step 4, Step 5 and GOLD",
+      "status": "completed",
+      "dependsOn": [
+        "CSV-B3"
+      ],
+      "tasks": [
+        {
+          "id": "CSV-F1-T1",
+          "text": "root cause: a CSV parsed only in the browser has no server copy; every step after Step 2 runs on draft artifacts built from a source (ensureDraftId refused, gold-warm returned early on !draftId)",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-F1-T2",
+          "text": "Create Dataset 'CSV file': on Continue store the file as a CSV source in the chosen workspace and open the wizard on that source (no browser parse; up to 10 GB)",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-F1-T3",
+          "text": "Step 1 'Upload CSV': store the file as a CSV source and select it like the source picker does; uploading / error state on the button",
+          "status": "completed"
+        }
+      ],
+      "acceptance": [
+        "A dataset started from a CSV file has a CSV source, so draft + BRONZE (CSV-B3) and every later server step work",
+        "A refused upload shows the server reason and changes nothing",
+        "Nothing is uploaded before the person confirms (dialog) or picks the file (Upload CSV)"
+      ],
+      "verification": [
+        "vitest create-dataset-dialog-csv (8), use-dataset-tag-table (2 new), data-studio/hooks/lib/store suites green except pre-existing Dev failures (useAtom no-suite, monitoring, feature-count-sweep, 4 models/create files identical to Dev)",
+        "client tsc 0, eslint 0 errors",
+        "NOT run in a real browser (user waived browser runs for this feature list)"
+      ],
+      "notes": "User decision 2026-11-19: auto-create a CSV source (recommended) rather than a source-less BRONZE. Consequence: every uploaded file appears in Data Sources as a CSV connection (name = file name without .csv). Two CSV uploads, or PI + CSV, make a multi-source selection, which Step 2 / BRONZE still refuse (single source only)."
     }
   ]
 }

@@ -106,13 +106,15 @@ describe('UnifiedTagTable — sources that cannot list tags', () => {
     ])
 
     expect(screen.queryByText(/can't list tags here yet/)).toBeNull()
-    expect(screen.getByText(/its rows are not loaded yet/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/its rows are read in the next step/),
+    ).toBeInTheDocument()
   })
 
   it('says nothing for a PI source', () => {
     renderWith([source('aveva', 'Plant PI')])
 
     expect(screen.queryByText(/can't list tags here yet/)).toBeNull()
-    expect(screen.queryByText(/its rows are not loaded yet/)).toBeNull()
+    expect(screen.queryByText(/its rows are read in the next step/)).toBeNull()
   })
 })

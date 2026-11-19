@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { dataSourceService } from '@/services/data-sources'
+import { MAX_CSV_SOURCE_BYTES } from '@/lib/csv-source'
 import {
   Dialog,
   DialogContent,
@@ -75,9 +76,6 @@ export const KIND_META: Record<
 }
 
 const ALL_KINDS = Object.keys(KIND_META) as DataSourceKind[]
-
-/** The server refuses more; checked here so the person is told before waiting. */
-const MAX_CSV_BYTES = 50 * 1024 * 1024
 
 interface NewSourceForm {
   name: string
@@ -191,7 +189,7 @@ export function AddConnectionDialog({
 
   const chooseCsv = (file: File | null) => {
     setSaveError('')
-    if (file && file.size > MAX_CSV_BYTES) {
+    if (file && file.size > MAX_CSV_SOURCE_BYTES) {
       setCsvFile(null)
       setSaveError('This file is over 10 GB. Split it or trim the date range.')
       return
@@ -463,8 +461,9 @@ export function AddConnectionDialog({
                     autoComplete="off"
                   />
                   <p className="text-xs text-muted-foreground">
-                    UTF-8, header on the first line, up to 10 GB. Times without
-                    a zone are read as Bangkok local time.
+                    UTF-8, header on the first line, up to 10 GB. A large file
+                    can take several minutes to upload: keep this tab open.
+                    Times without a zone are read as Bangkok local time.
                   </p>
                 </div>
               </div>
