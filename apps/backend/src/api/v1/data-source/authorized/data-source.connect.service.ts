@@ -7,6 +7,7 @@ import { decryptSecret } from '@/lib/crypto';
 import { dataSourceAccessWhere } from '@/lib/data-source-access';
 import { postToPython, PYTHON_TIMEOUT } from '@/lib/python-client';
 import { buildPiCredentials } from '@/lib/source-block';
+import { readCsvConfig } from '@/lib/csv-source';
 import { NO_FAILURES, nextFailureState } from '@/lib/data-source-notify';
 import type {
   AdHocSourceDto,
@@ -359,6 +360,48 @@ export class DataSourceConnectService {
             ...(params.limit && { limit: params.limit }),
           },
           PYTHON_TIMEOUT.fetch,
+        );
+        return this.ok(res);
+      }
+      case 'csv': {
+        // The object key comes from the source's server-written config, never
+        // from the request, so a caller cannot point python at another object.
+        const file = readCsvConfig(src.config);
+        if (!file) {
+          throw new AppException({
+            statusCode: 400,
+            message:
+              'This CSV source has no file. Upload one from Data Sources.',
+            type: 'ERROR',
+          });
+        }
+        const tags = params.tagList ?? [];
+        if (tags.length === 0) {
+          throw new AppException({
+            statusCode: 400,
+            message: 'tagList is required to read a CSV source.',
+            type: 'ERROR',
+          });
+        }
+        const unknown = tags.filter((tag) => !file.columns.includes(tag));
+        if (unknown.length > 0) {
+          throw new AppException({
+            statusCode: 400,
+            message: `These tags are not in the file: ${unknown.slice(0, 5).join(', ')}.`,
+            type: 'ERROR',
+          });
+        }
+        const res = await postToPython(
+          '/v1/data-sources/csv/rows',
+          {
+            object_key: file.objectKey,
+            columns: tags,
+            timestamp_column: file.timestampColumn,
+            ...(params.startTime && { start_time: params.startTime }),
+            ...(params.endTime && { end_time: params.endTime }),
+            ...(params.maxRows && { limit: params.maxRows }),
+          },
+          PYTHON_TIMEOUT.csvRead,
         );
         return this.ok(res);
       }

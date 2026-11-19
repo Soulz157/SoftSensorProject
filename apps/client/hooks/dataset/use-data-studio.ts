@@ -5,7 +5,10 @@ import { useRouter } from 'next/navigation'
 import { useAtom, useSetAtom } from 'jotai'
 import { dsSearchAtom, dsTypeFilterAtom } from '@/store/data-sources'
 import { toast } from 'sonner'
-import { initDatasetWizardAtom } from '@/store/dataset-studio'
+import {
+  initDatasetWizardAtom,
+  type InitDatasetWizardSeed,
+} from '@/store/dataset-studio'
 import { clearModelCreateHandoff } from '@/lib/model-create-handoff'
 import type { SavedDataset } from '@/store/datasets'
 import { useDataSources } from '@/hooks/use-data-sources'
@@ -86,9 +89,11 @@ export function useDataStudio() {
     description: string,
     workspaceId: string,
     sources: StudioSource[] = [],
+    csv?: InitDatasetWizardSeed['csv'],
   ) => {
     // Sources may be pre-selected in the dialog; any not chosen here can still
-    // be added in-wizard (Step 1 → SourcePickerSheet).
+    // be added in-wizard (Step 1 → SourcePickerSheet). A dataset started from a
+    // CSV file carries the parsed file instead and has no source at all.
     // MODEL-FLOW-032. Started from Data Studio, so this Save must land back
     // in Data Studio even if an abandoned Create Model trip left its intent.
     clearModelCreateHandoff()
@@ -97,6 +102,7 @@ export function useDataStudio() {
       description,
       workspaceId,
       sources,
+      csv,
     })
     setDatasetDialogOpen(false)
     router.push('/data-studio/create')

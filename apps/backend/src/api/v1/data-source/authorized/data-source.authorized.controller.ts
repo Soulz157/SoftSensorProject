@@ -7,10 +7,18 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import type { FastifyRequest } from 'fastify';
 import { JwtAccessGuard } from '@/guards/jwt-access.guard';
 import { Users } from '@/common/decorators/user.decorator';
 import { DataSourceAuthorizedService } from './data-source.authorized.service';
@@ -72,6 +80,40 @@ export class DataSourceAuthorizedController {
     @Body() body: CreateDataSourceDto,
   ) {
     return this.service.createDataSourceService(user.id, body, user.role);
+  }
+
+  @Post('/csv')
+  @HttpCode(201)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Create a CSV data source from an uploaded file',
+    description:
+      'Multipart: send the text fields (name, workspaceId?, timestampColumn?) ' +
+      'BEFORE the file. The file is validated and stored; the source gets its ' +
+      'columns, time column, row count and time span from it. 10 GB limit.',
+  })
+  async createCsvDataSourceController(
+    @Users() user: Auth.UserPayload,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.service.createCsvDataSourceService(user, req);
+  }
+
+  @Put('/:id/csv')
+  @HttpCode(200)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Replace the file of a CSV data source',
+    description:
+      'Multipart: timestampColumn? BEFORE the file. Also gives a CSV ' +
+      'connection saved without a file its first one.',
+  })
+  async replaceCsvFileController(
+    @Users() user: Auth.UserPayload,
+    @Param('id') id: string,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.service.replaceCsvFileService(user, id, req);
   }
 
   @Patch('/:id')

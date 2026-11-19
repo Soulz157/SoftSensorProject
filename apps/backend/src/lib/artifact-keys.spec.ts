@@ -3,6 +3,8 @@ import {
   RETENTION_REFERENCED,
   RETENTION_SWEEPABLE,
   classForKey,
+  csvSourceKey,
+  csvSourcePrefix,
   draftRunKey,
   isDraftRunKey,
   modelRunKey,
@@ -19,6 +21,22 @@ import {
  * key would be classed one way by the write path and another by anything on
  * this side — so both halves carry the same cases deliberately.
  */
+describe('csv source keys (CSV-B1)', () => {
+  it('builds the prefix python accepts, and a file key under it', () => {
+    const prefix = csvSourcePrefix('src-1', 'up-1');
+
+    expect(prefix).toBe('csv-sources/src-1/up-1/');
+    expect(csvSourceKey(prefix)).toBe('csv-sources/src-1/up-1/data.csv');
+  });
+
+  it('classes a csv source file as referenced, never sweepable', () => {
+    // Same case python's test_a_csv_file_is_referenced_not_sweepable pins.
+    expect(classForKey('csv-sources/src-1/up-1/data.csv')).toBe(
+      RETENTION_REFERENCED,
+    );
+  });
+});
+
 describe('classForKey', () => {
   it('gives the shared drafts/ root two different classes (V02)', () => {
     const run = draftRunKey('d1', 'r1', 'model.joblib');

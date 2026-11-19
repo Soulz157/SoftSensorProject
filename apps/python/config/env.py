@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     S3_BUCKET: str = "datasets"
     S3_REGION: str = "us-east-1"
 
+    # CSV data sources: the largest file one upload may carry (10 GiB). The
+    # backend reads the SAME variable as its gate, so the two cannot disagree;
+    # this is the backstop if another caller is ever added. The file is parsed
+    # in chunks and streamed to storage, so the limit is bounded by disk, not RAM.
+    CSV_MAX_UPLOAD_BYTES: int = 10 * 1024 * 1024 * 1024
+
     # AZURE-BLOB-001. `azure` in Azure, `minio` for local development.
     STORAGE_BACKEND: Literal["minio", "azure"] = "minio"
     # Auth comes from Microsoft Entra ID (managed identity, or `az login`).

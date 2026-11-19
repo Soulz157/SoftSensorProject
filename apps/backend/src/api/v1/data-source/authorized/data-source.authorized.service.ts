@@ -1,3 +1,12 @@
+import { randomUUID } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import type { FastifyRequest } from 'fastify';
+import type { MultipartFields } from '@fastify/multipart';
+import { z } from 'zod';
 import { logEntry } from '@/lib/workspace-log';
 import { Injectable } from '@nestjs/common';
 import {
@@ -10,10 +19,32 @@ import { encryptSecret } from '@/lib/crypto';
 import { dataSourceAccessWhere } from '@/lib/data-source-access';
 import { activityNames, recordActivityWith } from '@/lib/activity';
 import { ACTIVITY } from '@/lib/activity-events';
+import { csvSourceKey, csvSourcePrefix } from '@/lib/artifact-keys';
+import {
+  PythonCsvUploadSchema,
+  describeBytes,
+  maxCsvUploadBytes,
+  isCsvSource,
+  toCsvConfig,
+  type CsvSourceConfig,
+} from '@/lib/csv-source';
+import { postMultipartFileToPython, PYTHON_TIMEOUT } from '@/lib/python-client';
 import type {
   CreateDataSourceDto,
   UpdateDataSourceDto,
 } from './dto/data-source.authorized.dto';
+
+/** A form field from the multipart body, or undefined when absent. */
+function fieldText(
+  fields: MultipartFields | undefined,
+  key: string,
+): string | undefined {
+  const entry = fields?.[key];
+  const one = Array.isArray(entry) ? entry[0] : entry;
+  return one && one.type === 'field' && typeof one.value === 'string'
+    ? one.value
+    : undefined;
+}
 
 type DataSourceWithUser = PrismaModels.DataSourceModel & {
   createdBy: Pick<PrismaModels.UserModel, 'firstName' | 'lastName'>;
@@ -189,29 +220,14 @@ export class DataSourceAuthorizedService {
     });
   }
 
-  async createDataSourceService(
+  /** Insert a new source and write its share log, in one transaction. */
+  private async persistNewSource(
     userId: string,
-    dto: CreateDataSourceDto,
-    userRole?: string,
+    data: Omit<PrismaTypes.DataSourceUncheckedCreateInput, 'createdById'>,
   ) {
-    if (dto.workspaceId) {
-      await this.assertWorkspaceMember(dto.workspaceId, userId, userRole);
-    }
     const item = await this.prisma.$transaction(async (tx) => {
       const created = await tx.dataSource.create({
-        data: {
-          name: dto.name,
-          type: dto.type,
-          host: dto.host ?? '',
-          username: dto.username ?? '',
-          // Encrypt the user-supplied secret; never store it plaintext.
-          secretCiphertext: encryptSecret(dto.password ?? ''),
-          dbName: dto.dbName ?? '',
-          config: this.toJsonInput(dto.config),
-          status: 'connected',
-          createdById: userId,
-          workspaceId: dto.workspaceId ?? null,
-        },
+        data: { ...data, createdById: userId },
         include: { createdBy: { select: { firstName: true, lastName: true } } },
       });
       await Promise.all(
@@ -220,12 +236,247 @@ export class DataSourceAuthorizedService {
       return created;
     });
     await this.recordShareChange(userId, item.name, null, item.workspaceId);
+    return item;
+  }
+
+  async createDataSourceService(
+    userId: string,
+    dto: CreateDataSourceDto,
+    userRole?: string,
+  ) {
+    // A CSV source IS its file. Creating one here would give a source with no
+    // tags and no data, which is exactly the bug the CSV route replaces.
+    if (isCsvSource(dto.type)) {
+      throw new AppException({
+        statusCode: 400,
+        message: 'A CSV source needs its file. Upload it with the CSV route.',
+        type: 'ERROR',
+      });
+    }
+    if (dto.workspaceId) {
+      await this.assertWorkspaceMember(dto.workspaceId, userId, userRole);
+    }
+    const item = await this.persistNewSource(userId, {
+      name: dto.name,
+      type: dto.type,
+      host: dto.host ?? '',
+      username: dto.username ?? '',
+      // Encrypt the user-supplied secret; never store it plaintext.
+      secretCiphertext: encryptSecret(dto.password ?? ''),
+      dbName: dto.dbName ?? '',
+      config: this.toJsonInput(dto.config),
+      status: 'connected',
+      workspaceId: dto.workspaceId ?? null,
+    });
     return {
       statusCode: 201,
       message: 'Data source created successfully',
       type: 'SUCCESS' as const,
       data: this.mapToResponse(item, userId),
     };
+  }
+
+  // ── CSV sources ───────────────────────────────────────────────────────────
+
+  /**
+   * Land the uploaded part in a temp file and hand it to `use`, deleting the
+   * file afterwards whatever happens.
+   *
+   * The upload can be 10 GiB, so it is NEVER held in memory: the multipart
+   * stream is piped to disk (backpressure all the way back to the browser) and
+   * forwarded from there. The multipart plugin is registered with a 5 MB cap for
+   * presets (main.ts), so the CSV ceiling is passed per call; exceeding it
+   * truncates the stream rather than throwing, which is checked explicitly.
+   * Form fields must be sent BEFORE the file: the plugin only exposes the ones
+   * it has already seen when the file part arrives.
+   */
+  private async withCsvUpload<T>(
+    req: FastifyRequest,
+    use: (file: {
+      path: string;
+      fileName: string;
+      name: string | undefined;
+      workspaceId: string | null;
+      timestampColumn: string | undefined;
+    }) => Promise<T>,
+  ): Promise<T> {
+    const max = maxCsvUploadBytes();
+    const upload = await req.file({ limits: { fileSize: max } });
+    if (!upload) {
+      throw new AppException({
+        statusCode: 400,
+        message: 'No file uploaded',
+        type: 'ERROR',
+      });
+    }
+    const fileName = upload.filename || 'data.csv';
+    if (!fileName.toLowerCase().endsWith('.csv')) {
+      // Drain what the client is still sending; it would otherwise stall.
+      upload.file.resume();
+      throw new AppException({
+        statusCode: 400,
+        message: 'Upload a .csv file',
+        type: 'ERROR',
+      });
+    }
+
+    const path = join(tmpdir(), `csv-upload-${randomUUID()}.csv`);
+    try {
+      await pipeline(upload.file, createWriteStream(path));
+      if (upload.file.truncated) {
+        throw new AppException({
+          statusCode: 413,
+          message: `The file is over ${describeBytes(max)}. Split it or trim the date range.`,
+          type: 'ERROR',
+        });
+      }
+      // Empty file: python would say so too, but not before a hop.
+      if ((await stat(path)).size === 0) {
+        throw new AppException({
+          statusCode: 400,
+          message: 'The uploaded file is empty.',
+          type: 'ERROR',
+        });
+      }
+      // Fields after the file are only complete once the file is consumed.
+      return await use({
+        path,
+        fileName,
+        name: fieldText(upload.fields, 'name')?.trim(),
+        workspaceId: fieldText(upload.fields, 'workspaceId')?.trim() || null,
+        timestampColumn:
+          fieldText(upload.fields, 'timestampColumn')?.trim() || undefined,
+      });
+    } finally {
+      await rm(path, { force: true });
+    }
+  }
+
+  /**
+   * Send the file to python under a fresh `csv-sources/{source}/{upload}/`
+   * prefix and turn its answer into the source's config. A new upload id per
+   * call is what makes Replace safe: the old object is never overwritten.
+   */
+  private async storeCsv(
+    sourceId: string,
+    file: { path: string; fileName: string; timestampColumn?: string },
+  ): Promise<CsvSourceConfig> {
+    const uploadId = randomUUID();
+    const prefix = csvSourcePrefix(sourceId, uploadId);
+
+    const raw = await postMultipartFileToPython<unknown>(
+      '/v1/data-sources/csv/upload',
+      {
+        fields: {
+          key_prefix: prefix,
+          ...(file.timestampColumn
+            ? { timestamp_column: file.timestampColumn }
+            : {}),
+        },
+        file: { path: file.path, name: file.fileName, type: 'text/csv' },
+      },
+      PYTHON_TIMEOUT.csvUpload,
+    );
+    // Parsed, not cast: this goes straight into a Json column that python
+    // later reads an object key from.
+    const parsed = PythonCsvUploadSchema.parse(raw);
+    if (parsed.object_key !== csvSourceKey(prefix)) {
+      throw new AppException({
+        statusCode: 502,
+        message: 'The data connector stored the file somewhere unexpected.',
+        type: 'ERROR',
+      });
+    }
+    return toCsvConfig(parsed, uploadId, new Date());
+  }
+
+  async createCsvDataSourceService(
+    user: Auth.UserPayload,
+    req: FastifyRequest,
+  ) {
+    return this.withCsvUpload(req, async (file) => {
+      if (!file.name) {
+        throw new AppException({
+          statusCode: 400,
+          message: 'Connection name is required',
+          type: 'ERROR',
+        });
+      }
+      if (file.workspaceId) {
+        if (!z.string().uuid().safeParse(file.workspaceId).success) {
+          throw new AppException({
+            statusCode: 400,
+            message: 'Invalid workspace',
+            type: 'ERROR',
+          });
+        }
+        await this.assertWorkspaceMember(file.workspaceId, user.id, user.role);
+      }
+
+      // Minted here, before the upload, because it is half the object prefix.
+      // The row is written only AFTER python has stored the file, so a refused
+      // file leaves no source behind. (An object stored for a row that then
+      // fails to insert is unreferenced; CSV-B4 sweeps those.)
+      const sourceId = randomUUID();
+      const config = await this.storeCsv(sourceId, file);
+      const item = await this.persistNewSource(user.id, {
+        id: sourceId,
+        name: file.name,
+        type: 'csv',
+        host: '',
+        username: '',
+        secretCiphertext: encryptSecret(''),
+        dbName: '',
+        config: this.toJsonInput(config),
+        status: 'connected',
+        workspaceId: file.workspaceId,
+      });
+      return {
+        statusCode: 201,
+        message: 'CSV source created successfully',
+        type: 'SUCCESS' as const,
+        data: this.mapToResponse(item, user.id),
+      };
+    });
+  }
+
+  /**
+   * Replace a CSV source's file. Also how a CSV connection saved before upload
+   * existed (config `{}`) gets its first file. The previous object is left in
+   * place for now (CSV-B4 deletes it); datasets already built from it keep
+   * their own BRONZE either way.
+   */
+  async replaceCsvFileService(
+    user: Auth.UserPayload,
+    id: string,
+    req: FastifyRequest,
+  ) {
+    const existing = await this.prisma.dataSource.findUnique({ where: { id } });
+    if (
+      !existing ||
+      existing.createdById !== user.id ||
+      !isCsvSource(existing.type)
+    ) {
+      throw new AppException({
+        statusCode: 404,
+        message: 'Data source not found',
+        type: 'ERROR',
+      });
+    }
+    return this.withCsvUpload(req, async (file) => {
+      const config = await this.storeCsv(id, file);
+      const item = await this.prisma.dataSource.update({
+        where: { id },
+        data: { config: this.toJsonInput(config) },
+        include: { createdBy: { select: { firstName: true, lastName: true } } },
+      });
+      return {
+        statusCode: 200,
+        message: 'CSV file replaced successfully',
+        type: 'SUCCESS' as const,
+        data: this.mapToResponse(item, user.id),
+      };
+    });
   }
 
   async updateDataSourceService(
@@ -242,6 +493,21 @@ export class DataSourceAuthorizedService {
         type: 'ERROR',
       });
     }
+    // A CSV source's config names the object python reads, so it is written
+    // only by the upload routes. Here a CSV source can be renamed or shared and
+    // nothing else; and no other source can be turned into one (that would
+    // give it a type with no file behind it).
+    const csv = isCsvSource(existing.type);
+    if (
+      (csv && dto.type !== undefined && !isCsvSource(dto.type)) ||
+      (!csv && isCsvSource(dto.type))
+    ) {
+      throw new AppException({
+        statusCode: 400,
+        message: 'A source cannot change to or from CSV. Create a new one.',
+        type: 'ERROR',
+      });
+    }
     if (dto.workspaceId) {
       await this.assertWorkspaceMember(dto.workspaceId, userId, userRole);
     }
@@ -250,19 +516,21 @@ export class DataSourceAuthorizedService {
         where: { id },
         data: {
           ...(dto.name !== undefined && { name: dto.name }),
-          ...(dto.type !== undefined && { type: dto.type }),
-          ...(dto.host !== undefined && { host: dto.host }),
-          ...(dto.username !== undefined && { username: dto.username }),
+          ...(!csv && dto.type !== undefined && { type: dto.type }),
+          ...(!csv && dto.host !== undefined && { host: dto.host }),
+          ...(!csv && dto.username !== undefined && { username: dto.username }),
           // Re-encrypt only when a new secret is provided; a blank/omitted
           // password leaves the stored ciphertext untouched.
-          ...(dto.password !== undefined &&
+          ...(!csv &&
+            dto.password !== undefined &&
             dto.password !== '' && {
               secretCiphertext: encryptSecret(dto.password),
             }),
-          ...(dto.dbName !== undefined && { dbName: dto.dbName }),
-          ...(dto.config !== undefined && {
-            config: this.toJsonInput(dto.config),
-          }),
+          ...(!csv && dto.dbName !== undefined && { dbName: dto.dbName }),
+          ...(!csv &&
+            dto.config !== undefined && {
+              config: this.toJsonInput(dto.config),
+            }),
           // null = stop sharing (private to the creator again).
           ...(dto.workspaceId !== undefined && {
             workspaceId: dto.workspaceId,

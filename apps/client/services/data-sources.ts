@@ -176,6 +176,45 @@ export const dataSourceService = {
       body: JSON.stringify(body),
     }),
 
+  /**
+   * Create a CSV source from a file. Multipart, and the text fields go BEFORE
+   * the file: the server only sees the fields that arrive ahead of it.
+   */
+  createCsv: (input: {
+    name: string
+    workspaceId: string | null
+    timestampColumn?: string
+    file: File
+  }): Promise<ApiResponse<SavedDataSource>> => {
+    const form = new FormData()
+    form.append('name', input.name)
+    if (input.workspaceId) form.append('workspaceId', input.workspaceId)
+    if (input.timestampColumn) {
+      form.append('timestampColumn', input.timestampColumn)
+    }
+    form.append('file', input.file)
+    return fetchClient('/api/v1/authorized/data-source/csv', {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  /** Replace a CSV source's file (also gives an old file-less one its first). */
+  replaceCsv: (
+    id: string,
+    input: { timestampColumn?: string; file: File },
+  ): Promise<ApiResponse<SavedDataSource>> => {
+    const form = new FormData()
+    if (input.timestampColumn) {
+      form.append('timestampColumn', input.timestampColumn)
+    }
+    form.append('file', input.file)
+    return fetchClient(
+      `/api/v1/authorized/data-source/${encodeURIComponent(id)}/csv`,
+      { method: 'PUT', body: form },
+    )
+  },
+
   update: (
     id: string,
     body: Partial<CreateDataSourceInput>,

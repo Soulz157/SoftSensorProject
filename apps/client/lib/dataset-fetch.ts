@@ -10,6 +10,7 @@ import type { Dataset, DataRow } from '@/lib/preprocessing'
 import type { SensorQuality } from '@/lib/mock-readings'
 import type { FetchPeriod, CustomInterval } from '@/store/model-pipeline'
 import type { SavedDataSource } from '@/lib/mock-data-sources'
+import { csvSourceHasFile } from '@/lib/csv-source'
 
 /** Mirrors apps/python schemas/data.py DataFetchResponse. */
 export interface PiTagDataPoint {
@@ -289,7 +290,7 @@ export function piFetchInputError(
     return {
       ok: false,
       error:
-        'Live fetch in the wizard currently supports PI / AVEVA sources. SQL and REST fetch need table/endpoint selection that is not available here yet.',
+        'Live fetch in the wizard currently supports PI / AVEVA sources. For a CSV file, use Upload CSV in the tag table instead. SQL and REST fetch need table/endpoint selection that is not available here yet.',
     }
   }
   if (sources.length > 1) {
@@ -305,6 +306,20 @@ export function piFetchInputError(
   const source = piSources[0]
   if (!source) return { ok: false, error: 'No PI source selected.' }
   return { ok: true, source }
+}
+
+/**
+ * The selected sources this wizard cannot list tags for.
+ *
+ * PI lists its tags from the historian, and a CSV source that holds a file
+ * lists the file's columns (CSV-B1). What is left is SQL / REST, and a CSV
+ * connection with no file (saved before upload existed): for those there is
+ * nothing to list.
+ */
+export function sourcesWithoutTagListing(
+  sources: SavedDataSource[],
+): SavedDataSource[] {
+  return sources.filter(s => s.type !== 'aveva' && !csvSourceHasFile(s))
 }
 
 /** Batches fetched at once — `runPool`'s width in `useDatasetStudioFetch`. */

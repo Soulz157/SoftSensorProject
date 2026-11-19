@@ -218,6 +218,15 @@ export const env = {
   DATA_SOURCE_PROBE_INTERVAL_MS: Number(
     process.env.DATA_SOURCE_PROBE_INTERVAL_MS ?? 900_000,
   ),
+  // CSV data sources: the largest file one upload may carry (10 GiB). The
+  // python connector reads the SAME variable as its backstop. The file is
+  // streamed to a temp file here and on to python, never held in memory, so
+  // the real bound is free disk in os.tmpdir() (and python's temp dir), plus
+  // whatever the proxy in front allows (nginx client_max_body_size, ingress
+  // timeouts) — those live outside this repo.
+  CSV_MAX_UPLOAD_BYTES: Number(
+    process.env.CSV_MAX_UPLOAD_BYTES ?? 10 * 1024 * 1024 * 1024,
+  ),
   // Per-model defaults when a schedule doesn't set its own — T04's own
   // ingestion lag is NEVER zero and NEVER derived from the cadence; 15 is a
   // CHOSEN default (PI unreachable from dev to measure worst-case tag

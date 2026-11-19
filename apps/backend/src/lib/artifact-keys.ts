@@ -350,6 +350,28 @@ export function sdtaKey(prefix: string): string {
   return `${prefix}${SDTA_FILENAME}`;
 }
 
+/**
+ * CSV-B1. The uploaded file behind a CSV data source. Mirrored from
+ * `CSV_SOURCE_ROOT` in object_store.py — change both.
+ */
+export const CSV_SOURCE_ROOT = 'csv-sources/';
+export const CSV_SOURCE_FILENAME = 'data.csv';
+
+/**
+ * Where one upload of a CSV data source lives. A per-upload id (not just the
+ * source id) means "Replace file" writes a NEW prefix, so a failed replace
+ * can never leave a source pointing at half a file and the old object stays
+ * until the app deletes it. The trailing slash is load-bearing: python refuses
+ * a prefix without one, so `src-1` cannot match `src-10`.
+ */
+export function csvSourcePrefix(sourceId: string, uploadId: string): string {
+  return `${CSV_SOURCE_ROOT}${sourceId}/${uploadId}/`;
+}
+
+export function csvSourceKey(prefix: string): string {
+  return `${prefix}${CSV_SOURCE_FILENAME}`;
+}
+
 export function tmpKey(datasetId: string, jobId: string, step: number): string {
   return `${datasetId}/tmp/${jobId}/${step}.parquet`;
 }
@@ -538,6 +560,10 @@ export function classForKey(key: string): RetentionClass {
     return RETENTION_PERMANENT;
   }
   if (key.startsWith(MODEL_ROOT)) return RETENTION_REFERENCED;
+  // CSV-B1. A CSV source's file is referenced by its DataSource row, so only
+  // the application (source deleted, file replaced) may remove it. SWEEPABLE
+  // would invite a lifecycle rule to reclaim a file a live source points at.
+  if (key.startsWith(CSV_SOURCE_ROOT)) return RETENTION_REFERENCED;
   if (key.startsWith(DRAFT_ROOT)) {
     return isDraftRunKey(key) ? RETENTION_REFERENCED : RETENTION_SWEEPABLE;
   }

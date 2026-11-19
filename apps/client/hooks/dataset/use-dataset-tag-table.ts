@@ -4,6 +4,7 @@ import { useCallback, useMemo } from 'react'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { getSourceTagCatalog, type MockTagRow } from '@/lib/mock-readings'
 import { csvToDataset, parseCsvText } from '@/lib/csv'
+import { csvSourceColumns } from '@/lib/csv-source'
 import {
   dwSelectedSourcesAtom,
   dwSelectedTagKeysAtom,
@@ -27,8 +28,11 @@ export interface DatasetTagRow {
 /**
  * @param tagsBySource Real PI tag names keyed by source id (from
  * `useDatasetTagMetadata`). When a source has them, rows are built from those
- * names so `originalName` matches the metadata map keys; sources without them
- * (demo ids, non-PI) keep the mock catalogue.
+ * names so `originalName` matches the metadata map keys. A CSV source lists the
+ * columns of its stored file. Any other source without tags contributes no rows
+ * (only the demo seed ids keep their hand-authored list): SQL/REST cannot list
+ * tags here yet, and inventing names for them would offer tags that no fetch
+ * can return.
  */
 export function useDatasetTagTable(
   nav: UseDatasetPipelineNavResult,
@@ -50,14 +54,17 @@ export function useDatasetTagTable(
     const seen = new Set<string>()
 
     for (const source of sources) {
-      // Real PI tags when the metadata call returned any — otherwise the mock
-      // catalogue. Rows built from mock names could never match the metadata
-      // map, which is why every enriched column rendered blank.
+      // Real PI tags when the metadata call returned any; a CSV source's own
+      // columns (the server read them from its stored file); otherwise only a
+      // demo seed source's catalogue, and nothing for every other source.
       const piTags = tagsBySource.get(source.id)
+      const csvTags = csvSourceColumns(source)
       const mockTags: MockTagRow[] =
         piTags && piTags.length > 0
           ? piTags.map(tagName => ({ tagName, status: 'good' as const }))
-          : getSourceTagCatalog(source.id, source)
+          : csvTags
+            ? csvTags.map(tagName => ({ tagName, status: 'good' as const }))
+            : getSourceTagCatalog(source.id)
 
       for (const mock of mockTags) {
         if (removedTags.includes(mock.tagName) || seen.has(mock.tagName))

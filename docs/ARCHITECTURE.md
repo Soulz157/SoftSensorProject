@@ -234,11 +234,11 @@ One MinIO bucket (`S3_BUCKET`, `datasets` locally). Every object written by
 `class_for_key` (`apps/python/intergrations/object_store.py`, mirrored as
 `classForKey` in `apps/backend/src/lib/artifact-keys.ts`).
 
-| Class        | What                                                                     | Can tooling enforce it?                        |
-| ------------ | ------------------------------------------------------------------------ | ---------------------------------------------- |
-| `sweepable`  | Dataset artifacts and drafts, `tmp/`, feature presets, batch predictions | **Yes** — a tag-filtered lifecycle rule        |
-| `permanent`  | `inference/` window records, `serving-logs/`                             | **Yes** — by the ABSENCE of any matching rule  |
-| `referenced` | Model run outputs (`models/…`, `drafts/{id}/runs/{id}/…`)                | **NO. Not expressible as any lifecycle rule.** |
+| Class        | What                                                                                                                       | Can tooling enforce it?                        |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `sweepable`  | Dataset artifacts and drafts, `tmp/`, feature presets, batch predictions                                                   | **Yes** — a tag-filtered lifecycle rule        |
+| `permanent`  | `inference/` window records, `serving-logs/`                                                                               | **Yes** — by the ABSENCE of any matching rule  |
+| `referenced` | Model run outputs (`models/…`, `drafts/{id}/runs/{id}/…`), CSV source files (`csv-sources/{sourceId}/{uploadId}/data.csv`) | **NO. Not expressible as any lifecycle rule.** |
 
 **`referenced` is the one that is not enforced by storage.** "Still referenced"
 is a reference check, and a bucket lifecycle rule cannot perform one — only

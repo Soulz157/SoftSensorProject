@@ -626,6 +626,13 @@ export interface InitDatasetWizardSeed {
   description: string
   workspaceId: string
   sources: SavedDataSource[]
+  /**
+   * A CSV file chosen in the Create Dataset dialog. It seeds the same three
+   * atoms the Step-1 "Upload CSV" button does, so a dataset started from a
+   * file needs no data source and Step 2 needs no fetch. Absent for every
+   * other entry.
+   */
+  csv?: { dataset: Dataset; fileName: string }
 }
 
 /**
@@ -645,9 +652,9 @@ export const initDatasetWizardAtom = atom(
     set(dwEditedTagsAtom, {})
     set(dwHasInvalidTagsAtom, false)
     set(dwInsertedTagsAtom, [])
-    set(dwCsvUploadTagsAtom, [])
-    set(dwCsvDatasetAtom, EMPTY_DATASET)
-    set(dwCsvFileNameAtom, '')
+    set(dwCsvUploadTagsAtom, seed.csv?.dataset.tags ?? [])
+    set(dwCsvDatasetAtom, seed.csv?.dataset ?? EMPTY_DATASET)
+    set(dwCsvFileNameAtom, seed.csv?.fileName ?? '')
     set(dwTagConstantsAtom, {})
     set(dwTagUnitsAtom, {})
     set(dwTagUnitOverridesAtom, {})
