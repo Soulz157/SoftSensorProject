@@ -3,6 +3,69 @@ import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
 import { env } from '@/config/env.config';
 import { parseNotificationBody } from '@/lib/notification-message';
+import { playbookFor } from '@/lib/notification-playbook';
+import { personName } from './model-health.authorized.service';
+import { decideDelivery, type Handling } from '@/lib/notification-suppression';
+
+/** MODEL-HEALTH-V2. How a bell row's model is being handled. */
+interface ModelHandlingView {
+  handling: Handling;
+  ackBy: string | null;
+}
+
+/** MODEL-HEALTH-V2. The bell row's label when the senders would stay quiet
+ *  about this event — the same `decideDelivery` they use, so the bell never
+ *  says "handled" about something Teams still sends. An acknowledgement is
+ *  about a monitoring episode only. */
+function feedHandled(
+  view: ModelHandlingView | undefined,
+  e: {
+    axis: string | null;
+    kind: string;
+    severity: string;
+    reason: string | null;
+    toStatus: string | null;
+  },
+): FeedHandled | null {
+  if (!view || e.severity === 'INFO' || e.toStatus === 'normal') return null;
+  const h = view.handling;
+  const decision = decideDelivery(
+    { ...h, ack: e.axis === 'MONITORING' ? h.ack : null },
+    {
+      kind: e.kind,
+      severity: e.severity,
+      reason: e.reason,
+      toStatus: e.toStatus,
+    },
+  );
+  if (decision.deliver) return null;
+  if (decision.why === 'maintenance') {
+    return {
+      kind: 'maintenance',
+      by: null,
+      until: h.maintenance?.endsAt.toISOString() ?? null,
+    };
+  }
+  if (decision.why === 'shelved') {
+    return {
+      kind: 'shelved',
+      by: null,
+      until: h.shelve?.endsAt.toISOString() ?? null,
+    };
+  }
+  return { kind: 'ack', by: view.ackBy, until: null };
+}
+
+export interface FeedHandled {
+  kind: 'ack' | 'shelved' | 'maintenance';
+  by: string | null;
+  until: string | null;
+}
+import { BELL_MODEL_KINDS } from '@/lib/activity-events';
+import {
+  notificationHeadline,
+  VERSIONED_KINDS,
+} from '@/lib/notification-headline';
 
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 50;
@@ -41,6 +104,11 @@ export class NotificationFeedAuthorizedService {
     user: Auth.UserPayload,
   ): PrismaTypes.NotificationEventWhereInput {
     return {
+      // The bell carries model LIFECYCLE only (deployed, stopped, promoted,
+      // retrained). Health — critical, warning, frozen, recovered — lives on
+      // the Overview, the sidebar and the Monitoring tab, and still goes to
+      // Teams / e-mail; it no longer lands in the bell.
+      kind: { in: BELL_MODEL_KINDS },
       workspace: this.workspaceWhere(user),
       model: { notificationUserMutes: { none: { userId: user.id } } },
       dismissals: { none: { userId: user.id } },
@@ -131,6 +199,9 @@ export class NotificationFeedAuthorizedService {
       },
     });
     const lastReadAt = marker?.lastReadAt ?? new Date(0);
+    const handledByModel = await this.handledModels([
+      ...new Set(events.map((e) => e.modelId)),
+    ]);
 
     return {
       statusCode: 200,
@@ -145,7 +216,32 @@ export class NotificationFeedAuthorizedService {
           const alert = parseNotificationBody(
             typeof payload?.bodyText === 'string' ? payload.bodyText : '',
           );
+          const storedTitle =
+            typeof payload?.title === 'string' ? payload.title : null;
+          // Worded at READ time from the structured fields, so events
+          // stored before this wording existed read the same way. A
+          // promote/rollback/retrain keeps its stored title: its version
+          // number lives only there.
+          const worded = notificationHeadline({
+            kind: e.kind,
+            modelName: e.model.name,
+            fromStatus: e.fromStatus,
+            toStatus: e.toStatus,
+          });
+          const headline =
+            VERSIONED_KINDS.has(e.kind) && storedTitle
+              ? storedTitle
+              : worded.headline;
           return {
+            headline,
+            // MODEL-HEALTH-TIMELINE. The playbook's action is the one
+            // instruction every surface gives; the headline hint fills in.
+            hint:
+              playbookFor({
+                kind: e.kind,
+                reason: e.reason,
+                toStatus: e.toStatus,
+              }).action ?? worded.hint,
             id: e.id,
             modelId: e.modelId,
             modelName: e.model.name,
@@ -163,6 +259,9 @@ export class NotificationFeedAuthorizedService {
             reasonText: alert.reason,
             frozenText: alert.frozen,
             alertTimestamp: alert.timestamp,
+            // MODEL-HEALTH-V2. Someone already owns or silenced this model's
+            // open problem: the bell lists it under Activity, labelled.
+            handled: feedHandled(handledByModel.get(e.modelId), e),
           };
         }),
         nextCursor:
@@ -171,6 +270,74 @@ export class NotificationFeedAuthorizedService {
             : null,
       },
     };
+  }
+
+  /** MODEL-HEALTH-V2. Each model's active acknowledgement, shelve and plant
+   *  maintenance window — what the senders read before they notify. */
+  private async handledModels(
+    modelIds: string[],
+  ): Promise<Map<string, ModelHandlingView>> {
+    const out = new Map<string, ModelHandlingView>();
+    if (modelIds.length === 0) return out;
+    const now = new Date();
+    const [acks, shelves, models] = await Promise.all([
+      this.prisma.modelHealthAck.findMany({
+        where: { modelId: { in: modelIds }, closedAt: null },
+        select: {
+          modelId: true,
+          severity: true,
+          reason: true,
+          user: { select: { firstName: true, lastName: true } },
+        },
+      }),
+      this.prisma.modelHealthShelve.findMany({
+        where: {
+          modelId: { in: modelIds },
+          endedAt: null,
+          endsAt: { gt: now },
+        },
+        select: { modelId: true, scope: true, category: true, endsAt: true },
+      }),
+      this.prisma.model.findMany({
+        where: { id: { in: modelIds } },
+        select: { id: true, nodes: { select: { planId: true } } },
+      }),
+    ]);
+    const plantIds = [
+      ...new Set(
+        models.map((m) => m.nodes?.planId).filter((p): p is string => !!p),
+      ),
+    ];
+    const windows =
+      plantIds.length > 0
+        ? await this.prisma.plantMaintenanceWindow.findMany({
+            where: {
+              plantId: { in: plantIds },
+              endedAt: null,
+              startsAt: { lte: now },
+              endsAt: { gt: now },
+            },
+            select: { plantId: true, endsAt: true },
+          })
+        : [];
+    const windowByPlant = new Map(windows.map((w) => [w.plantId, w.endsAt]));
+    for (const m of models) {
+      const ack = acks.find((a) => a.modelId === m.id) ?? null;
+      const shelve = shelves.find((s) => s.modelId === m.id) ?? null;
+      const maintenanceEnds = m.nodes?.planId
+        ? windowByPlant.get(m.nodes.planId)
+        : undefined;
+      if (!ack && !shelve && !maintenanceEnds) continue;
+      out.set(m.id, {
+        handling: {
+          ack: ack ? { severity: ack.severity, reason: ack.reason } : null,
+          shelve,
+          maintenance: maintenanceEnds ? { endsAt: maintenanceEnds } : null,
+        },
+        ackBy: ack ? personName(ack.user) : null,
+      });
+    }
+    return out;
   }
 
   async unreadCountService(user: Auth.UserPayload) {

@@ -118,9 +118,8 @@ export function InputDriftPanel({ report, loading, unavailableReason }: Props) {
       )}
       {basis.truncated && (
         <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-          Too many logged requests in this range — only part of them were
-          read, so these figures cover a sample. Narrow the range for all of
-          them.
+          Too many logged requests in this range — only part of them were read,
+          so these figures cover a sample. Narrow the range for all of them.
         </p>
       )}
 

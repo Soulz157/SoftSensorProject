@@ -15,6 +15,8 @@ import { WorkspaceAdminService } from './workspace.admin.service';
  * MODEL-SERVE-035. The member cap binds an admin too (invite and move), and
  * an admin may set a cap below the current count — nothing is removed.
  */
+const ADMIN = { id: 'a1', role: 'ADMIN' } as Auth.UserPayload;
+
 function build(opts: { maxMembers: number | null; memberCount: number }) {
   const member = {
     id: 'm-1',
@@ -39,6 +41,7 @@ function build(opts: { maxMembers: number | null; memberCount: number }) {
       ),
     },
     user: { findUnique: jest.fn().mockResolvedValue({ id: 'invitee' }) },
+    workspaceLog: { create: jest.fn() },
     workspaceMember: {
       findUnique: jest.fn().mockResolvedValue(null),
       findFirst: jest.fn().mockResolvedValue(member),
@@ -47,8 +50,11 @@ function build(opts: { maxMembers: number | null; memberCount: number }) {
       update: jest.fn().mockResolvedValue({ id: 'm-1' }),
     },
   };
-  prisma.$transaction.mockImplementation((fn: (tx: typeof prisma) => unknown) =>
-    fn(prisma),
+  // Interactive (invite, move) and array (limits) forms both occur.
+  prisma.$transaction.mockImplementation((arg: unknown) =>
+    typeof arg === 'function'
+      ? (arg as (tx: typeof prisma) => unknown)(prisma)
+      : Promise.all(arg as unknown[]),
   );
   return { prisma, service: new WorkspaceAdminService(prisma as never) };
 }
@@ -57,21 +63,25 @@ describe('WorkspaceAdminService — member limit', () => {
   it('refuses an admin invite with 409 when the workspace is full', async () => {
     const { prisma, service } = build({ maxMembers: 3, memberCount: 3 });
     await expect(
-      service.inviteMember('ws-1', { email: 'a@b.c', role: 'VIEWER' }),
+      service.inviteMember('ws-1', { email: 'a@b.c', role: 'VIEWER' }, ADMIN),
     ).rejects.toMatchObject({ statusCode: 409 });
     expect(prisma.workspaceMember.create).not.toHaveBeenCalled();
   });
 
   it('invites when there is room', async () => {
     const { prisma, service } = build({ maxMembers: 3, memberCount: 2 });
-    await service.inviteMember('ws-1', { email: 'a@b.c', role: 'VIEWER' });
+    await service.inviteMember(
+      'ws-1',
+      { email: 'a@b.c', role: 'VIEWER' },
+      ADMIN,
+    );
     expect(prisma.workspaceMember.create).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a move into a full target workspace and leaves the member where it was', async () => {
     const { prisma, service } = build({ maxMembers: 2, memberCount: 2 });
     await expect(
-      service.moveMember('ws-src', 'm-1', { targetWorkspaceId: 'ws-1' }),
+      service.moveMember('ws-src', 'm-1', { targetWorkspaceId: 'ws-1' }, ADMIN),
     ).rejects.toMatchObject({ statusCode: 409 });
     expect(prisma.workspaceMember.update).not.toHaveBeenCalled();
   });
@@ -80,10 +90,14 @@ describe('WorkspaceAdminService — member limit', () => {
 describe('WorkspaceAdminService.updateWorkspaceLimits', () => {
   it('saves a cap below the current count and reports it as over', async () => {
     const { prisma, service } = build({ maxMembers: null, memberCount: 4 });
-    const res = await service.updateWorkspaceLimits('ws-1', {
-      maxModels: 5,
-      maxMembers: null,
-    });
+    const res = await service.updateWorkspaceLimits(
+      'ws-1',
+      {
+        maxModels: 5,
+        maxMembers: null,
+      },
+      ADMIN,
+    );
     expect(prisma.workspace.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: { maxModels: 5, maxMembers: null } }),
     );
@@ -111,10 +125,14 @@ describe('WorkspaceAdminService.updateWorkspaceLimits', () => {
         ],
       },
     });
-    const res = await service.updateWorkspaceLimits('ws-1', {
-      maxModels: null,
-      maxMembers: null,
-    });
+    const res = await service.updateWorkspaceLimits(
+      'ws-1',
+      {
+        maxModels: null,
+        maxMembers: null,
+      },
+      ADMIN,
+    );
     expect(res.data.usage.models).toMatchObject({
       limit: 30,
       source: 'plan',
@@ -128,7 +146,11 @@ describe('WorkspaceAdminService.updateWorkspaceLimits', () => {
     const { prisma, service } = build({ maxMembers: null, memberCount: 0 });
     prisma.workspace.findUnique.mockResolvedValue(null);
     await expect(
-      service.updateWorkspaceLimits('nope', { maxModels: 1, maxMembers: 1 }),
+      service.updateWorkspaceLimits(
+        'nope',
+        { maxModels: 1, maxMembers: 1 },
+        ADMIN,
+      ),
     ).rejects.toMatchObject({ statusCode: 404 });
   });
 });

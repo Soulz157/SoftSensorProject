@@ -1,8 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { AppException } from '@softsensor/common';
-import { PrismaEnums, PrismaService } from '@softsensor/prisma';
+import { PrismaService } from '@softsensor/prisma';
+import { logEntry } from '@/lib/workspace-log';
 import { z } from 'zod';
 import { NodeDataSchema } from './dto/nodes.authorized.dto';
+
+/** A node's display name out of its JSON `data`; undefined when it has none. */
+function nodeName(data: unknown): string | undefined {
+  const name = (data as { name?: unknown } | null)?.name;
+  return typeof name === 'string' && name ? name : undefined;
+}
 
 @Injectable()
 export class NodesAuthorizedService {
@@ -86,9 +93,18 @@ export class NodesAuthorizedService {
   ) {
     await this.assertCanEditCanvas(workspaceId, userId);
 
-    const node = await this.prisma.nodes.create({
-      data: { workspaceId, planId, data },
-      include: { models: true },
+    const node = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.nodes.create({
+        data: { workspaceId, planId, data },
+        include: { models: true },
+      });
+      await logEntry(tx, {
+        workspaceId,
+        userId,
+        action: 'NODE_ADDED',
+        details: { subject: nodeName(created.data) },
+      });
+      return created;
     });
 
     return {
@@ -123,10 +139,29 @@ export class NodesAuthorizedService {
     const existingData = (existing.data ?? {}) as Record<string, unknown>;
     const merged = { ...existingData, ...data };
 
-    const updated = await this.prisma.nodes.update({
-      where: { id: nodeId },
-      data: { data: merged },
-      include: { models: true },
+    // A drag or a status refresh also lands here: only a rename is a change
+    // worth a line in the trail.
+    const before = nodeName(existing.data);
+    const after = nodeName(merged);
+    const renamed = before !== after;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const next = await tx.nodes.update({
+        where: { id: nodeId },
+        data: { data: merged },
+        include: { models: true },
+      });
+      if (renamed) {
+        await logEntry(tx, {
+          workspaceId: existing.workspaceId,
+          userId,
+          action: 'NODE_UPDATED',
+          details: {
+            subject: after,
+            changed: [{ field: 'name', from: before, to: after }],
+          },
+        });
+      }
+      return next;
     });
 
     return {
@@ -152,15 +187,17 @@ export class NodesAuthorizedService {
 
     await this.assertCanEditCanvas(existing.workspaceId, userId);
 
-    await this.prisma.nodes.delete({ where: { id: nodeId } });
-    await this.prisma.workspaceLog.create({
-      data: {
+    // Was logged as the workspace's own DELETED (reading as "deleted the
+    // workspace"); it has its own action now.
+    await this.prisma.$transaction([
+      this.prisma.nodes.delete({ where: { id: nodeId } }),
+      logEntry(this.prisma, {
         workspaceId: existing.workspaceId,
         userId,
-        action: PrismaEnums.WorkspaceAction.DELETED,
-        details: { nodeId },
-      },
-    });
+        action: 'NODE_REMOVED',
+        details: { subject: nodeName(existing.data) },
+      }),
+    ]);
 
     return {
       statusCode: 200,

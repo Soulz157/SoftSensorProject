@@ -107,7 +107,7 @@ export function Phase1Details({
           onOpenChange={setCreateOpen}
           defaultWorkspaceId={props.workspaceId}
           lockWorkspace
-          onConfirm={(name, description, workspaceId, sources) => {
+          onConfirm={(name, description, workspaceId, sources, csv) => {
             setCreateOpen(false)
             handOffToDataStudio(
               {
@@ -117,7 +117,7 @@ export function Phase1Details({
                 plantId: props.plantId,
                 nodeId: props.equipmentId,
               },
-              { name, description, workspaceId, sources },
+              { name, description, workspaceId, sources, csv },
             )
           }}
         />

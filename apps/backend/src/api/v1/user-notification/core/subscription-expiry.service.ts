@@ -1,3 +1,5 @@
+import { recordActivity } from '@/lib/activity';
+import { ACTIVITY, personName } from '@/lib/activity-events';
 import {
   Injectable,
   Logger,
@@ -88,7 +90,13 @@ export class SubscriptionExpiryService
           userId: true,
           endDate: true,
           plan: { select: { name: true } },
-          user: { select: { subscriptionEmailOptIn: true } },
+          user: {
+            select: {
+              subscriptionEmailOptIn: true,
+              firstName: true,
+              lastName: true,
+            },
+          },
         },
       });
 
@@ -117,7 +125,11 @@ export class SubscriptionExpiryService
       userId: string;
       endDate: Date;
       plan: { name: string };
-      user: { subscriptionEmailOptIn: boolean };
+      user: {
+        subscriptionEmailOptIn: boolean;
+        firstName?: string | null;
+        lastName?: string | null;
+      };
     },
     now: Date,
   ): Promise<void> {
@@ -132,13 +144,31 @@ export class SubscriptionExpiryService
       daysLeft: Math.max(daysLeft, 0),
     };
 
+    const forAdmins = (
+      kind: string,
+      key: string,
+    ): Parameters<typeof recordActivity>[1] => [
+      {
+        kind: kind as typeof ACTIVITY.USER_PLAN_EXPIRED,
+        audience: 'ADMIN',
+        payload: {
+          targetName: personName(subscription.user, 'A user'),
+          planName: subscription.plan.name,
+          daysLeft: payload.daysLeft,
+        },
+        dedupeKey: key,
+      },
+    ];
+
     if (daysLeft <= 0) {
+      let expiredNow = false;
       await this.prisma.$transaction(async (tx) => {
         const flipped = await tx.subscription.updateMany({
           where: { id: subscription.id, status: { in: [...LIVE_STATUSES] } },
           data: { status: 'EXPIRED' },
         });
         if (flipped.count === 0) return; // another instance already did.
+        expiredNow = true;
         await tx.userNotification.createMany({
           data: [
             {
@@ -153,6 +183,16 @@ export class SubscriptionExpiryService
           skipDuplicates: true,
         });
       });
+      // After the commit, best-effort: the admins' copy.
+      if (expiredNow) {
+        await recordActivity(
+          this.prisma,
+          forAdmins(
+            ACTIVITY.USER_PLAN_EXPIRED,
+            `admin:${dedupeKeyFor(subscription.id, 'EXPIRED')}`,
+          ),
+        );
+      }
       return;
     }
 
@@ -171,5 +211,12 @@ export class SubscriptionExpiryService
       ],
       skipDuplicates: true,
     });
+    await recordActivity(
+      this.prisma,
+      forAdmins(
+        ACTIVITY.USER_PLAN_EXPIRING,
+        `admin:${dedupeKeyFor(subscription.id, threshold)}`,
+      ),
+    );
   }
 }

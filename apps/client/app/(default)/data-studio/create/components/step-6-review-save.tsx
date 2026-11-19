@@ -695,7 +695,8 @@ export function Step6ReviewSave({ nav }: Props) {
       <ValidationAdvisoryBanner validation={validation} />
 
       <Button
-        className="h-10 w-full gap-2"
+        size="lg"
+        className="w-full gap-2"
         disabled={
           !name.trim() || !workspaceId || saving || saved || validationBlocking
         }

@@ -22,6 +22,7 @@ import { buildPiCredentials } from '@/lib/source-block';
 import { nextTagObservation, type FetchOutcome } from '@/lib/tag-observation';
 import { readLiveSourceOverride } from '@/lib/live-source-override';
 import { contextRowsFor } from '@/lib/sequence-model';
+import { FETCH_FAILURE_REASON_PREFIX } from '@/lib/data-source-health';
 import { ContainerDispatchService } from '../../trainning-container/authorized/container-dispatch.service';
 import { TrainningContainerAuthorizedService } from '../../trainning-container/authorized/trainning-container.authorized.service';
 import { ModelServingAuthorizedService } from '../../model-serving/authorized/model-serving.authorized.service';
@@ -299,7 +300,18 @@ export class InferenceWindowSchedulerService
       return;
     }
 
-    let materialized: InferenceWindowMaterializeResult;
+    // Two steps, two reasons. Prep (descriptor, feature recipe) failing is
+    // the model's problem; only the fetch step below says anything about the
+    // data source, and DataSourceHealthService counts only that prefix
+    // (FETCH_FAILURE_REASON_PREFIX) toward "Cannot fetch data".
+    let prep: {
+      d: Awaited<
+        ReturnType<
+          ModelServingAuthorizedService['getDescriptorByVersionIdService']
+        >
+      >['data'];
+      featureSpecKey: string;
+    };
     try {
       const descriptorResult =
         await this.descriptor.getDescriptorByVersionIdService(
@@ -320,12 +332,21 @@ export class InferenceWindowSchedulerService
           `ModelVersion ${window.modelVersionId} has no featureSpecKey — cannot resolve its feature recipe.`,
         );
       }
+      prep = { d, featureSpecKey: version.featureSpecKey };
+    } catch (err) {
+      await this.fail(window.id, `Inference prep failed: ${msg(err)}`);
+      return;
+    }
+
+    let materialized: InferenceWindowMaterializeResult;
+    try {
+      const { d, featureSpecKey } = prep;
       const { dt, hour } = formatDtHour(window.windowStart);
       const fetchConfig = this.asFetchConfig(schedule.fetchConfig);
       const source = await this.resolveSource(schedule.sourceId, fetchConfig);
 
       materialized = await materializeInferenceWindow({
-        feature_spec_key: version.featureSpecKey,
+        feature_spec_key: featureSpecKey,
         feature_columns: d.featureColumns,
         // MODEL-SERVE-009-T05. The descriptor already resolves the target
         // through sourceRun, so no extra read. It is NOT added to
@@ -344,7 +365,7 @@ export class InferenceWindowSchedulerService
         ...source,
       });
     } catch (err) {
-      await this.fail(window.id, `Materialize failed: ${msg(err)}`);
+      await this.fail(window.id, `${FETCH_FAILURE_REASON_PREFIX} ${msg(err)}`);
       return;
     }
 

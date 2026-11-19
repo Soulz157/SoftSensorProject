@@ -310,7 +310,7 @@ export function ValidationHoldoutSection({
         <Button
           size="sm"
           variant="ghost"
-          className="h-7 text-xs text-muted-foreground"
+          className="text-muted-foreground"
           disabled={
             disabled ||
             warmPending ||
@@ -320,12 +320,7 @@ export function ValidationHoldoutSection({
         >
           Clear
         </Button>
-        <Button
-          size="sm"
-          className="h-7 gap-1.5 text-xs"
-          disabled={!canApply}
-          onClick={applyHoldout}
-        >
+        <Button size="sm" disabled={!canApply} onClick={applyHoldout}>
           {warmPending ? (
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

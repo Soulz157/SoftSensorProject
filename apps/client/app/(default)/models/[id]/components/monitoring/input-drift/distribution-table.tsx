@@ -8,7 +8,10 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import type { ColumnBins } from '@/services/model-monitoring'
-import { resolveDistributionBins, resolveOverflow } from '@/lib/distribution-bins'
+import {
+  resolveDistributionBins,
+  resolveOverflow,
+} from '@/lib/distribution-bins'
 
 interface Props {
   bins: ColumnBins

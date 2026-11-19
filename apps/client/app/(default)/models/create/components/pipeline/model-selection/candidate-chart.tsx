@@ -1,4 +1,5 @@
 'use client'
+import { formatMetric } from '@/lib/model-metrics'
 
 import {
   Line,
@@ -140,7 +141,7 @@ function CandidateChartModeB({ candidate }: { candidate: CandidateResult }) {
               {mark.label}
             </span>
             <span className="font-mono text-xs tabular-nums text-foreground">
-              {mark.rmse === null ? '—' : mark.rmse.toFixed(3)}
+              {mark.rmse === null ? '—' : formatMetric(mark.rmse)}
             </span>
           </div>
         ))}

@@ -27,5 +27,8 @@ import { WriteBackConfigAuthorizedService } from './authorized/write-back-config
     PiWriteBackAuthorizedService,
     PiRollbackAuthorizedService,
   ],
+  // MODEL-HEALTH-TIMELINE. The notification timeline reads under the same
+  // monitoring rule, so it reuses this one implementation.
+  exports: [ModelEvaluationAccessService],
 })
 export class ModelEvaluationModule {}

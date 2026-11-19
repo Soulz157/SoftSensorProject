@@ -747,6 +747,9 @@ const RunPredictionsSchema = z.object({
   source_key: z.string().min(1),
   row_count: z.number().int().nonnegative(),
   residual_sd: z.number(),
+  // Optional so an older python mid-deploy still parses.
+  y_true_sd: z.number().nullable().optional(),
+  y_pred_sd: z.number().nullable().optional(),
   residual_rmse_check: z.number(),
   y_true_min: z.number(),
   y_true_max: z.number(),
@@ -835,6 +838,8 @@ const RunPredictionsBatchItemSchema = z.object({
   source_key: z.string().min(1),
   row_count: z.number().int().nonnegative().nullable(),
   residual_sd: z.number().nullable(),
+  y_true_sd: z.number().nullable().optional(),
+  y_pred_sd: z.number().nullable().optional(),
   residual_rmse_check: z.number().nullable(),
   y_true_min: z.number().nullable(),
   y_true_max: z.number().nullable(),

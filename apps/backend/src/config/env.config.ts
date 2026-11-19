@@ -211,6 +211,22 @@ export const env = {
   INFERENCE_TICK_INTERVAL_MS: Number(
     process.env.INFERENCE_TICK_INTERVAL_MS ?? 300_000,
   ),
+  // Data source health probe: how often DataSourceHealthService runs Test
+  // Connection against every source shared to a workspace. 15 min keeps the
+  // load on a plant's PI server to ~4 calls/hour per source. `<= 0` disables
+  // it, same shape as the ticks above.
+  DATA_SOURCE_PROBE_INTERVAL_MS: Number(
+    process.env.DATA_SOURCE_PROBE_INTERVAL_MS ?? 900_000,
+  ),
+  // CSV data sources: the largest file one upload may carry (10 GiB). The
+  // python connector reads the SAME variable as its backstop. The file is
+  // streamed to a temp file here and on to python, never held in memory, so
+  // the real bound is free disk in os.tmpdir() (and python's temp dir), plus
+  // whatever the proxy in front allows (nginx client_max_body_size, ingress
+  // timeouts) — those live outside this repo.
+  CSV_MAX_UPLOAD_BYTES: Number(
+    process.env.CSV_MAX_UPLOAD_BYTES ?? 10 * 1024 * 1024 * 1024,
+  ),
   // Per-model defaults when a schedule doesn't set its own — T04's own
   // ingestion lag is NEVER zero and NEVER derived from the cadence; 15 is a
   // CHOSEN default (PI unreachable from dev to measure worst-case tag
@@ -351,6 +367,10 @@ export const env = {
     process.env.NOTIFY_DELIVERY_MAX_ATTEMPTS ?? 5,
   ),
   NOTIFY_SEND_TIMEOUT_MS: Number(process.env.NOTIFY_SEND_TIMEOUT_MS ?? 10_000),
+  // Daily summary (Teams / e-mail): the plant-local hour (Bangkok, +07:00 —
+  // lib/plant-time.ts) after which each subscribed channel gets its one
+  // summary of the last 24 h. `< 0` disables the sweep.
+  NOTIFY_DAILY_SUMMARY_HOUR: Number(process.env.NOTIFY_DAILY_SUMMARY_HOUR ?? 8),
 
   // The link a notification points at (models/[id]) — the first env var this
   // codebase has needed for "where does the frontend live", since every
@@ -363,6 +383,17 @@ export const env = {
   // misconfigured 0 wiping every event on the next tick).
   NOTIFY_EVENT_RETENTION_DAYS: Number(
     process.env.NOTIFY_EVENT_RETENTION_DAYS ?? 90,
+  ),
+  // The workspace Activity log is evidence of who did what, so it is kept far
+  // longer than the notification history above. Same safety: `<= 0` skips the
+  // delete rather than wiping the table.
+  WORKSPACE_LOG_RETENTION_DAYS: Number(
+    process.env.WORKSPACE_LOG_RETENTION_DAYS ?? 365,
+  ),
+  // The Summary tab reads up to a calendar year back, so its daily snapshots
+  // outlive the 90-day notification history. `<= 0` keeps them forever.
+  DAILY_SUMMARY_RETENTION_DAYS: Number(
+    process.env.DAILY_SUMMARY_RETENTION_DAYS ?? 400,
   ),
   NOTIFY_RETENTION_SWEEP_INTERVAL_MS: Number(
     process.env.NOTIFY_RETENTION_SWEEP_INTERVAL_MS ?? 6 * 60 * 60 * 1000,

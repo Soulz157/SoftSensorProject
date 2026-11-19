@@ -71,6 +71,8 @@ import {
   presetRangeCandidatesFromDocument,
 } from '@/store/dataset-studio'
 import { planPresetApplication } from '@/lib/feature-preset'
+import { sourcesWithoutTagListing } from '@/lib/dataset-fetch'
+import { csvSourceHasFile } from '@/lib/csv-source'
 import {
   isCriticalTag,
   renameCriticalTag,
@@ -351,6 +353,20 @@ export function UnifiedTagTable({ nav }: Props) {
     [sources],
   )
   const piSourceIdsKey = JSON.stringify(piSources.map(s => s.id))
+  // Sources that contribute no rows here (CSV / SQL / REST). Said out loud so
+  // an empty table is not read as "this source has no tags".
+  const unlistedSources = useMemo(
+    () => sourcesWithoutTagListing(sources),
+    [sources],
+  )
+  const hasCsvSource = unlistedSources.some(s => s.type === 'csv')
+  // A CSV source lists its columns, but its ROWS are not served yet (CSV-B2):
+  // Step 2 only materializes a file held in the browser. Said here, beside the
+  // tags that look ready, so the missing rows are not a surprise at Step 2.
+  const csvFileSources = useMemo(
+    () => sources.filter(csvSourceHasFile),
+    [sources],
+  )
 
   const setFeaturePreset = useSetAtom(dwFeaturePresetAtom)
   const setTagUnits = useSetAtom(dwTagUnitsAtom)
@@ -1113,6 +1129,55 @@ export function UnifiedTagTable({ nav }: Props) {
         />
       )}
 
+      {/* A selected source this step cannot read. It used to show three made-up
+          "<name>_signal_N" tags; now it shows none, and this says why. Neutral
+          surface, not amber/red (DESIGN.md §2): a data-workflow state, not a
+          plant one. */}
+      {unlistedSources.length > 0 && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="space-y-0.5 text-xs">
+            <p className="font-medium text-foreground">
+              {unlistedSources.length === 1 ? (
+                <>
+                  <span className="font-mono">{unlistedSources[0]!.name}</span>{' '}
+                  can&apos;t list tags here yet
+                </>
+              ) : (
+                `${unlistedSources.length} selected sources can't list tags here yet`
+              )}
+            </p>
+            <p className="text-muted-foreground">
+              Only PI / AVEVA sources and CSV sources with a file list tags in
+              this step.
+              {hasCsvSource &&
+                ' A CSV connection without a file has nothing to read — replace its file in Data Sources, or use Upload CSV above to read a file’s columns and rows.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {csvFileSources.length > 0 && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="space-y-0.5 text-xs">
+            <p className="font-medium text-foreground">
+              Tags come from the stored CSV file; its rows are not loaded yet
+            </p>
+            <p className="text-muted-foreground">
+              Use Upload CSV above with the same file to bring its rows into
+              this dataset.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* No target picked yet. Someone who has not built a soft sensor before
           has no way to guess that one column must be singled out as the thing
           being predicted, or that naming it REMOVES it from the inputs — the
@@ -1181,7 +1246,9 @@ export function UnifiedTagTable({ nav }: Props) {
               ? `Checked ${notFound.length} name(s) against the historian.`
               : isSearching
                 ? `Nothing in the historian matched “${debouncedSearch.trim()}”.`
-                : 'Tags are discovered from the data sources you selected for this dataset.'}
+                : sources.length === 0
+                  ? 'No data source selected. Add one, or use Upload CSV to read the columns of a file.'
+                  : 'Tags are discovered from the data sources you selected for this dataset.'}
           </p>
           {isSearching && (
             <button

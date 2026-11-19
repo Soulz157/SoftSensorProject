@@ -10,6 +10,7 @@ import {
   YAxis,
 } from 'recharts'
 import { Button } from '@/components/ui/button'
+import { sequenceAxis } from '@/lib/chart-gaps'
 import {
   formatWallClockFull,
   parseServerTimestamp,
@@ -254,7 +255,13 @@ export function CandidateOverlayChart({
     )
   }
 
-  const rows = buildOverlayRows(entries)
+  const timed = buildOverlayRows(entries)
+  // Row order, not the clock: when a validation range was cut out of the
+  // middle the test rows sit on both sides of it, and a time axis would leave
+  // that stretch empty. Position 0..n-1 plots them one after another, as the
+  // Evaluation chart does; ticks and the tooltip still read each row's real
+  // time.
+  const rows = sequenceAxis(timed).rows
   const first = rows[0]
   const last = rows[rows.length - 1]
   const tickFormatter = pickTimeFormat(first && last ? last.t - first.t : 0)
@@ -330,11 +337,13 @@ export function CandidateOverlayChart({
             vertical={false}
           />
           <XAxis
-            dataKey="t"
+            dataKey="x"
             type="number"
-            domain={['dataMin', 'dataMax']}
-            scale="time"
-            tickFormatter={tickFormatter}
+            domain={[0, Math.max(0, rows.length - 1)]}
+            scale="linear"
+            tickFormatter={(x: number) =>
+              tickFormatter(rows[Math.round(x)]?.t ?? 0)
+            }
             tick={AXIS_TICK}
             stroke="var(--border)"
             minTickGap={40}
@@ -348,7 +357,9 @@ export function CandidateOverlayChart({
           />
           <Tooltip
             contentStyle={{ fontSize: 11 }}
-            labelFormatter={v => formatWallClockFull(Number(v))}
+            labelFormatter={v =>
+              formatWallClockFull(rows[Math.round(Number(v))]?.t ?? 0)
+            }
             formatter={(value: unknown, name: unknown) => [
               typeof value === 'number' ? value.toFixed(4) : '—',
               seriesLabels.get(String(name)) ?? String(name),

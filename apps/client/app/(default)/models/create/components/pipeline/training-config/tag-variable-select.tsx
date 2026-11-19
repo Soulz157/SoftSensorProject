@@ -1,7 +1,12 @@
 'use client'
 
 import { useState } from 'react'
-import { Check, ChevronsUpDown } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
+import { TagOptionItem, useKeyboardCue } from '@/components/tag-option-item'
+import {
+  FIELD_TRIGGER_CLASS,
+  FIELD_TRIGGER_ICON_CLASS,
+} from '@/lib/field-trigger'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -16,7 +21,6 @@ import {
   Command,
   CommandEmpty,
   CommandInput,
-  CommandItem,
   CommandList,
 } from '@/components/ui/command'
 import { cn } from '@/lib/utils'
@@ -37,6 +41,7 @@ export function TargetVariableSelector({
 }: Props) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState<string | null>(targetVariables[0] ?? null)
+  const keyboardCue = useKeyboardCue()
 
   // Same reset TagsSelector does on open: the dialog is a DRAFT surface, so
   // a cancelled edit must not leak into the next open.
@@ -59,11 +64,11 @@ export function TargetVariableSelector({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button
-          variant="outline"
-          role="combobox"
+        <button
+          type="button"
+          aria-haspopup="dialog"
           disabled={disabled || tags.length === 0}
-          className="h-9 w-full justify-between text-sm font-normal"
+          className={cn(FIELD_TRIGGER_CLASS, 'w-full')}
         >
           <span
             className={cn(
@@ -73,8 +78,8 @@ export function TargetVariableSelector({
           >
             {targetVariables[0] ?? 'Select a tag to predict'}
           </span>
-          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-        </Button>
+          <ChevronDown className={FIELD_TRIGGER_ICON_CLASS} />
+        </button>
       </DialogTrigger>
 
       <DialogContent className="sm:max-w-lg">
@@ -100,7 +105,10 @@ export function TargetVariableSelector({
           </Button>
         </div>
 
-        <Command className="gap-2 rounded-lg ring-1 ring-foreground/10">
+        <Command
+          className="gap-2 rounded-lg ring-1 ring-foreground/10"
+          {...keyboardCue}
+        >
           <CommandInput placeholder="Search signals…" />
           <CommandList className="max-h-60 overflow-y-auto px-1.5 py-1.5">
             <CommandEmpty>
@@ -110,40 +118,17 @@ export function TargetVariableSelector({
             </CommandEmpty>
             {tags.map(tag => {
               const meta = resolveTagMeta(tag)
-              const selected = draft === tag
               return (
-                <CommandItem
+                <TagOptionItem
                   key={tag}
-                  value={`${tag} ${meta.label}`}
+                  tag={tag}
+                  label={meta.label}
+                  unit={meta.unit}
+                  dotColor={chartColorVar(meta.chartIndex)}
+                  mode="single"
+                  checked={draft === tag}
                   onSelect={() => toggleDraft(tag)}
-                  className={cn(
-                    'mb-2 last:mb-0',
-                    'flex items-center gap-3',
-                    'gap-5 rounded-lg border border-transparent px-3 py-2.5 text-sm text-foreground',
-                    'transition-colors',
-                    selected
-                      ? 'border-primary/20 bg-primary/10'
-                      : 'hover:bg-muted',
-                  )}
-                >
-                  <Check
-                    className={cn(
-                      'h-4 w-4 shrink-0 text-primary transition-opacity',
-                      selected ? 'opacity-100' : 'opacity-0',
-                    )}
-                  />
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: chartColorVar(meta.chartIndex) }}
-                  />
-                  <div className="grid flex-1 grid-cols-2 items-center gap-4">
-                    <span className="truncate font-medium">{tag}</span>
-                    <span className="truncate text-left text-xs text-muted-foreground">
-                      {meta.label}
-                      {meta.unit ? ` · ${meta.unit}` : ''}
-                    </span>
-                  </div>
-                </CommandItem>
+                />
               )
             })}
           </CommandList>
