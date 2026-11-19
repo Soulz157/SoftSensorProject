@@ -16,6 +16,11 @@ param privateEndpointSubnetPrefix = '10.43.121.64/27'
 param containerAppsSubnetPrefix = '10.43.121.96/27'
 param createPrivateDnsZones = bool(readEnvironmentVariable('CREATE_PRIVATE_DNS_ZONES', 'true'))
 param createContainerAppsDnsZone = bool(readEnvironmentVariable('CREATE_ACA_DNS_ZONE', 'true'))
+// Resolved by the SCG DNS servers only. Update the IP here if it changes
+// (nslookup <name> on the SCG network).
+param onPremHosts = [
+  { name: 'scgc-piwebapi.scg.com', ip: '10.43.38.60' }
+]
 
 param storageAccountName = readEnvironmentVariable('STORAGE_ACCOUNT_NAME')
 param registryName = readEnvironmentVariable('ACR_NAME')

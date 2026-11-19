@@ -34,6 +34,8 @@ param containerAppsSubnetPrefix string
 param createPrivateDnsZones bool = true
 @description('Create the private DNS zone for the Container Apps environment domain. Set false only when the SCG hub serves that zone itself.')
 param createContainerAppsDnsZone bool = true
+@description('SCG on-premises hosts the apps call by name ({name, ip}). Azure DNS cannot resolve them, so each gets a private DNS zone linked to the VNet.')
+param onPremHosts array = []
 
 // ── Globally unique names ─────────────────────────────────────────────────
 @minLength(3)
@@ -325,6 +327,16 @@ module acaDns 'modules/aca-dns.bicep' = if (createContainerAppsDnsZone) {
     staticIp: jobs.outputs.staticIp
   }
 }
+
+module hostDns 'modules/host-dns.bicep' = [for h in onPremHosts: {
+  name: 'host-dns-${replace(h.name, '.', '-')}'
+  scope: resourceGroup(networkResourceGroup)
+  params: {
+    vnetName: vnetName
+    hostName: h.name
+    ipAddress: h.ip
+  }
+}]
 
 var appCommon = {
   location: location
