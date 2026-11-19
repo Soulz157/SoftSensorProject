@@ -1,0 +1,188 @@
+{
+  "project": "CSV Data Source",
+  "version": "1.0.0",
+  "plan": "~/.claude/plans/csv-data-source-plan-b.md",
+  "description": "Make a CSV connection a real data source (file stored once, columns listed as tags, rows usable in a dataset) and let Create Dataset start from a CSV file without choosing a data source.",
+  "status": "in_progress",
+  "progress": 45,
+  "decisions": [
+    "A source holds ONE file; Replace file writes a new object and updates config. Datasets already built keep their own BRONZE.",
+    "Upload CSV in the dataset wizard stays as the one-off path.",
+    "Timestamp column is auto-detected and can be overridden at upload.",
+    "CSV timestamps are naive Bangkok wall-clock, same as every frame.",
+    "Upload goes browser -> backend (multipart) -> python, as feature-preset does; no presigned PUT.",
+    "Upload limit is 10 GiB (user decision 2026-11-19), set once via CSV_MAX_UPLOAD_BYTES (backend + python, default 10 GiB). The Create Dataset dialog keeps 50 MB: it parses the file in the browser, which cannot hold more.",
+    "A 10 GiB file is never held in memory anywhere: browser -> backend temp file -> python spooled file -> object store, parsed in chunks.",
+    "B2 serves a BOUNDED slice of rows (selected tags, optional time range, row cap) into the existing CSV path. Whole-file datasets are B3 (server-side BRONZE), because a browser cannot hold a large file."
+  ],
+  "features": [
+    {
+      "id": "CSV-F0",
+      "title": "Create Dataset can start from a CSV file with no data source",
+      "status": "completed",
+      "dependsOn": [],
+      "tasks": [
+        {
+          "id": "CSV-F0-T1",
+          "text": "Create Dataset dialog: choose 'Data sources' or 'CSV file'; CSV hides the source picker and takes a file",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-F0-T2",
+          "text": "Seed the wizard with the parsed CSV (csv atoms + tags) and no sources",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-F0-T3",
+          "text": "Tag table empty state says CSV, not 'discovered from the data sources you selected'",
+          "status": "completed"
+        }
+      ],
+      "acceptance": [
+        "With 'CSV file' chosen, Continue needs a name, workspace and a file, never a data source.",
+        "The wizard opens on Step 1 with the file's columns as tags and Step 2 needs no fetch.",
+        "Picking data sources still works exactly as before."
+      ],
+      "verification": [
+        "vitest for the dialog and the seeding hook",
+        "tsc + eslint clean"
+      ],
+      "notes": "Verified by vitest (dialog 6, store seed 2), tsc and eslint. Not yet exercised in a browser."
+    },
+    {
+      "id": "CSV-B1",
+      "title": "CSV source: upload, store, inspect, list columns as tags",
+      "status": "completed",
+      "dependsOn": [],
+      "tasks": [
+        {
+          "id": "CSV-B1-T1",
+          "text": "python: csv-sources/ key root, retention class referenced, mirrored in artifact-keys.ts",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-B1-T2",
+          "text": "python: csv_source_service.inspect_and_store + POST /v1/data-sources/csv/upload",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-B1-T3",
+          "text": "backend: create CSV source (multipart) and replace file; config is server-owned",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-B1-T4",
+          "text": "client reads config.columns for a csv source (backend metadata/resolveTags csv cases dropped: nothing calls them in B1)",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-B1-T5",
+          "text": "client: service + Add Connection dialog uploads for real; edit = Replace file",
+          "status": "completed"
+        },
+        {
+          "id": "CSV-B1-T6",
+          "text": "client: tag listing for a csv source",
+          "status": "completed"
+        }
+      ],
+      "acceptance": [
+        "Adding a CSV connection stores the file and records columns, timestamp column, row count and time span in config.",
+        "A client can never set objectKey/checksum through the normal create/update routes.",
+        "Selecting that source in a dataset lists the file's real columns as tags.",
+        "A file over 50 MB, empty, with no data rows, or with an unknown timestamp column is refused with a clear message."
+      ],
+      "verification": [
+        "pytest for key helpers, parsing and the upload route",
+        "jest spec for the backend service",
+        "vitest for dialog and tag listing",
+        "pnpm check-types"
+      ],
+      "notes": "Verified: pytest 36 new (full python suite 1208 passed), jest 81 in data-source+artifact-keys, vitest dialog 12 / helpers 10 / tag table, tsc + eslint clean. Python route exercised against local MinIO: file read back, retention=referenced tag, refused uploads wrote nothing. Not yet exercised: browser -> backend -> python -> MinIO in one run (backend not started). Known gaps carried to later features: rows of a CSV source are not served (B2: Step 2 still needs Upload CSV); replaced/orphaned objects are not deleted yet (B4); fetcher now skips the JSON content type for FormData bodies."
+    },
+    {
+      "id": "CSV-B1b",
+      "title": "Large CSV files (10 GiB): stream everything, one limit",
+      "status": "in_progress",
+      "dependsOn": ["CSV-B1"],
+      "tasks": [
+        {
+          "id": "CSV-B1b-T1",
+          "text": "python: inspect_and_store parses in chunks from a file object and streams to the object store (no whole-file bytes/str)",
+          "status": "pending"
+        },
+        {
+          "id": "CSV-B1b-T2",
+          "text": "backend: stream the upload to a temp file, forward it as a file-backed Blob, always delete the temp file; CSV_MAX_UPLOAD_BYTES + long timeout",
+          "status": "pending"
+        },
+        {
+          "id": "CSV-B1b-T3",
+          "text": "client: 10 GiB limit in Add Connection, 50 MB kept (and explained) in Create Dataset; tell the person a big upload takes minutes",
+          "status": "pending"
+        }
+      ],
+      "acceptance": [
+        "A multi-GB file uploads with python peak memory far below the file size.",
+        "A file over the limit is refused before it is parsed.",
+        "No temp file is left behind on success or failure."
+      ],
+      "verification": [
+        "python peak RSS measured on a generated multi-GB file",
+        "pytest/jest/vitest for the limit and cleanup",
+        "deployment items listed, not claimed (proxy body size, timeouts, disk)"
+      ]
+    },
+    {
+      "id": "CSV-B2",
+      "title": "Rows from a CSV source into Step 2 (bounded slice)",
+      "status": "pending",
+      "dependsOn": ["CSV-B1b"],
+      "tasks": [
+        {
+          "id": "CSV-B2-T1",
+          "text": "python: stream the stored file, return selected tags in an optional time range up to a row cap, with truncation flag",
+          "status": "pending"
+        },
+        {
+          "id": "CSV-B2-T2",
+          "text": "backend: fetch csv case reads the stored config (never client keys), validates tags",
+          "status": "pending"
+        },
+        {
+          "id": "CSV-B2-T3",
+          "text": "client: hook loads the slice into the existing CSV atoms; Step 2 shows loading, error, truncated",
+          "status": "pending"
+        }
+      ],
+      "acceptance": [
+        "Selecting a CSV source and tags, Step 2 gets the rows without Upload CSV.",
+        "A tag not in the file, or a source with no file, is refused with a clear message.",
+        "Hitting the row cap says so and how to narrow it."
+      ],
+      "verification": [
+        "pytest for rows/time range/cap/NaN",
+        "jest for the fetch case",
+        "vitest for the hook and Step 2 card"
+      ]
+    },
+    {
+      "id": "CSV-B3",
+      "title": "CSV dataset through the lakehouse (draft + BRONZE)",
+      "status": "pending",
+      "dependsOn": ["CSV-B2"],
+      "tasks": [],
+      "acceptance": [],
+      "verification": []
+    },
+    {
+      "id": "CSV-B4",
+      "title": "Hardening: delete file with source, health, limits, docs",
+      "status": "pending",
+      "dependsOn": ["CSV-B1"],
+      "tasks": [],
+      "acceptance": [],
+      "verification": []
+    }
+  ]
+}

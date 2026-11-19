@@ -215,15 +215,15 @@ Use `prisma.$transaction([...])` for all multi-step writes.
 
 ### Core Models
 
-| Model          | Purpose                                                         |
-| -------------- | --------------------------------------------------------------- |
-| `User`         | Auth identity — email, argon2 password, role (USER/STAFF/ADMIN) |
-| `Account`      | OAuth provider links                                            |
-| `Workspace`    | User workspaces with icon + color                               |
-| `Model`        | ML models inside a workspace                                    |
-| `RefreshToken` | Active refresh tokens (rotated on each use)                     |
-| `AuthLog`      | Login/logout audit trail                                        |
-| `WorkspaceLog` | Workspace CRUD audit trail                                      |
+| Model          | Purpose                                                                                                |
+| -------------- | ------------------------------------------------------------------------------------------------------ |
+| `User`         | Auth identity — email, argon2 password, role (USER/STAFF/ADMIN)                                        |
+| `Account`      | OAuth provider links                                                                                   |
+| `Workspace`    | User workspaces with icon + color                                                                      |
+| `Model`        | ML models inside a workspace                                                                           |
+| `RefreshToken` | Active refresh tokens (rotated on each use)                                                            |
+| `AuthLog`      | Login/logout audit trail                                                                               |
+| `WorkspaceLog` | Workspace Activity log: who did what, written in the action's own transaction (`lib/workspace-log.ts`) |
 
 ---
 
@@ -234,11 +234,11 @@ One MinIO bucket (`S3_BUCKET`, `datasets` locally). Every object written by
 `class_for_key` (`apps/python/intergrations/object_store.py`, mirrored as
 `classForKey` in `apps/backend/src/lib/artifact-keys.ts`).
 
-| Class        | What                                                                     | Can tooling enforce it?                        |
-| ------------ | ------------------------------------------------------------------------ | ---------------------------------------------- |
-| `sweepable`  | Dataset artifacts and drafts, `tmp/`, feature presets, batch predictions | **Yes** — a tag-filtered lifecycle rule        |
-| `permanent`  | `inference/` window records, `serving-logs/`                             | **Yes** — by the ABSENCE of any matching rule  |
-| `referenced` | Model run outputs (`models/…`, `drafts/{id}/runs/{id}/…`)                | **NO. Not expressible as any lifecycle rule.** |
+| Class        | What                                                                                                                       | Can tooling enforce it?                        |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `sweepable`  | Dataset artifacts and drafts, `tmp/`, feature presets, batch predictions                                                   | **Yes** — a tag-filtered lifecycle rule        |
+| `permanent`  | `inference/` window records, `serving-logs/`                                                                               | **Yes** — by the ABSENCE of any matching rule  |
+| `referenced` | Model run outputs (`models/…`, `drafts/{id}/runs/{id}/…`), CSV source files (`csv-sources/{sourceId}/{uploadId}/data.csv`) | **NO. Not expressible as any lifecycle rule.** |
 
 **`referenced` is the one that is not enforced by storage.** "Still referenced"
 is a reference check, and a bucket lifecycle rule cannot perform one — only
@@ -324,17 +324,17 @@ runs two BullMQ queues on Redis.
   batch cannot use the slice held for inference.
 - **Single backend replica and one Docker host**, like every sweep here.
 
-| Setting                                                                 | Default                              |
-| ----------------------------------------------------------------------- | ------------------------------------ |
-| `REDIS_URL`, `REDIS_PASSWORD`                                           | required; server-only                |
-| `TRAINING_MEMORY_BYTES`, `TRAINING_NANO_CPUS`                           | 4 GiB, 2 CPUs                        |
-| `CONTAINER_{SCORE,BATCH}_MEMORY_BYTES`, `CONTAINER_INFER_MEMORY_BYTES`  | 2 GiB, 1 GiB                         |
-| `CONTAINER_{SCORE,BATCH,INFER}_CPUS`                                    | 1                                    |
-| `CONTAINER_BUDGET_CPUS`, `CONTAINER_BUDGET_MEMORY_BYTES`                | Docker's totals minus the reserve    |
-| `CONTAINER_HOST_RESERVE_CPUS`, `CONTAINER_HOST_RESERVE_MEMORY_BYTES`    | 1, 1.5 GiB                           |
-| `CONTAINER_HELD_CPUS`, `CONTAINER_HELD_MEMORY_BYTES`                    | 1, 1 GiB                             |
-| `CONTAINER_MAX_ACTIVE_PER_WORKSPACE`                                    | 2 (train + batch)                    |
-| `CONTAINER_QUEUE_MAX_WAIT_MS`                                           | 24 hours                             |
+| Setting                                                                | Default                           |
+| ---------------------------------------------------------------------- | --------------------------------- |
+| `REDIS_URL`, `REDIS_PASSWORD`                                          | required; server-only             |
+| `TRAINING_MEMORY_BYTES`, `TRAINING_NANO_CPUS`                          | 4 GiB, 2 CPUs                     |
+| `CONTAINER_{SCORE,BATCH}_MEMORY_BYTES`, `CONTAINER_INFER_MEMORY_BYTES` | 2 GiB, 1 GiB                      |
+| `CONTAINER_{SCORE,BATCH,INFER}_CPUS`                                   | 1                                 |
+| `CONTAINER_BUDGET_CPUS`, `CONTAINER_BUDGET_MEMORY_BYTES`               | Docker's totals minus the reserve |
+| `CONTAINER_HOST_RESERVE_CPUS`, `CONTAINER_HOST_RESERVE_MEMORY_BYTES`   | 1, 1.5 GiB                        |
+| `CONTAINER_HELD_CPUS`, `CONTAINER_HELD_MEMORY_BYTES`                   | 1, 1 GiB                          |
+| `CONTAINER_MAX_ACTIVE_PER_WORKSPACE`                                   | 2 (train + batch)                 |
+| `CONTAINER_QUEUE_MAX_WAIT_MS`                                          | 24 hours                          |
 
 Redis has its own compose network and a password, because training containers
 run untrusted code on `monorepo_network`. With Redis down, launches still

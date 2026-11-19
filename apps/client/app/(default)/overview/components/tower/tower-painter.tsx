@@ -13,6 +13,8 @@ export interface TowerPainterContext {
   lod: boolean
   status: NodeStatus
   statusColor: string
+  /** A data issue keeps the tip light lit (in purple) even when offline. */
+  dataIssue?: boolean
 }
 
 /**
@@ -26,9 +28,10 @@ export function createTowerPainter({
   lod,
   status,
   statusColor,
+  dataIssue = false,
 }: TowerPainterContext) {
   const { X, Y, P, proj, UX, SQ } = iso
-  const isOffline = status === 'offline'
+  const isOffline = status === 'offline' && !dataIssue
 
   /* keys: deterministic ตามลำดับการวาด */
   let uid = 0

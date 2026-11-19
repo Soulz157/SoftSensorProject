@@ -1,5 +1,19 @@
 import { fetchClient } from '@/lib/fetcher'
 import type {
+  HealthTimeline,
+  ShelveDuration,
+  ShelveScope,
+} from '@/lib/model-health-timeline'
+
+/** MODEL-HEALTH-V2. A planned plant shutdown. */
+export interface PlantMaintenanceWindow {
+  id: string
+  reason: string
+  startsAt: string
+  endsAt: string
+  by: string
+}
+import type {
   NotificationChannel,
   NotificationChannelKind,
   NotificationDelivery,
@@ -124,6 +138,73 @@ export const notificationFeedService = {
       method: 'POST',
       body: JSON.stringify(upTo ? { upTo } : {}),
     }),
+
+  /** MODEL-HEALTH-TIMELINE. One model's alerts as episodes + its "now". */
+  modelTimeline: (modelId: string): Promise<{ data: HealthTimeline }> =>
+    fetchClient(
+      `/api/v1/authorized/notifications/models/${encodeURIComponent(modelId)}/timeline`,
+      { method: 'GET' },
+    ),
+
+  /** MODEL-HEALTH-V2. "Someone is on it" for the model's open alert. */
+  acknowledge: (modelId: string): Promise<unknown> =>
+    fetchClient(
+      `/api/v1/authorized/notifications/models/${encodeURIComponent(modelId)}/ack`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
+  addHealthNote: (
+    modelId: string,
+    body: string,
+    episodeId?: string,
+  ): Promise<unknown> =>
+    fetchClient(
+      `/api/v1/authorized/notifications/models/${encodeURIComponent(modelId)}/notes`,
+      {
+        method: 'POST',
+        body: JSON.stringify(episodeId ? { body, episodeId } : { body }),
+      },
+    ),
+
+  shelve: (
+    modelId: string,
+    input: { duration: ShelveDuration; reason: string; scope: ShelveScope },
+  ): Promise<unknown> =>
+    fetchClient(
+      `/api/v1/authorized/notifications/models/${encodeURIComponent(modelId)}/shelve`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+
+  unshelve: (modelId: string): Promise<unknown> =>
+    fetchClient(
+      `/api/v1/authorized/notifications/models/${encodeURIComponent(modelId)}/shelve`,
+      { method: 'DELETE' },
+    ),
+
+  listMaintenance: (
+    plantId: string,
+  ): Promise<{
+    data: { canManage: boolean; windows: PlantMaintenanceWindow[] }
+  }> =>
+    fetchClient(
+      `/api/v1/authorized/notifications/plants/${encodeURIComponent(plantId)}/maintenance`,
+      { method: 'GET' },
+    ),
+
+  planMaintenance: (
+    plantId: string,
+    input: { startsAt?: string; endsAt: string; reason: string },
+  ): Promise<unknown> =>
+    fetchClient(
+      `/api/v1/authorized/notifications/plants/${encodeURIComponent(plantId)}/maintenance`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+
+  endMaintenance: (plantId: string, windowId: string): Promise<unknown> =>
+    fetchClient(
+      `/api/v1/authorized/notifications/plants/${encodeURIComponent(plantId)}/maintenance/${encodeURIComponent(windowId)}`,
+      { method: 'DELETE' },
+    ),
 
   listMutes: (): Promise<{ data: { modelIds: string[] } }> =>
     fetchClient('/api/v1/authorized/notifications/mutes', { method: 'GET' }),

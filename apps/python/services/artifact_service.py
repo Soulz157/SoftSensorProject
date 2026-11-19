@@ -2135,6 +2135,15 @@ def run_predictions(store: ObjectStore, body) -> dict[str, Any]:
     frame = frame.sort_values(TIMESTAMP_COLUMN).reset_index(drop=True)
     residual = frame["y_true"] - frame["y_pred"]
     sd = float(residual.std(ddof=0)) if row_count > 1 else 0.0
+    # SD of the lab values themselves (population SD, full frame): RMSE <
+    # this is exactly R^2 > 0.
+    y_true_sd = (
+        float(frame["y_true"].std(ddof=0)) if row_count > 1 else 0.0
+    )
+    # SD of the model's predictions (population SD, full frame).
+    y_pred_sd = (
+        float(frame["y_pred"].std(ddof=0)) if row_count > 1 else 0.0
+    )
     rmse = float((residual ** 2).mean()) ** 0.5 if row_count else 0.0
 
     points = [
@@ -2166,6 +2175,8 @@ def run_predictions(store: ObjectStore, body) -> dict[str, Any]:
         "source_key": key,
         "row_count": row_count,
         "residual_sd": round(sd, 6),
+        "y_true_sd": round(y_true_sd, 6),
+        "y_pred_sd": round(y_pred_sd, 6),
         "residual_rmse_check": round(rmse, 6),
         "y_true_min": _finite(frame["y_true"].min()) or 0.0,
         "y_true_max": _finite(frame["y_true"].max()) or 0.0,
@@ -2257,6 +2268,15 @@ def _decimated_run_predictions(
     frame = frame.sort_values(TIMESTAMP_COLUMN).reset_index(drop=True)
     residual = frame["y_true"] - frame["y_pred"]
     sd = float(residual.std(ddof=0)) if row_count > 1 else 0.0
+    # SD of the lab values themselves (population SD, full frame): RMSE <
+    # this is exactly R^2 > 0.
+    y_true_sd = (
+        float(frame["y_true"].std(ddof=0)) if row_count > 1 else 0.0
+    )
+    # SD of the model's predictions (population SD, full frame).
+    y_pred_sd = (
+        float(frame["y_pred"].std(ddof=0)) if row_count > 1 else 0.0
+    )
     rmse = float((residual ** 2).mean()) ** 0.5 if row_count else 0.0
 
     timestamps = frame[TIMESTAMP_COLUMN].to_numpy()
@@ -2281,6 +2301,8 @@ def _decimated_run_predictions(
         "source_key": key,
         "row_count": row_count,
         "residual_sd": round(sd, 6),
+        "y_true_sd": round(y_true_sd, 6),
+        "y_pred_sd": round(y_pred_sd, 6),
         "residual_rmse_check": round(rmse, 6),
         "y_true_min": _finite(frame["y_true"].min()) or 0.0,
         "y_true_max": _finite(frame["y_true"].max()) or 0.0,
@@ -2388,6 +2410,8 @@ def run_predictions_batch(store: ObjectStore, body) -> dict[str, Any]:
                     "source_key": key,
                     "row_count": None,
                     "residual_sd": None,
+                    "y_true_sd": None,
+                    "y_pred_sd": None,
                     "residual_rmse_check": None,
                     "y_true_min": None,
                     "y_true_max": None,

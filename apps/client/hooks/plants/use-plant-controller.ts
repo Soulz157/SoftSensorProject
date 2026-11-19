@@ -13,7 +13,9 @@ import { useModels } from '../workspace/use-models'
 import {
   abnormalModelCountByEquipmentId,
   failedDeploys,
+  isDeployFailed,
 } from '@/lib/model-status'
+import { normalizeModelStatus } from '@/lib/overview-tree'
 
 type ViewMode = 'plants' | 'equipment'
 type DisplayMode = 'map' | 'grid'
@@ -21,6 +23,7 @@ type DisplayMode = 'map' | 'grid'
 export function usePlantsController(
   initialWorkspaceId: string,
   initialEquipmentId?: string | null,
+  initialPlanId?: string | null,
 ) {
   const { workspaces, equipmentList, loading, error, refetch } =
     useDashboardData()
@@ -66,6 +69,20 @@ export function usePlantsController(
     [modelsRaw],
   )
 
+  // Each model's reading, computed the way the Overview's Asset Hierarchy
+  // does (`normalizeModelStatus`, `isDeployFailed`) so a model reads the same
+  // on both pages.
+  const modelStatusById = useMemo(
+    () =>
+      new Map(
+        (modelsRaw ?? []).map(m => [
+          m.id,
+          { status: normalizeModelStatus(m), deployFailed: isDeployFailed(m) },
+        ]),
+      ),
+    [modelsRaw],
+  )
+
   const selectedPlan = useMemo(
     () => plants.find(p => p.id === selectedPlanId) ?? null,
     [plants, selectedPlanId],
@@ -80,21 +97,37 @@ export function usePlantsController(
     [plants, selectedEquipment],
   )
 
-  // Deep link applied once, as soon as its node has loaded — during render
-  // (React's "storing information from previous renders" pattern), so the
-  // first frame with nodes already shows the selection.
-  const [deepLinkApplied, setDeepLinkApplied] = useState(false)
+  // Deep link (?nodeId= / ?planId=) applied once per distinct link, as soon as
+  // its target has loaded — during render (React's "storing information from
+  // previous renders" pattern), so the first frame with data already shows the
+  // selection. Keyed (not a boolean) because the global search can navigate
+  // between links on the same /plants/[id] page, which does not remount it.
+  const deepLinkKey = `${initialEquipmentId ?? ''}|${initialPlanId ?? ''}`
+  const [appliedDeepLinkKey, setAppliedDeepLinkKey] = useState<string | null>(
+    null,
+  )
+  const deepLinkPending = appliedDeepLinkKey !== deepLinkKey
   const deepLinkEquipment =
-    !deepLinkApplied && initialEquipmentId
+    deepLinkPending && initialEquipmentId
       ? equipmentList.find(n => n.id === initialEquipmentId)
       : undefined
+  const deepLinkPlan =
+    deepLinkPending && !initialEquipmentId && initialPlanId
+      ? plants.find(p => p.id === initialPlanId)
+      : undefined
   if (deepLinkEquipment) {
-    setDeepLinkApplied(true)
+    setAppliedDeepLinkKey(deepLinkKey)
     setSelectedEquipmentId(deepLinkEquipment.id)
     if (deepLinkEquipment.planId) {
       setSelectedPlanId(deepLinkEquipment.planId)
       setViewMode('equipment')
     }
+    setIsPanelOpen(true)
+  } else if (deepLinkPlan) {
+    setAppliedDeepLinkKey(deepLinkKey)
+    setSelectedEquipmentId(null)
+    setSelectedPlanId(deepLinkPlan.id)
+    setViewMode('equipment')
     setIsPanelOpen(true)
   }
 
@@ -273,6 +306,7 @@ export function usePlantsController(
       deployFailedCount,
       failedEquipmentIds,
       abnormalModelEquipmentIds,
+      modelStatusById,
     },
     setters: {
       setDisplayMode,

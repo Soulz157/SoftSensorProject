@@ -54,7 +54,7 @@ from softsensor_scaling import _js_round, _median_sorted, _round_to
 # _js_round/_round_to/_median_sorted moved to softsensor_scaling (imported
 # above), since `to_model_ready`'s scaling depends on them too and serving
 # must not import this module (it pulls object_store -> config.settings,
-# requiring SYS_USER/SYS_PASS/PI_NAME at import time). Re-imported here
+# requiring SYS_USER/SYS_PASS at import time). Re-imported here
 # under their original names so every existing call in this file below is
 # unchanged.
 

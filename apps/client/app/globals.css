@@ -11,6 +11,8 @@
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.15 0.02 250);
   --primary: oklch(0.55 0.18 250);
+  /* DESIGN.md "Buttons": primary hover is the same blue, darkened. */
+  --primary-hover: oklch(0.48 0.18 250);
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.96 0.01 250);
   --secondary-foreground: oklch(0.25 0.03 250);
@@ -49,6 +51,7 @@
   --popover: oklch(0.14 0.02 250);
   --popover-foreground: oklch(0.95 0.01 250);
   --primary: oklch(0.6 0.18 250);
+  --primary-hover: oklch(0.53 0.18 250);
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.2 0.02 250);
   --secondary-foreground: oklch(0.9 0.01 250);
@@ -88,6 +91,7 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -131,6 +135,13 @@
 }
 
 @layer utilities {
+  /* Primary buttons darken on hover (DESIGN.md "Buttons"). The generated
+     Button (components/ui, immutable) only gives a hover to an anchor
+     (`[a]:hover:bg-primary/80`, which also lightens), so a plain <button>
+     had none. Applied by slot + variant so every primary gets it. */
+  [data-slot='button'][data-variant='default']:hover {
+    background-color: var(--primary-hover);
+  }
   [data-slot='accordion-content'][data-state='open'] {
     animation: accordion-down 0.2s ease-out;
   }

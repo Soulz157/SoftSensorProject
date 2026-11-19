@@ -4,7 +4,7 @@ import {
   criterionLabel,
   evaluateCriterion,
   evaluateRetrainCriterion,
-  NO_RESIDUAL_SD,
+  NO_SD_FIGURES,
   retrainCriterionKey,
   retrainCriterionLabel,
   retrainThresholdOperands,
@@ -26,7 +26,7 @@ const testSplit = {
 
 const figures: ComparisonFigures = {
   sourcedMetrics: [testSplit],
-  residualSd: NO_RESIDUAL_SD,
+  sd: NO_SD_FIGURES,
   holdoutAbsence: null,
 }
 
@@ -78,18 +78,22 @@ describe('run threshold criteria (metric vs typed number)', () => {
   it('refuses a number that would decide nothing', () => {
     expect(runThresholdRefusal({ metric: 'rmse' }, 0)).not.toBeNull()
     expect(runThresholdRefusal({ metric: 'sd' }, -1)).not.toBeNull()
+    expect(
+      runThresholdRefusal({ metric: 'target-sd', source: 'test-split' }, 0),
+    ).not.toBeNull()
     expect(runThresholdRefusal({ metric: 'r2' }, 1)).not.toBeNull()
     expect(runThresholdRefusal({ metric: 'rmse' }, Number.NaN)).not.toBeNull()
     expect(runThresholdRefusal({ metric: 'sd' }, 2)).toBeNull()
     expect(runThresholdRefusal({ metric: 'r2' }, 0.8)).toBeNull()
   })
 
-  it('never offers an always-one-way metric partner (MAE or error SD vs RMSE)', () => {
+  it('never offers an always-one-way metric partner (MAE vs RMSE on one split)', () => {
     const partners = runPartnersOf({ metric: 'rmse', source: 'test-split' })
     expect(
       partners.some(p => p.metric === 'mae' && p.source === 'test-split'),
     ).toBe(false)
-    expect(partners.some(p => p.metric === 'sd')).toBe(false)
+    // The SD operand is the spread of the predictions: no fixed order.
+    expect(partners.some(p => p.metric === 'sd')).toBe(true)
   })
 })
 

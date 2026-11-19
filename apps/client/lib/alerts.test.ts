@@ -14,7 +14,9 @@ import {
   ALERT_STATUS_META,
   ALERT_STATUS_ORDER,
   monitoringToAlertStatus,
+  countByStatus,
 } from './alerts'
+import type { DataSourceHealthRow } from './data-source-health'
 
 const WS_ID = 'ws-1'
 const PLANT_A = 'plant-a'
@@ -712,8 +714,9 @@ describe('MODEL-SERVE-024 status vocabulary', () => {
     )
   })
 
-  it('has four statuses, Abnormal only for Alert and Deploy Failed', () => {
+  it('has five statuses, Abnormal only for Alert and Deploy Failed', () => {
     expect(ALERT_STATUS_ORDER).toEqual([
+      'data',
       'failed',
       'alert',
       'offline',
@@ -723,5 +726,140 @@ describe('MODEL-SERVE-024 status vocabulary', () => {
       ALERT_STATUS_ORDER.filter(s => ALERT_STATUS_META[s].abnormal),
     ).toEqual(['failed', 'alert'])
     expect(ALERT_STATUS_LABEL.alert).toBe('Alert')
+  })
+})
+
+describe('buildAlerts — data sources', () => {
+  const source = (
+    over: Partial<DataSourceHealthRow> = {},
+  ): DataSourceHealthRow => ({
+    id: 'src-1',
+    name: 'Plant PI',
+    type: 'aveva',
+    workspaceId: WS_ID,
+    health: 'CONNECTION_FAILED',
+    checkedAt: '2026-11-16T03:00:00.000Z',
+    lastOkAt: null,
+    fetchFailingModels: 0,
+    ...over,
+  })
+  const build = (dataSources: DataSourceHealthRow[]) =>
+    buildAlerts({
+      workspaces: [workspace()],
+      equipmentListByWorkspaceId: {},
+      plantsByWorkspaceId: {},
+      models: [],
+      dataSources,
+    })
+
+  it('a source that cannot connect becomes a purple Data issue row', () => {
+    const rows = build([source()])
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      id: `src-1:${WS_ID}`,
+      kind: 'data-source',
+      status: 'data',
+      sourceName: 'Plant PI',
+      workspaceName: 'Repco',
+      typeLabel: 'Connection failed',
+      typeName: 'Data source',
+      detail: 'Data source: Connection failed',
+      href: '/data-sources',
+      timestamp: '2026-11-16T03:00:00.000Z',
+    })
+  })
+
+  it('says how many models are affected when it connects but cannot fetch', () => {
+    const [row] = build([
+      source({ health: 'FETCH_FAILED', fetchFailingModels: 2 }),
+    ])
+    expect(row?.typeLabel).toBe('Cannot fetch data')
+    expect(row?.detail).toBe(
+      "Data source: Cannot fetch data — 2 models can't read from it",
+    )
+  })
+
+  it('healthy and never-checked sources raise nothing', () => {
+    expect(
+      build([
+        source({ id: 'a', health: 'CONNECTED' }),
+        source({ id: 'b', health: 'UNKNOWN', checkedAt: null }),
+      ]),
+    ).toEqual([])
+  })
+
+  it('skips a source whose workspace the user cannot list', () => {
+    expect(build([source({ workspaceId: 'someone-elses' })])).toEqual([])
+  })
+
+  it('sorts first, above a failed deploy', () => {
+    const rows = buildAlerts({
+      workspaces: [workspace()],
+      equipmentListByWorkspaceId: {},
+      plantsByWorkspaceId: {},
+      models: [failedModel('m1', 'Model A')],
+      dataSources: [source()],
+    })
+    expect(rows.map(r => r.status)).toEqual(['data', 'failed'])
+  })
+
+  it('is counted, found by name, and not mistaken for equipment', () => {
+    const rows = build([source()])
+    expect(countByStatus(rows)).toEqual({
+      data: 1,
+      alert: 0,
+      failed: 0,
+      warning: 0,
+      offline: 0,
+    })
+    expect(
+      filterAlerts(rows, { ...EMPTY_FILTERS, search: 'plant pi' }),
+    ).toHaveLength(1)
+    expect(filterAlerts(rows, { ...EMPTY_FILTERS, status: 'alert' })).toEqual(
+      [],
+    )
+    expect(ALERT_STATUS_META.data.abnormal).toBe(false)
+    expect(ALERT_STATUS_LABEL.data).toBe('Data issue')
+  })
+
+  it('omitting dataSources changes nothing for existing callers', () => {
+    expect(
+      buildAlerts({
+        workspaces: [workspace()],
+        equipmentListByWorkspaceId: {},
+        plantsByWorkspaceId: {},
+        models: [],
+      }),
+    ).toEqual([])
+  })
+})
+
+describe('buildAlerts — one source in two workspaces', () => {
+  it('gives each workspace its own row, with distinct ids', () => {
+    const second: Workspace = { ...workspace(), id: 'ws-2', name: 'Aromatics' }
+    const base = {
+      id: 'src-1',
+      name: 'Plant PI',
+      type: 'aveva',
+      health: 'CONNECTION_FAILED' as const,
+      checkedAt: null,
+      lastOkAt: null,
+      fetchFailingModels: 0,
+    }
+    const rows = buildAlerts({
+      workspaces: [workspace(), second],
+      equipmentListByWorkspaceId: {},
+      plantsByWorkspaceId: {},
+      models: [],
+      dataSources: [
+        { ...base, workspaceId: WS_ID },
+        { ...base, workspaceId: 'ws-2' },
+      ],
+    })
+    expect(rows.map(r => r.workspaceName).sort()).toEqual([
+      'Aromatics',
+      'Repco',
+    ])
+    expect(new Set(rows.map(r => r.id)).size).toBe(2)
   })
 })

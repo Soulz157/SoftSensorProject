@@ -1,5 +1,6 @@
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
+import { cn } from '@/lib/utils'
 import { BINARY_STATUS_META, type BinaryStatus } from '@/lib/overview-status'
 
 interface ZoneHoverCardProps {
@@ -17,7 +18,7 @@ export function ZoneHoverCard({
 }: ZoneHoverCardProps) {
   return (
     <div className="w-44">
-      <p className="mb-2.5 truncate text-[11px] font-semibold leading-tight text-foreground">
+      <p className="mb-2.5 truncate text-xs font-semibold leading-tight text-foreground">
         {name}
       </p>
 
@@ -25,21 +26,20 @@ export function ZoneHoverCard({
         {(
           Object.entries(BINARY_STATUS_META) as [
             BinaryStatus,
-            { label: string; color: string },
+            { label: string; dot: string; text: string },
           ][]
         ).map(([key, meta]) => (
           <div key={key} className="flex items-center gap-2">
             <span
-              className="h-1.5 w-1.5 shrink-0 rounded-full"
-              style={{ backgroundColor: meta.color }}
+              aria-hidden="true"
+              className={cn('size-1.5 shrink-0 rounded-full', meta.dot)}
             />
-            <span className="flex-1 text-[10px] text-muted-foreground">
+            <span className="flex-1 text-xs text-muted-foreground">
               {meta.label}
             </span>
             <Badge
               variant="outline"
-              className="h-4 px-1.5 text-[9px] font-semibold tabular-nums"
-              style={{ borderColor: `${meta.color}50`, color: meta.color }}
+              className={cn('font-semibold tabular-nums', meta.text)}
             >
               {counts[key]}
             </Badge>
@@ -48,7 +48,7 @@ export function ZoneHoverCard({
       </div>
 
       <Separator className="my-2 opacity-20" />
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         {deviceCount} device{deviceCount === 1 ? '' : 's'} · double-click to
         open
       </p>

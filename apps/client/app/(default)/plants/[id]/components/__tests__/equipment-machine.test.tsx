@@ -116,4 +116,48 @@ describe('EquipmentMachine SVG picker', () => {
     )
     expect(container.querySelector('g')).not.toBeNull()
   })
+
+  describe('name tag in the Equipment view', () => {
+    const tag = (status: 'normal' | 'alarm') =>
+      render(
+        <svg>
+          <EquipmentMachine
+            {...base}
+            type="machine"
+            icon={undefined}
+            status={status}
+            isViewMode
+          />
+        </svg>,
+      )
+
+    it('shows a status dot and the name, but no status word', () => {
+      const { container } = tag('alarm')
+      expect(container.textContent).toContain('TEST-01')
+      expect(container.querySelector('text')?.textContent).toBe('TEST-01')
+      // The word lives in the tooltip and the accessible name, not the tag.
+      const texts = Array.from(container.querySelectorAll('text')).map(
+        t => t.textContent,
+      )
+      expect(texts).toEqual(['TEST-01'])
+    })
+
+    it('still names the status for tooltip and screen readers', () => {
+      const { container, getByRole } = tag('alarm')
+      expect(container.querySelector('title')?.textContent).toBe(
+        'TEST-01 — Abnormal',
+      )
+      expect(getByRole('button').getAttribute('aria-label')).toBe(
+        'TEST-01, abnormal',
+      )
+    })
+
+    it('is a focusable button and pulses only when motion is allowed', () => {
+      const { getByRole, container } = tag('alarm')
+      expect(getByRole('button').getAttribute('tabindex')).toBe('0')
+      expect(
+        container.querySelector('circle')?.getAttribute('class'),
+      ).toContain('motion-safe:animate-pulse')
+    })
+  })
 })

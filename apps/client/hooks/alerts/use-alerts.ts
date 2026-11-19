@@ -4,9 +4,14 @@ import { useWorkspaces } from '@/hooks/workspace/use-workspaces'
 import { useModelHierarchy } from '@/hooks/model/use-model-hierarchy'
 import { useAllModels } from '@/hooks/use-all-models'
 import { buildAlerts, type AlertRow } from '@/lib/alerts'
+import type { SearchSources } from '@/lib/global-search'
+import { useDataSourceHealth } from '@/hooks/use-data-source-health'
 
 export interface UseAlertsResult {
   alerts: AlertRow[]
+  /** The data already loaded for the alerts — reused by the navbar's global
+   *  search so it doesn't fan out a second set of requests. */
+  searchSources: SearchSources
   loading: boolean
   isFetching: boolean
   error: string | null
@@ -31,6 +36,10 @@ export function useAlerts(): UseAlertsResult {
     refetch: refetchModels,
   } = useAllModels()
 
+  // Not part of `loading`: sources are one cheap read and arrive on their
+  // own; the page must not wait on them, nor flash empty if they fail.
+  const dataSources = useDataSourceHealth()
+
   const alerts = useMemo(
     () =>
       buildAlerts({
@@ -38,8 +47,25 @@ export function useAlerts(): UseAlertsResult {
         equipmentListByWorkspaceId,
         plantsByWorkspaceId,
         models: models ?? [],
+        dataSources: dataSources ?? [],
       }),
-    [workspaces, equipmentListByWorkspaceId, plantsByWorkspaceId, models],
+    [
+      workspaces,
+      equipmentListByWorkspaceId,
+      plantsByWorkspaceId,
+      models,
+      dataSources,
+    ],
+  )
+
+  const searchSources = useMemo<SearchSources>(
+    () => ({
+      workspaces,
+      plantsByWorkspaceId,
+      equipmentListByWorkspaceId,
+      models: models ?? [],
+    }),
+    [workspaces, plantsByWorkspaceId, equipmentListByWorkspaceId, models],
   )
 
   const refetch = useCallback(() => {
@@ -49,6 +75,7 @@ export function useAlerts(): UseAlertsResult {
 
   return {
     alerts,
+    searchSources,
     loading: wsLoading || hierarchyLoading || modelsLoading,
     isFetching: hierarchyFetching || modelsFetching,
     error: hierarchyError ?? modelsError,

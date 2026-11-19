@@ -19,10 +19,9 @@ export function SidebarHeader({
     <>
       <div
         className={cn(
-          'flex items-center border-b border-sidebar-border transition-all',
-          isCollapsed
-            ? 'justify-center px-2 py-4'
-            : 'justify-between px-4 py-4',
+          // 64px: the navbar's height, so the two bottom borders line up.
+          'flex h-16 shrink-0 items-center border-b border-sidebar-border transition-all',
+          isCollapsed ? 'justify-center px-2' : 'justify-between px-4',
         )}
       >
         <Link
@@ -45,7 +44,9 @@ export function SidebarHeader({
 
         {/* Desktop: collapse */}
         <button
+          type="button"
           onClick={onToggleCollapse}
+          aria-label="Collapse sidebar"
           className={cn(
             'hidden cursor-pointer lg:flex h-8 w-8 items-center justify-center rounded-md text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors',
             isCollapsed && 'lg:hidden',
@@ -57,7 +58,9 @@ export function SidebarHeader({
 
         {/* Mobile: close */}
         <button
+          type="button"
           onClick={onClose}
+          aria-label="Close sidebar"
           className="flex h-8 w-8 items-center justify-center rounded-md text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors lg:hidden"
         >
           <X className="h-5 w-5" />
@@ -68,7 +71,9 @@ export function SidebarHeader({
       {isCollapsed && (
         <div className="hidden lg:flex justify-center py-3">
           <button
+            type="button"
             onClick={onToggleCollapse}
+            aria-label="Expand sidebar"
             className="cursor-pointer flex h-8 w-8 items-center justify-center rounded-md text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
             title="Expand sidebar"
           >

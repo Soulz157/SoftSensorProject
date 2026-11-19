@@ -34,6 +34,8 @@ param containerAppsSubnetPrefix string
 param createPrivateDnsZones bool = true
 @description('Create the private DNS zone for the Container Apps environment domain. Set false only when the SCG hub serves that zone itself.')
 param createContainerAppsDnsZone bool = true
+@description('SCG on-premises hosts the apps call by name ({name, ip}). Azure DNS cannot resolve them, so each gets a private DNS zone linked to the VNet.')
+param onPremHosts array = []
 
 // ── Globally unique names ─────────────────────────────────────────────────
 @minLength(3)
@@ -71,7 +73,6 @@ param smtpPort string = '25'
 param smtpUser string = ''
 param smtpFrom string
 param piSysUser string
-param piName string
 param piApiServer string
 param teamsAllowedCallerIps array = []
 @description('Entra object id of a developer allowed to read/write blobs. Leave empty outside dev.')
@@ -326,6 +327,16 @@ module acaDns 'modules/aca-dns.bicep' = if (createContainerAppsDnsZone) {
   }
 }
 
+module hostDns 'modules/host-dns.bicep' = [for h in onPremHosts: {
+  name: 'host-dns-${replace(h.name, '.', '-')}'
+  scope: resourceGroup(networkResourceGroup)
+  params: {
+    vnetName: vnetName
+    hostName: h.name
+    ipAddress: h.ip
+  }
+}]
+
 var appCommon = {
   location: location
   environmentId: jobs.outputs.environmentId
@@ -454,7 +465,6 @@ module python 'modules/containerapp.bicep' = if (deployApps) {
       { name: 'PORT', value: '8000' }
       { name: 'SYS_USER', value: piSysUser }
       { name: 'SYS_PASS', secretRef: 'pi-sys-pass' }
-      { name: 'PI_NAME', value: piName }
       { name: 'PI_API_SERVER', value: piApiServer }
       { name: 'STORAGE_BACKEND', value: 'azure' }
       { name: 'AZURE_STORAGE_ACCOUNT_URL', value: storage.outputs.blobEndpoint }

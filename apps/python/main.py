@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from config import settings
 from intergrations.pi_http import install_pi_timeouts
-from routers import data, tags, data_source, preprocess, presets
+from routers import csv_source, data_source, preprocess, presets
 
 
 DESCRIPTION = """
@@ -121,9 +121,8 @@ def create_app() -> FastAPI:
         allow_headers=settings.CORS_ALLOW_HEADERS,
     )
 
-    app.include_router(data)
-    app.include_router(tags)
     app.include_router(data_source)
+    app.include_router(csv_source)
     app.include_router(preprocess)
     app.include_router(presets)
 
@@ -145,11 +144,3 @@ async def health():
     return {"status": "ok"}
 
 
-@app.get(
-    "/v1/pi/health",
-    tags=["Health"],
-    summary="PI service health check",
-    description="Alias of /health. Matches the client BFF path in lib/pi/server.ts.",
-)
-async def pi_health():
-    return {"status": "ok"}

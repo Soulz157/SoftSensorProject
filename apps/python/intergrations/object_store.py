@@ -50,9 +50,10 @@ import os
 import tempfile
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import IO, Any
+from typing import IO, Any, Iterator
 
 import duckdb
 import pandas as pd
@@ -81,7 +82,7 @@ from softsensor_scaling.constants import _tags_from_columns
 # and tag_columns()/status_column() moved to softsensor_scaling (imported
 # above) so apps/serving can use the same status-column conventions without
 # pulling in this module's `config.settings` import (which requires
-# SYS_USER/SYS_PASS/PI_NAME at import time). Re-imported here under their
+# SYS_USER/SYS_PASS at import time). Re-imported here under their
 # original names so every existing caller in this codebase is unchanged.
 
 #: Bumped when the physical frame layout changes in a way a reader must know
@@ -201,6 +202,29 @@ def _with_retention_tag(
     pure function of the key, so calling it on every write costs nothing.
     """
     return {**(tags or {}), RETENTION_TAG_KEY: class_for_key(key)}
+
+
+class _ResponseReader(io.RawIOBase):
+    """Adapts an iterator of byte chunks (a streamed GET) to a file-like object,
+    so a parser can `.read()` it without the object ever being held whole."""
+
+    def __init__(self, chunks: Iterator[bytes]) -> None:
+        self._chunks = chunks
+        self._pending = b""
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:  # type: ignore[no-untyped-def]
+        while not self._pending:
+            try:
+                self._pending = next(self._chunks)
+            except StopIteration:
+                return 0
+        taken = min(len(buffer), len(self._pending))
+        buffer[:taken] = self._pending[:taken]
+        self._pending = self._pending[taken:]
+        return taken
 
 
 class ObjectStoreError(RuntimeError):
@@ -633,6 +657,30 @@ class ObjectStore:
                 fileobj.write(chunk)
                 written += len(chunk)
             return written
+        except StorageError as err:
+            raise _read_failure(key, err) from err
+        finally:
+            if response is not None:
+                response.close()
+                response.release_conn()
+
+    @contextmanager
+    def open_binary_stream(
+        self, key: str, *, chunk_bytes: int = 8 * 1024 * 1024
+    ) -> Iterator[IO[bytes]]:
+        """A forward-only binary file over one object, read as it is consumed.
+
+        For a caller that scans an object it cannot hold (a CSV of several GB)
+        and wants a file-like object for a parser, rather than the chunks of
+        `download_to_fileobj` landing in a copy on disk first. Never more than
+        `chunk_bytes` of the response is buffered. Same missing-key behaviour
+        as the other reads (the error is raised before the first byte), and the
+        connection is always released.
+        """
+        response = None
+        try:
+            response = self._backend.open_read(key)
+            yield _ResponseReader(response.stream(chunk_bytes))  # type: ignore[misc]
         except StorageError as err:
             raise _read_failure(key, err) from err
         finally:
@@ -1107,6 +1155,44 @@ def sdta_key(prefix: str) -> str:
     return f"{prefix}{SDTA_FILENAME}"
 
 
+#: CSV-B1. The uploaded file behind a CSV data source. MIRRORED in TypeScript
+#: as `CSV_SOURCE_ROOT` in apps/backend/src/lib/artifact-keys.ts — change both.
+CSV_SOURCE_ROOT = "csv-sources/"
+CSV_SOURCE_FILENAME = "data.csv"
+
+
+def csv_source_prefix(source_id: str, upload_id: str) -> str:
+    """Where one upload of a CSV data source lives.
+
+    Keyed by the source's id and a per-upload id, so "Replace file" writes a NEW
+    prefix and the old object stays until the app deletes it: a failed replace
+    can never leave a source pointing at half a file. Access is decided by the
+    DataSource row (owner or workspace member), never by this key.
+    """
+    return f"{CSV_SOURCE_ROOT}{source_id}/{upload_id}/"
+
+
+def csv_source_key(prefix: str) -> str:
+    return f"{prefix}{CSV_SOURCE_FILENAME}"
+
+
+def is_csv_source_prefix(prefix: str) -> bool:
+    """`csv-sources/{sourceId}/{uploadId}/` and nothing else.
+
+    NestJS builds the prefix, but this service holds the storage credentials, so
+    it checks the SHAPE rather than taking that on trust: exactly two clean
+    segments under the root, a trailing slash (so one id cannot match a sibling
+    that merely starts with it) and no `.`/`..` to escape the root.
+    """
+    if not prefix.startswith(CSV_SOURCE_ROOT) or not prefix.endswith("/"):
+        return False
+    parts = prefix[len(CSV_SOURCE_ROOT):-1].split("/")
+    return len(parts) == 2 and all(
+        segment and segment not in (".", "..") and "\\" not in segment
+        for segment in parts
+    )
+
+
 def version_key(dataset_id: str, version_id: str) -> str:
     """LEGACY layout. Read-only — artifacts written before DS-LAKE-003."""
     return f"{dataset_id}/{version_id}.parquet"
@@ -1556,6 +1642,12 @@ def class_for_key(key: str) -> str:
     if key.startswith(INFERENCE_ROOT) or key.startswith(SERVING_LOG_ROOT):
         return RETENTION_PERMANENT
     if key.startswith(MODEL_ROOT):
+        return RETENTION_REFERENCED
+    # CSV-B1. A CSV source's file is referenced by its DataSource row, so it is
+    # the same kind of thing as a model run output: only the application (the
+    # source being deleted, or its file replaced) may remove it. SWEEPABLE would
+    # invite a lifecycle rule to reclaim a file a live source still points at.
+    if key.startswith(CSV_SOURCE_ROOT):
         return RETENTION_REFERENCED
     if key.startswith(DRAFT_ROOT):
         return (
