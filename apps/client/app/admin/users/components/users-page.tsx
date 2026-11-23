@@ -5,7 +5,7 @@ import { Search } from 'lucide-react'
 import { useUsersSummary } from '@/hooks/admin/use-users-summary'
 import { usersSummarySegments } from '@/lib/user-plan-period'
 import { UserTable } from './user-table'
-import { UsersSummaryHeader } from './users-summary-header'
+import { AdminPageHeader } from '@/components/admin/admin-page-header'
 
 const ROLE_OPTIONS = [
   { value: '', label: 'All Roles' },
@@ -20,7 +20,7 @@ const STATUS_OPTIONS = [
 ]
 
 const selectClass =
-  'h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring'
+  'h-9 cursor-pointer rounded-md border border-input bg-background pl-3 pr-9 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring'
 
 export function UsersPageClient() {
   const [search, setSearch] = useState('')
@@ -41,7 +41,13 @@ export function UsersPageClient() {
   return (
     <div className="flex flex-1 overflow-auto bg-background p-6 md:p-8">
       <div className="mx-auto w-full max-w-7xl space-y-6">
-        <UsersSummaryHeader segments={usersSummarySegments(summary.data)} />
+        <AdminPageHeader
+          crumb="Users"
+          title="User management"
+          description="Change roles, block or remove accounts, and see how long each person's plan has left."
+          segments={usersSummarySegments(summary.data)}
+          summaryTestId="users-summary"
+        />
 
         <section
           aria-labelledby="users-all"

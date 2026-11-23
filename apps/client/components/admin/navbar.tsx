@@ -1,5 +1,6 @@
 'use client'
-import { Menu, Bell, Settings, LogOut } from 'lucide-react'
+import { Menu, Settings, LogOut } from 'lucide-react'
+import { NavbarNotifications } from '@/components/layout/navbar/components/navbar-notification'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -63,9 +64,9 @@ export function AdminNavbar({ onMenuClick }: AdminNavbarProps) {
       <div className="flex items-center gap-2 sm:gap-3">
         <Badge variant="secondary">{roleLabel}</Badge>
 
-        <Button variant="ghost" size="icon">
-          <Bell className="h-5 w-5" />
-        </Button>
+        {/* The same bell as every other page: platform events (plans,
+            workspaces, members, quotas) plus the account's own notices. */}
+        <NavbarNotifications />
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { PlanPeriodCell } from '../plan-period-cell'
-import { UsersSummaryHeader } from '../users-summary-header'
-import { usersSummarySegments } from '@/lib/user-plan-period'
 import type { AdminUserPlan } from '@/types'
 
 const NOW = new Date('2026-11-19T00:00:00.000Z')
@@ -59,29 +57,5 @@ describe('PlanPeriodCell', () => {
     )
     const fill = container.querySelector('[role="presentation"] > div')
     expect(fill).toHaveStyle({ width: '50%' })
-  })
-})
-
-describe('UsersSummaryHeader', () => {
-  it('shows a dash before the totals load, and the figures after', () => {
-    const { rerender } = render(
-      <UsersSummaryHeader segments={usersSummarySegments(null)} />,
-    )
-    expect(screen.getByTestId('users-summary')).toHaveTextContent(
-      '—unknown users · —unknown paid plans running',
-    )
-    rerender(
-      <UsersSummaryHeader
-        segments={usersSummarySegments({
-          totalUsers: 40,
-          paidRunning: 12,
-          endingSoon: 3,
-          expired: 2,
-        })}
-      />,
-    )
-    expect(screen.getByTestId('users-summary')).toHaveTextContent(
-      '40 users · 12 paid plans running · 3 ending within 30 days · 2 expired',
-    )
   })
 })

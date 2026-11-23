@@ -3,11 +3,9 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { formatDistanceToNow } from 'date-fns'
+import { Settings } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useAdminWorkspaces } from '@/hooks/admin/use-admin-workspaces'
-import { cn } from '@/lib/utils'
-import type { AdminWorkspace } from '@/types'
 import {
   Table,
   TableBody,
@@ -16,29 +14,58 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Settings } from 'lucide-react'
-import { workspaceIcons, workspaceColors } from '@/store/workspace'
-import { WorkspaceIconProps } from '@/types'
+import {
+  CountValue,
+  StatusPill,
+  WorkspaceIconTile,
+} from '@/components/workspace/workspace-parts'
+import { useAdminWorkspaces } from '@/hooks/admin/use-admin-workspaces'
+import {
+  equipmentDetail,
+  needsAttention,
+  ownerName,
+} from '@/lib/admin-dashboard'
+import { cn } from '@/lib/utils'
+import type { AdminWorkspace } from '@/types'
 
 const LIMIT = 10
 
-export function WorkspaceIcon({ iconId, colorId }: WorkspaceIconProps) {
-  const selectedIcon = workspaceIcons.find(item => item.id === iconId)
-  const Icon = selectedIcon?.icon
-
-  const selectedColor = workspaceColors.find(item => item.id === colorId)
-  const bgClass = selectedColor?.bg || 'bg-slate-500'
-
+/** Same tile as the dashboard and sidebar, one size down for a table row. */
+function RowIcon({ ws }: { ws: AdminWorkspace }) {
   return (
-    <span
-      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white text-xs font-semibold ${bgClass}`}
-    >
-      {Icon ? (
-        <Icon className="h-4 w-4" />
-      ) : (
-        <span>{iconId?.charAt(0)?.toUpperCase() || '?'}</span>
+    <WorkspaceIconTile
+      iconId={ws.icon}
+      colorId={ws.color}
+      className="size-8 rounded-md [&_svg]:size-4"
+    />
+  )
+}
+
+/**
+ * Equipment status, the dashboard's rule: a workspace with nothing to monitor
+ * is "No equipment" (a green Normal would claim a check that never happened),
+ * and one whose server did not say reads "—", never a guessed Normal.
+ */
+function EquipmentCell({ ws }: { ws: AdminWorkspace }) {
+  const detail = equipmentDetail(ws)
+  if (ws.status === undefined) {
+    return (
+      <span className="text-sm text-muted-foreground">
+        <span aria-hidden>—</span>
+        <span className="sr-only">unknown</span>
+      </span>
+    )
+  }
+  if (ws.nodeCount === 0) {
+    return <span className="text-sm text-muted-foreground">No equipment</span>
+  }
+  return (
+    <div className="flex flex-col items-start gap-0.5">
+      <StatusPill status={needsAttention(ws) ? 'abnormal' : 'normal'} />
+      {detail && (
+        <span className="text-xs text-muted-foreground">{detail}</span>
       )}
-    </span>
+    </div>
   )
 }
 
@@ -48,8 +75,8 @@ function WorkspaceRowsSkeleton() {
       {Array.from({ length: LIMIT }).map((_, i) => (
         <TableRow key={i}>
           <TableCell>
-            <div className="flex items-center gap-2">
-              <Skeleton className="h-6 w-6 rounded-full" />
+            <div className="flex items-center gap-2.5">
+              <Skeleton className="size-8 rounded-md" />
               <Skeleton className="h-4 w-32" />
             </div>
           </TableCell>
@@ -58,13 +85,18 @@ function WorkspaceRowsSkeleton() {
             <Skeleton className="mt-1 h-3 w-40" />
           </TableCell>
           <TableCell>
-            <Skeleton className="h-4 w-8" />
+            <Skeleton className="h-6 w-20 rounded-full" />
           </TableCell>
+          {[0, 1, 2].map(n => (
+            <TableCell key={n}>
+              <Skeleton className="ml-auto h-4 w-6" />
+            </TableCell>
+          ))}
           <TableCell>
             <Skeleton className="h-4 w-20" />
           </TableCell>
           <TableCell>
-            <Skeleton className="h-7 w-7 rounded-md" />
+            <Skeleton className="size-8 rounded-md" />
           </TableCell>
         </TableRow>
       ))}
@@ -89,111 +121,125 @@ export function WorkspaceTable({ search }: WorkspaceTableProps) {
   const totalPages = Math.ceil(total / LIMIT) || 1
   const items = data?.items ?? []
 
-  const ownerName = (w: AdminWorkspace) =>
-    [w.owner.firstName, w.owner.lastName].filter(Boolean).join(' ') || '—'
-
   return (
-    <>
-      <div>
-        <Table>
-          <TableHeader>
+    <div>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Workspace</TableHead>
+            <TableHead>Owner</TableHead>
+            <TableHead>Equipment</TableHead>
+            <TableHead className="text-right">Models</TableHead>
+            <TableHead className="text-right">Plants</TableHead>
+            <TableHead className="text-right">Datasets</TableHead>
+            <TableHead>Created</TableHead>
+            <TableHead className="w-10">
+              <span className="sr-only">Settings</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody
+          className={cn(
+            'transition-opacity duration-200',
+            isFetching && data !== null && 'opacity-60',
+          )}
+        >
+          {loading ? (
+            <WorkspaceRowsSkeleton />
+          ) : items.length === 0 ? (
             <TableRow>
-              <TableHead>Workspace</TableHead>
-              <TableHead>Owner</TableHead>
-              <TableHead className="text-center">Models</TableHead>
-              <TableHead>Created</TableHead>
-              <TableHead className="w-10" />
+              <TableCell
+                colSpan={8}
+                className="py-8 text-center text-sm text-muted-foreground"
+              >
+                No workspaces found.
+              </TableCell>
             </TableRow>
-          </TableHeader>
-          <TableBody
-            className={cn(
-              'transition-opacity duration-200',
-              isFetching && data !== null && 'opacity-60',
-            )}
-          >
-            {loading ? (
-              <WorkspaceRowsSkeleton />
-            ) : items.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={5}
-                  className="py-8 text-center text-sm text-muted-foreground"
-                >
-                  No workspaces found.
+          ) : (
+            items.map(ws => (
+              <TableRow key={ws.id}>
+                <TableCell>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <RowIcon ws={ws} />
+                    <span className="truncate text-sm font-medium text-foreground">
+                      {ws.name}
+                    </span>
+                  </div>
                 </TableCell>
-              </TableRow>
-            ) : (
-              items.map(ws => (
-                <TableRow key={ws.id}>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <WorkspaceIcon colorId={ws.color} iconId={ws.icon} />
-                      <span className="text-sm font-medium text-foreground">
-                        {ws.name}
-                      </span>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <p className="text-sm font-medium text-foreground">
-                      {ownerName(ws)}
-                    </p>
+                <TableCell>
+                  <p className="text-sm font-medium text-foreground">
+                    {ownerName(ws.owner)}
+                  </p>
+                  {/* The name falls back to the e-mail; do not print it twice. */}
+                  {ownerName(ws.owner) !== ws.owner.email && (
                     <p className="text-xs text-muted-foreground">
                       {ws.owner.email}
                     </p>
-                  </TableCell>
-                  <TableCell className="text-center tabular-nums text-sm text-muted-foreground">
-                    {ws._count.models}
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
+                  )}
+                </TableCell>
+                <TableCell>
+                  <EquipmentCell ws={ws} />
+                </TableCell>
+                <TableCell className="text-right">
+                  <CountValue value={ws.modelsCount} label="models" />
+                </TableCell>
+                <TableCell className="text-right">
+                  <CountValue value={ws.plantsCount} label="plants" />
+                </TableCell>
+                <TableCell className="text-right">
+                  <CountValue value={ws.datasetsCount} label="datasets" />
+                </TableCell>
+                <TableCell className="text-sm whitespace-nowrap text-muted-foreground">
+                  <time dateTime={ws.createdAt}>
                     {formatDistanceToNow(new Date(ws.createdAt), {
                       addSuffix: true,
                     })}
-                  </TableCell>
-                  <TableCell>
-                    <Link href={`/admin/workspaces/${ws.id}/settings`}>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7"
-                        title="Workspace settings"
-                      >
-                        <Settings className="h-3.5 w-3.5" />
-                      </Button>
-                    </Link>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+                  </time>
+                </TableCell>
+                <TableCell>
+                  <Link
+                    href={`/admin/workspaces/${ws.id}/settings`}
+                    aria-label={`Settings for ${ws.name}`}
+                    title="Workspace settings"
+                    className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  >
+                    <Settings className="size-4" aria-hidden />
+                  </Link>
+                </TableCell>
+              </TableRow>
+            ))
+          )}
+        </TableBody>
+      </Table>
 
-        <div className="flex items-center justify-between border-t border-border px-4 py-3">
-          <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            Page {page} of {totalPages}
-            {isFetching && data !== null && (
-              <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
-            )}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setPage(p => Math.max(1, p - 1))}
-              disabled={page === 1 || isFetching}
-            >
-              Prev
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setPage(p => p + 1)}
-              disabled={page >= totalPages || isFetching}
-            >
-              Next
-            </Button>
-          </div>
+      <div className="flex items-center justify-between border-t border-border px-4 py-3">
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          Page {page} of {totalPages}
+          {isFetching && data !== null && (
+            <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
+          )}
+        </span>
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            className="cursor-pointer"
+            onClick={() => setPage(p => Math.max(1, p - 1))}
+            disabled={page === 1 || isFetching}
+          >
+            Prev
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="cursor-pointer"
+            onClick={() => setPage(p => p + 1)}
+            disabled={page >= totalPages || isFetching}
+          >
+            Next
+          </Button>
         </div>
       </div>
-    </>
+    </div>
   )
 }

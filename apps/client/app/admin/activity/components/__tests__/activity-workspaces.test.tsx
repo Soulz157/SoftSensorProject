@@ -3,8 +3,6 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { UserWorkspacesCell } from '../user-workspaces-cell'
 import { WorkspaceActivityCard } from '../workspace-activity-card'
-import { ActivitySummaryHeader } from '../activity-summary-header'
-import { activitySummarySegments } from '@/lib/admin-activity'
 import type { ActivitySummary, UserWorkspace } from '@/types'
 
 const ws = (over: Partial<UserWorkspace>): UserWorkspace => ({
@@ -126,23 +124,5 @@ describe('WorkspaceActivityCard', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(onRetry).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('ActivitySummaryHeader', () => {
-  it('shows real 7-day figures once loaded, and a dash before', () => {
-    const { rerender } = render(
-      <ActivitySummaryHeader segments={activitySummarySegments(null)} />,
-    )
-    expect(screen.getByTestId('activity-summary')).toHaveTextContent(
-      // The dash is for the eye; a screen reader hears "unknown".
-      '—unknown signed in · —unknown active in workspaces',
-    )
-    rerender(
-      <ActivitySummaryHeader segments={activitySummarySegments(SUMMARY)} />,
-    )
-    expect(screen.getByTestId('activity-summary')).toHaveTextContent(
-      '5 signed in · 3 active in workspaces · 2 workspaces with activity · 14 actions',
-    )
   })
 })

@@ -4,7 +4,7 @@ import { ActivityLogTable } from '@/app/admin/activity/components/activity-log-t
 import { UserStatsTable } from '@/app/admin/activity/components/user-stats-table'
 import { useActivitySummary } from '@/hooks/admin/use-activity-summary'
 import { activitySummarySegments } from '@/lib/admin-activity'
-import { ActivitySummaryHeader } from './activity-summary-header'
+import { AdminPageHeader } from '@/components/admin/admin-page-header'
 import { WorkspaceActivityCard } from './workspace-activity-card'
 
 /**
@@ -19,8 +19,12 @@ export function ActivityPageClient() {
   return (
     <div className="flex flex-1 overflow-auto bg-background p-6 md:p-8">
       <div className="mx-auto w-full max-w-7xl space-y-6">
-        <ActivitySummaryHeader
+        <AdminPageHeader
+          crumb="Activity log"
+          title="Activity log"
+          description="Who signed in, which workspaces each person belongs to, and where they worked in the last 7 days."
           segments={activitySummarySegments(summary.data)}
+          summaryTestId="activity-summary"
         />
 
         <section
