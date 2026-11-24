@@ -1,4 +1,5 @@
 import { atom } from 'jotai'
+import { assignTagColors } from '@/lib/tag-colors'
 import type { SavedDataSource } from '@/lib/mock-data-sources'
 import {
   brandBoundedSample,
@@ -274,6 +275,21 @@ export const dwFetchRequiredAtom = atom<boolean>(get =>
   get(dwSelectedSourcesAtom).some(s => s.type !== 'csv'),
 )
 export const dwRawDatasetAtom = atom<Dataset>(EMPTY_DATASET)
+
+/**
+ * One colour per tag of the dataset being built, none repeated while there are
+ * ten tags or fewer (`lib/tag-colors.ts`). Every wizard chart reads this, so a
+ * tag keeps ONE colour across Step 2, EDA, cleaning and features.
+ *
+ * Arranged over the fetched dataset's tags (what the charts draw); before
+ * anything is fetched, over the Step 1 selection minus the removed tags.
+ */
+export const dwTagColorsAtom = atom(get => {
+  const fetched = get(dwRawDatasetAtom).tags
+  if (fetched.length > 0) return assignTagColors(fetched)
+  const removed = new Set(get(dwRemovedTagsAtom))
+  return assignTagColors(get(dwSelectedTagsAtom).filter(t => !removed.has(t)))
+})
 
 /**
  * Rich per-batch progress for the client-orchestrated historical fetch (P6).

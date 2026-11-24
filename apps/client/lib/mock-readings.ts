@@ -11,6 +11,8 @@
  * (tag, timestamp) so re-renders and range switches stay stable (no flicker).
  */
 
+import { preferredTagColor, type ChartIndex } from '@/lib/tag-colors'
+
 /** PI value quality, per `docs/PLAN.md` §6 (`Good | Bad | Questionable`). */
 export type SensorQuality = 'Good' | 'Bad' | 'Questionable'
 
@@ -30,8 +32,8 @@ export interface PiTagMeta {
   /** Human-readable description of what the tag measures. */
   description: string
   unit: string
-  /** Maps to `--chart-{1..5}` for series color. */
-  chartIndex: 1 | 2 | 3 | 4 | 5
+  /** Maps to `--chart-{1..10}` for series color. */
+  chartIndex: ChartIndex
   /** Centre value of the sine baseline. */
   baseline: number
   /** Peak deviation from baseline. */
@@ -108,8 +110,10 @@ export function tagMeta(piTag: string): PiTagMeta | undefined {
  */
 export function syntheticTagMeta(piTag: string): PiTagMeta {
   const h = hash01(`meta:${piTag}`)
-  const hInt = Math.floor(hash01(`idx:${piTag}`) * 1000)
-  const chartIndex = ((hInt % 5) + 1) as PiTagMeta['chartIndex']
+  // The tag's own preferred colour. Inside the dataset wizard the selected
+  // tags are arranged so none repeats (`assignTagColors`); this is what a tag
+  // gets everywhere else.
+  const chartIndex = preferredTagColor(piTag)
   return {
     piTag,
     label: piTag,
@@ -130,7 +134,7 @@ export function resolveTagMeta(piTag: string): PiTagMeta {
 }
 
 /** CSS custom property for a tag's series color. */
-export function chartColorVar(chartIndex: PiTagMeta['chartIndex']): string {
+export function chartColorVar(chartIndex: ChartIndex): string {
   return `var(--chart-${chartIndex})`
 }
 

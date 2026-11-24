@@ -21,7 +21,8 @@ import {
   CommandList,
 } from '@/components/ui/command'
 import { cn } from '@/lib/utils'
-import { chartColorVar, resolveTagMeta } from '@/lib/mock-readings'
+import { resolveTagMeta } from '@/lib/mock-readings'
+import { useTagColor } from '@/hooks/use-tag-color'
 
 const MAX_VISIBLE_PILLS = 5
 
@@ -38,6 +39,7 @@ function toOverride(next: string[], available: string[]): string[] | null {
 }
 
 export function TagsSelector({ available, active, onChange, disabled }: Props) {
+  const { colorOf } = useTagColor()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState<string[]>(active)
   const keyboardCue = useKeyboardCue()
@@ -142,7 +144,7 @@ export function TagsSelector({ available, active, onChange, disabled }: Props) {
                       tag={tag}
                       label={meta.label}
                       unit={meta.unit}
-                      dotColor={chartColorVar(meta.chartIndex)}
+                      dotColor={colorOf(tag)}
                       mode="multi"
                       checked={draft.includes(tag)}
                       onSelect={() => toggleDraft(tag)}
@@ -171,12 +173,11 @@ export function TagsSelector({ available, active, onChange, disabled }: Props) {
       ) : (
         <div className="flex flex-wrap items-center gap-1.5">
           {visible.map(tag => {
-            const meta = resolveTagMeta(tag)
             return (
               <Badge key={tag} variant="secondary" className="gap-1.5 pr-1">
                 <span
                   className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: chartColorVar(meta.chartIndex) }}
+                  style={{ backgroundColor: colorOf(tag) }}
                 />
                 {tag}
                 <button

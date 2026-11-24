@@ -18,9 +18,9 @@ import {
 } from '@/components/ui/chart'
 import {
   resolveTagMeta,
-  chartColorVar,
   type TimeRange,
 } from '@/lib/mock-readings'
+import { useTagColor } from '@/hooks/use-tag-color'
 import { formatDayMonth, formatDayMonthTime } from '@/lib/chart-format'
 import type { SensorChartRow } from '@/hooks/use-sensor-readings'
 import { RangeDisplay } from './range-display'
@@ -116,6 +116,7 @@ export function RawTrendChart({
   dateOnlyTicks = false,
   loading = false,
 }: Props) {
+  const { colorOf, dashOf } = useTagColor()
   const reducedMotion = usePrefersReducedMotion()
 
   const [hidden, setHidden] = useState<Set<string>>(new Set())
@@ -230,9 +231,9 @@ export function RawTrendChart({
   const colorByTag = useMemo(
     () =>
       Object.fromEntries(
-        tags.map(t => [t, chartColorVar(resolveTagMeta(t).chartIndex)]),
+        tags.map(t => [t, colorOf(t)]),
       ) as Record<string, string>,
-    [tags],
+    [tags, colorOf],
   )
 
   const config = useMemo<ChartConfig>(() => {
@@ -422,6 +423,9 @@ export function RawTrendChart({
                   name={piTag}
                   type={visibleRows.length > 200 ? 'linear' : 'natural'}
                   stroke={colorByTag[piTag]}
+                  // A tag past the tenth repeats a colour: a dash tells it
+                  // from the solid line that has the same hue.
+                  strokeDasharray={dashOf(piTag)}
                   strokeOpacity={opacity}
                   strokeWidth={isFocused ? 3 : 2}
                   fill={colorByTag[piTag]}

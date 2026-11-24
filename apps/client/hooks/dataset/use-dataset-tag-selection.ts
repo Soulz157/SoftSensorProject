@@ -3,7 +3,9 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useAtom, useAtomValue } from 'jotai'
 import { badDataByTag, badDataDetailByTag } from '@/lib/data-quality'
-import { chartColorVar, resolveTagMeta } from '@/lib/mock-readings'
+import { chartColorVar } from '@/lib/mock-readings'
+import { preferredTagColor } from '@/lib/tag-colors'
+import { useTagColor } from '@/hooks/use-tag-color'
 import type { Dataset } from '@/lib/preprocessing'
 import type { BadDataDetail } from '@/app/(default)/data-studio/create/components/bad-data-breakdown'
 import {
@@ -120,9 +122,14 @@ export function useDatasetTagSelection(
     [dataset, ignoreTags],
   )
 
+  // Inside the wizard the dataset's tags are arranged so none repeats; an
+  // isolated caller must not inherit the wizard's atoms, so it keeps each
+  // tag's own preferred colour.
+  const { colorOf } = useTagColor()
   const colorForTag = useCallback(
-    (tag: string) => chartColorVar(resolveTagMeta(tag).chartIndex),
-    [],
+    (tag: string) =>
+      isolated ? chartColorVar(preferredTagColor(tag)) : colorOf(tag),
+    [isolated, colorOf],
   )
 
   const toggleVisible = useCallback(

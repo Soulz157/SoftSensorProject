@@ -3,7 +3,7 @@
 import { useMemo } from 'react'
 import { BarChart3 } from 'lucide-react'
 import { kdeEstimate, densityToCount } from '@/lib/data-quality'
-import { chartColorVar, resolveTagMeta } from '@/lib/mock-readings'
+import { useTagColor } from '@/hooks/use-tag-color'
 
 interface Props {
   /** Good-only raw values for the tag, before imputation. */
@@ -53,7 +53,8 @@ interface Layer {
 }
 
 export function ImputationComparisonHistogram({ before, after, tag }: Props) {
-  const afterColor = chartColorVar(resolveTagMeta(tag).chartIndex)
+  const { colorOf } = useTagColor()
+  const afterColor = colorOf(tag)
 
   // 1. คำนวณช่วงข้อมูลเดิม (Raw Domain)
   const rawDomain = useMemo(() => {

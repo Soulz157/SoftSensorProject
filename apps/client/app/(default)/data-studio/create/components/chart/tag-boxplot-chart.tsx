@@ -8,7 +8,7 @@ import {
   ChartTooltip,
   type ChartConfig,
 } from '@/components/ui/chart'
-import { chartColorVar, resolveTagMeta } from '@/lib/mock-readings'
+import { useTagColor } from '@/hooks/use-tag-color'
 import type { DraftBoxplotResult } from '@/services/dataset-draft'
 
 /**
@@ -246,6 +246,7 @@ function BoxWhiskerShape(props: BoxShapeProps) {
 }
 
 export function TagBoxplotChart({ data, tags, status, seriesStyle }: Props) {
+  const { colorOf } = useTagColor()
   const insufficientTags = data?.insufficient_tags ?? []
 
   const rows = useMemo<BoxRow[]>(() => {
@@ -260,7 +261,7 @@ export function TagBoxplotChart({ data, tags, status, seriesStyle }: Props) {
           tag,
           color:
             seriesStyle?.(tag).color ??
-            chartColorVar(resolveTagMeta(tag).chartIndex),
+            colorOf(tag),
           min: t.min,
           q1: t.q1,
           median: t.median,
@@ -276,7 +277,7 @@ export function TagBoxplotChart({ data, tags, status, seriesStyle }: Props) {
         },
       ]
     })
-  }, [data, tags, seriesStyle])
+  }, [data, tags, seriesStyle, colorOf])
 
   if (status === 'no-tags') {
     return (

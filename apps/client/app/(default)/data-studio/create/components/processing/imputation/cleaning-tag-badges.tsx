@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { ChevronDown, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { chartColorVar, resolveTagMeta } from '@/lib/mock-readings'
+import { useTagColor } from '@/hooks/use-tag-color'
 
 /** Up to this many tags the pills show without a toggle (about two rows). */
 export const CLEANING_BADGES_COLLAPSE_FROM = 12
@@ -24,6 +24,7 @@ interface Props {
  * the sidebar, so folding it costs nothing.
  */
 export function CleaningTagBadges({ tags, onRemove }: Props) {
+  const { colorOf } = useTagColor()
   const [expanded, setExpanded] = useState(false)
   if (tags.length === 0) return null
 
@@ -72,9 +73,7 @@ export function CleaningTagBadges({ tags, onRemove }: Props) {
               <span
                 className="h-2 w-2 shrink-0 rounded-full"
                 style={{
-                  backgroundColor: chartColorVar(
-                    resolveTagMeta(tag).chartIndex,
-                  ),
+                  backgroundColor: colorOf(tag),
                 }}
               />
               <span className="font-mono">{tag}</span>

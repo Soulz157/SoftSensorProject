@@ -13,11 +13,8 @@ import type {
   ValueClip,
   ValueCrop,
 } from '@/lib/precleanse'
-import {
-  chartColorVar,
-  resolveTagMeta,
-  type TimeRange,
-} from '@/lib/mock-readings'
+import { type TimeRange } from '@/lib/mock-readings'
+import { useTagColor } from '@/hooks/use-tag-color'
 import { RawTrendChart } from './chart/raw-data-chart'
 import { DataCroppingChart } from './data-cropping-chart'
 import { CutoffSidebar } from './cutoff-sidebar'
@@ -108,6 +105,7 @@ export function CutOffSection({
   previewTags = [],
   onPreviewTagsChange = () => {},
 }: Props) {
+  const { colorOf } = useTagColor()
   const [preview, setPreview] = useState<Preview>('cleaned')
   const [isCutoffOpen, setIsCutoffOpen] = useState(true)
 
@@ -274,9 +272,7 @@ export function CutOffSection({
                             <span
                               className="h-2 w-2 rounded-full"
                               style={{
-                                backgroundColor: chartColorVar(
-                                  resolveTagMeta(tag).chartIndex,
-                                ),
+                                backgroundColor: colorOf(tag),
                               }}
                             />
                             {tag}
@@ -319,9 +315,7 @@ export function CutOffSection({
                     <span
                       className="h-2 w-2 rounded-full"
                       style={{
-                        backgroundColor: chartColorVar(
-                          resolveTagMeta(tag).chartIndex,
-                        ),
+                        backgroundColor: colorOf(tag),
                       }}
                     />
                     <span className="font-mono">{tag}</span>

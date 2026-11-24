@@ -90,7 +90,15 @@ Our semantic system and status colors respect the fundamental relationships defi
 
 ### 2.4 Chart Tokens
 
-`--chart-1` through `--chart-6` — blue-to-purple spectrum, plus magenta `--chart-6` for the current model's line when compared with a retrained one. Used for data visualizations only.
+`--chart-1` through `--chart-10`. Used for data visualizations only.
+
+| Tokens           | Hues                             | Role                                                                                                       |
+| ---------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `--chart-1`…`5`  | blue, green, amber, teal, violet | Fixed meanings in several charts (e.g. 1 = actual): do not reorder or repurpose.                           |
+| `--chart-6`      | magenta                          | The current model's line when compared with a retrained one.                                               |
+| `--chart-7`…`10` | copper, orchid, olive, slate     | Added for tag series. Hues kept out of the alarm-red range, inside sRGB, ≥ 3:1 on the card in both themes. |
+
+**Tag colours (dataset wizard).** A tag's colour is not chosen per chart. `lib/tag-colors.ts` arranges the dataset's tags across the ten colours so none repeats while there are ten tags or fewer (`dwTagColorsAtom`, read through `useTagColor()`), which keeps one tag one colour across Step 2, EDA, cleaning and features. Beyond ten, a colour is reused and the repeat is drawn dashed where the chart has lines, so colour is never the only cue. A tag the wizard does not know (a derived feature, a chart outside the wizard) takes its own preferred colour from its name. New tag-series code calls `useTagColor()`, not `chartColorVar(resolveTagMeta(tag).chartIndex)`.
 
 ### 2.5 Sidebar Tokens
 
@@ -178,12 +186,12 @@ Established pattern for node/model/alert status across the app. Use these combin
 
 ### Node status
 
-| Status    | Dot              | Text               | Icon                |
-| --------- | ---------------- | ------------------ | ------------------- |
-| `normal`  | `bg-green-500`   | `text-green-700 dark:text-green-400` | CheckCircle |
-| `warning` | `bg-amber-500`   | `text-amber-500`   | AlertTriangle       |
-| `alarm`   | `bg-red-500`     | `text-red-500`     | Siren / AlertCircle |
-| `offline` | `bg-zinc-500`    | `text-zinc-400`    | Power               |
+| Status    | Dot            | Text                                 | Icon                |
+| --------- | -------------- | ------------------------------------ | ------------------- |
+| `normal`  | `bg-green-500` | `text-green-700 dark:text-green-400` | CheckCircle         |
+| `warning` | `bg-amber-500` | `text-amber-500`                     | AlertTriangle       |
+| `alarm`   | `bg-red-500`   | `text-red-500`                       | Siren / AlertCircle |
+| `offline` | `bg-zinc-500`  | `text-zinc-400`                      | Power               |
 
 Equipment / binary **Normal** is `green-500` (dot; `#22c55e` for SVG/3D fills) with `text-green-700 dark:text-green-400` for the word — the single source is `STATUS_COLORS` (`store/status-colors.ts`), `EQUIPMENT_DOT` / `EQUIPMENT_BADGE` (`constants/status.ts`) and `BINARY_STATUS_META` (`lib/overview-status.ts`). Chosen over emerald for contrast on the deep-navy dark shell; recorded here 2026-11-18 so the table matches the code. The model badges below keep emerald.
 
