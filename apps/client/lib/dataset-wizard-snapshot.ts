@@ -32,6 +32,7 @@ import type {
   dwStatisticalRulesAtom,
   dwTagConstantsAtom,
   dwTagUnitOverridesAtom,
+  dwPresetTagUnitsAtom,
   dwTagUnitsAtom,
   dwTargetTagAtom,
   dwTimeRangeAtom,
@@ -71,6 +72,7 @@ export interface WizardSnapshotValues {
   tagConstants: V<typeof dwTagConstantsAtom>
   tagUnits: V<typeof dwTagUnitsAtom>
   tagUnitOverrides: V<typeof dwTagUnitOverridesAtom>
+  presetTagUnits: V<typeof dwPresetTagUnitsAtom>
   presetRange: V<typeof dwPresetRangeAtom>
   presetRangeStale: V<typeof dwPresetRangeStaleAtom>
   fetchTags: V<typeof dwFetchTagsAtom>
@@ -141,6 +143,9 @@ const GUARDS: Record<keyof WizardSnapshotValues, Guard> = {
   tagConstants: isRecord,
   tagUnits: isRecord,
   tagUnitOverrides: isRecord,
+  // Optional: snapshots written before preset PI units were captured carry
+  // no such key. Normalised to {} in parseWizardSnapshot.
+  presetTagUnits: v => v === undefined || isRecord(v),
   presetRange: isArray,
   presetRangeStale: isBoolean,
   fetchTags: nullable(isStringArray),
@@ -295,7 +300,11 @@ export function parseWizardSnapshot(
   const values = record as unknown as WizardSnapshotValues
   return {
     ok: true,
-    values: { ...values, criticalTags: values.criticalTags ?? [] },
+    values: {
+      ...values,
+      criticalTags: values.criticalTags ?? [],
+      presetTagUnits: values.presetTagUnits ?? {},
+    },
   }
 }
 

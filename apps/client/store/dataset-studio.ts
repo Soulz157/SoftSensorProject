@@ -96,6 +96,16 @@ export const dwTagUnitsAtom = atom<Record<string, string | null>>({})
 export const dwTagUnitOverridesAtom = atom<Record<string, string>>({})
 
 /**
+ * PI-reported unit of each tag a feature preset's Apply Mapping selected,
+ * captured from its by-name PI resolution (`presetTagUnits`). A preset's tags
+ * are spread across catalogue pages the tag table never loads, so its own
+ * `metaByTag` cannot supply their unit; without this the range-cutoff unit
+ * gate refuses every such tag as `tag-unit-unknown`. Ranks below a loaded
+ * row's PI metadata and above a user-entered override.
+ */
+export const dwPresetTagUnitsAtom = atom<Record<string, string>>({})
+
+/**
  * One proposed range cutoff per `raw_tag` preset feature with a parseable,
  * non-`'none'` range, snapshotted at Apply Preset time (DS-LAKE-020-T05) —
  * `dwFeaturePresetAtom` only keeps the metadata `PresetSummary`, and the full
@@ -674,6 +684,7 @@ export const initDatasetWizardAtom = atom(
     set(dwTagConstantsAtom, {})
     set(dwTagUnitsAtom, {})
     set(dwTagUnitOverridesAtom, {})
+    set(dwPresetTagUnitsAtom, {})
     set(dwPresetRangeAtom, [])
     set(dwPresetRangeStaleAtom, false)
     set(dwFetchTagsAtom, null)
@@ -761,6 +772,7 @@ export const resetDatasetWizardAtom = atom(null, (_get, set) => {
   set(dwTagConstantsAtom, {})
   set(dwTagUnitsAtom, {})
   set(dwTagUnitOverridesAtom, {})
+  set(dwPresetTagUnitsAtom, {})
   set(dwPresetRangeAtom, [])
   set(dwPresetRangeStaleAtom, false)
 

@@ -66,11 +66,12 @@ import {
   dwSelectedSourcesAtom,
   dwSelectedTagKeysAtom,
   dwTagUnitOverridesAtom,
+  dwPresetTagUnitsAtom,
   dwTagUnitsAtom,
   dwTargetTagAtom,
   presetRangeCandidatesFromDocument,
 } from '@/store/dataset-studio'
-import { planPresetApplication } from '@/lib/feature-preset'
+import { planPresetApplication, presetTagUnits } from '@/lib/feature-preset'
 import { sourcesWithoutTagListing } from '@/lib/dataset-fetch'
 import { csvSourceHasFile } from '@/lib/csv-source'
 import {
@@ -374,6 +375,7 @@ export function UnifiedTagTable({ nav }: Props) {
   const [tagUnitOverrides, setTagUnitOverrides] = useAtom(
     dwTagUnitOverridesAtom,
   )
+  const [presetUnits, setPresetUnits] = useAtom(dwPresetTagUnitsAtom)
   const setUnitOverride = useCallback(
     (tagName: string, unit: string | null) => {
       setTagUnitOverrides(prev => {
@@ -606,11 +608,18 @@ export function UnifiedTagTable({ nav }: Props) {
         const meta = row.sourceId
           ? metaByTag.get(tagKey(row.sourceId, row.originalName))
           : undefined
-        units[row.tagName] = meta?.unit ?? tagUnitOverrides[row.tagName] ?? null
+        units[row.tagName] =
+          meta?.unit ??
+          presetUnits[row.tagName] ??
+          tagUnitOverrides[row.tagName] ??
+          null
         continue
       }
       if (sourceIdOf(key) !== 'manual') {
-        units[tagNameOf(key)] = tagUnitOverrides[tagNameOf(key)] ?? null
+        units[tagNameOf(key)] =
+          presetUnits[tagNameOf(key)] ??
+          tagUnitOverrides[tagNameOf(key)] ??
+          null
       }
     }
     return units
@@ -620,6 +629,7 @@ export function UnifiedTagTable({ nav }: Props) {
     rowKey,
     getEffectiveStatus,
     metaByTag,
+    presetUnits,
     tagUnitOverrides,
   ])
 
@@ -985,6 +995,13 @@ export function UnifiedTagTable({ nav }: Props) {
               for (const k of plan.selectionKeys) next.add(k)
               return next
             })
+            // PI units for the preset's tags, from the by-name resolution —
+            // most sit on catalogue pages this table never loads, so the
+            // range-cutoff unit gate would otherwise see no unit for them.
+            setPresetUnits(prev => ({
+              ...prev,
+              ...presetTagUnits(comparison, resolved),
+            }))
             setTargetTag(plan.targetTag)
             const presetTarget = plan.targetTag
             if (presetTarget)

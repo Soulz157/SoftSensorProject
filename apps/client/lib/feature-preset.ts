@@ -380,6 +380,28 @@ export function planPresetApplication(
 }
 
 /**
+ * PI-reported engineering unit of every matched preset tag, keyed by the name
+ * the dataset will carry (the remap target when the tag was mapped). Taken
+ * from the by-name PI resolution Apply Mapping already ran, so a tag on a
+ * catalogue page the table never loaded still reaches the range-cutoff unit
+ * gate with its real unit instead of `null`. Tags PI reports no unit for are
+ * left out — absence stays absence, never an empty string.
+ */
+export function presetTagUnits(
+  comparison: TagComparison,
+  resolved: Map<string, TagResolution>,
+): Record<string, string> {
+  const units: Record<string, string> = {}
+  for (const check of comparison.checks) {
+    if (check.status !== 'matched') continue
+    const name = check.mappedTo ?? check.tag
+    const unit = resolved.get(name)?.unit?.trim()
+    if (unit) units[name] = unit
+  }
+  return units
+}
+
+/**
  * Turn a preset's equations into feature configs for Step 4.
  *
  * Raw-tag features are intentionally NOT included: they name columns that
