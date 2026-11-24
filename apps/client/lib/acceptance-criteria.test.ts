@@ -94,14 +94,9 @@ describe('offerablePairs — derived, free operands, three rules', () => {
         ),
     )
 
-  it('Test RMSE meets Validate RMSE and MAE, the SD and the lab values’ SD — not its own MAE', () => {
+  it('Test RMSE meets Validate RMSE and MAE and the lab values’ SD — not its own MAE or error SD', () => {
     expect(partnersOf('rmse', T)).toEqual(
-      new Set([
-        'rmse:holdout',
-        'mae:holdout',
-        'sd:test-split',
-        'target-sd:test-split',
-      ]),
+      new Set(['rmse:holdout', 'mae:holdout', 'target-sd:test-split']),
     )
   })
 
@@ -110,13 +105,14 @@ describe('offerablePairs — derived, free operands, three rules', () => {
     expect(partnersOf('sd', T).has('rmse:holdout')).toBe(true)
   })
 
-  it('within ONE split MAE vs RMSE is refused, in either direction (AC24); the prediction SD has no fixed order so it is offered', () => {
+  it('within ONE split MAE vs RMSE and error SD vs RMSE are refused, in either direction (AC24)', () => {
     for (const source of [T, V]) {
       expect(partnersOf('rmse', source).has(`mae:${source}`)).toBe(false)
       expect(partnersOf('mae', source).has(`rmse:${source}`)).toBe(false)
     }
-    expect(partnersOf('rmse', T).has('sd:test-split')).toBe(true)
-    expect(partnersOf('sd', T).has('rmse:test-split')).toBe(true)
+    // RMSE² = SD² + bias²: error SD never exceeds RMSE on its own split.
+    expect(partnersOf('rmse', T).has('sd:test-split')).toBe(false)
+    expect(partnersOf('sd', T).has('rmse:test-split')).toBe(false)
   })
 
   it('the SD of the lab values is offered against errors in the same units', () => {

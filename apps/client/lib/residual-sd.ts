@@ -184,10 +184,11 @@ export function residualSdOf(
     return { value: null, source, absence: 'unreadable', errorText: item.error }
   }
 
-  // The SD column and the SD criteria read the spread of the PREDICTIONS
-  // (y_pred) — not of the residuals, which `item.residualSd` still carries
-  // for the charts' ±k·SD bands.
-  const value = item.yPredSd ?? null
+  // The SD column and the SD criteria read the ERROR SD — the spread of the
+  // residuals (y_pred - y_true), the same figure the charts' ±k·SD bands use.
+  // `item.yPredSd` (spread of the predictions) is still on the wire but not
+  // shown; the lab values' spread is `labSdOf` below.
+  const value = item.residualSd ?? null
   if (value === null) {
     return { value: null, source, absence: 'not-recorded' }
   }

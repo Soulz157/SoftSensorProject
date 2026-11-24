@@ -37,11 +37,10 @@ function item(
     yPredMax: 10,
     points: [],
     downsampled: false,
+    // Deliberately different from residualSd: the SD cell must never read it.
+    yPredSd: 9.99,
     error: null,
     ...overrides,
-    // The SD figure is the predictions' SD; a test that sets `residualSd`
-    // means "the SD", so it follows unless given explicitly.
-    yPredSd: overrides.yPredSd ?? overrides.residualSd ?? 0.42,
   }
 }
 
@@ -301,5 +300,27 @@ describe('labSdOf — the SD of the lab values, test split only', () => {
 
   it('stays blank while the batch is loading', () => {
     expect(labSdOf(run(), undefined, true).absence).toBeNull()
+  })
+})
+
+describe('residualSdOf — the SD cell is the error SD', () => {
+  it('reads the residuals spread, never the predictions spread', () => {
+    const cell = residualSdOf(
+      run(),
+      item({ residualSd: 0.37, yPredSd: 4.2 }),
+      false,
+      'test-split',
+    )
+    expect(cell).toEqual({ value: 0.37, source: 'test-split', absence: null })
+  })
+
+  it('says not-recorded when only the predictions spread is present', () => {
+    const cell = residualSdOf(
+      run(),
+      item({ residualSd: null, yPredSd: 4.2 }),
+      false,
+      'test-split',
+    )
+    expect(cell.absence).toBe('not-recorded')
   })
 })

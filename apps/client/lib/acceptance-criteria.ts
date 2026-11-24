@@ -27,15 +27,14 @@
  * 2. Both operands share a unit class (AC25). RMSE/MAE/SD are all in the
  *    target's own units; R² is dimensionless.
  * 3. No algebraic certainty WITHIN ONE SPLIT (AC24). For any residual vector,
- *    MAE <= RMSE (power-mean inequality). On the same split a bare comparison
+ *    MAE <= RMSE (power-mean inequality) and error SD <= RMSE (RMSE² =
+ *    SD² + bias²). On the same split a bare comparison
  *    on that pair fires on every run that will ever exist in one direction —
  *    a warning with no information. ACROSS splits (Test MAE vs Validate RMSE)
  *    they are different rows, the order is not fixed, and the pair is allowed.
- *    The SD operand is the spread of the PREDICTIONS, which has no fixed order
- *    against RMSE, so `RMSE vs SD` is offered.
  *
- * TWO SDs, BOTH TEST-SPLIT ONLY. `sd` (labelled "error SD", a name kept
- * for continuity) reads the spread of the model's PREDICTIONS (y_pred);
+ * TWO SDs, BOTH TEST-SPLIT ONLY. `sd` ("error SD") reads the spread of the
+ * model's ERRORS (y_pred - y_true);
  * `target-sd` is the spread of the LAB VALUES. `Test RMSE < Test SD of lab
  * values` is "beats always guessing the mean" — the same statement as Test
  * R² > 0.
@@ -175,7 +174,10 @@ const METRIC_UNIT_CLASS: Record<CriterionMetric, UnitClass> = {
 const KNOWN_INEQUALITIES: readonly (readonly [
   CriterionMetric,
   CriterionMetric,
-])[] = [['rmse', 'mae']]
+])[] = [
+  ['rmse', 'mae'],
+  ['rmse', 'sd'],
+]
 
 function isKnownInequality(a: CriterionMetric, b: CriterionMetric): boolean {
   return KNOWN_INEQUALITIES.some(

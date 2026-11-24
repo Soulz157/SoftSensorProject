@@ -87,13 +87,13 @@ describe('run threshold criteria (metric vs typed number)', () => {
     expect(runThresholdRefusal({ metric: 'r2' }, 0.8)).toBeNull()
   })
 
-  it('never offers an always-one-way metric partner (MAE vs RMSE on one split)', () => {
+  it('never offers an always-one-way metric partner (MAE or error SD vs RMSE on one split)', () => {
     const partners = runPartnersOf({ metric: 'rmse', source: 'test-split' })
     expect(
       partners.some(p => p.metric === 'mae' && p.source === 'test-split'),
     ).toBe(false)
-    // The SD operand is the spread of the predictions: no fixed order.
-    expect(partners.some(p => p.metric === 'sd')).toBe(true)
+    // Error SD <= RMSE on one split (RMSE² = SD² + bias²): refused too.
+    expect(partners.some(p => p.metric === 'sd')).toBe(false)
   })
 })
 

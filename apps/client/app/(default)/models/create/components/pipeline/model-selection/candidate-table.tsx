@@ -145,7 +145,7 @@ const columnsOf = (key: MetricKey): number => (key === 'sd' ? 1 : 2)
 
 /** MODEL-FLOW-019-T10. Fixed column order so `sd` renders beside `rmse` —
  *  readable against the error figure when the two are adjacent rather than
- *  separated by `mae`. The SD column is the spread of the predictions (y_pred)
+ *  separated by `mae`. The SD column is the error SD (spread of the residuals)
  *  on the test split. Independent of pick order in `mpSelectedMetricsAtom`. */
 export const STEP4_COLUMN_ORDER: readonly MetricKey[] = [
   'r2',
