@@ -125,6 +125,7 @@ describe('diagnose', () => {
       sdRatio: 2,
       warnSd: null,
       criticalSd: null,
+      sdStatus: null,
       frozenColumns: ['a'],
     });
     expect(parseEvidence('x')).toBeNull();

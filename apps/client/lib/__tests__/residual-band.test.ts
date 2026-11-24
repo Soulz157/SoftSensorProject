@@ -98,9 +98,27 @@ describe('residualBand — reference SD fallback', () => {
     expect(band).toMatchObject({ show: true, sd: 0.5, sdSource: 'reference' })
   })
 
-  it('prefers the live SD once the range has enough points of its own', () => {
+  it('keeps the reference SD even when the range has enough points of its own', () => {
+    // The status pill grades against the training SD; the lines must too, or
+    // a point the pill counts can sit inside the chart's bands.
     const band = residualBand(pts([0.1, -0.1, 0.05]), 0.08, 0.5)
+    expect(band).toMatchObject({
+      show: true,
+      sd: 0.5,
+      sdSource: 'reference',
+      liveSd: 0.08,
+    })
+  })
+
+  it('uses the range\'s own SD only when the version has no reference', () => {
+    const band = residualBand(pts([0.1, -0.1, 0.05]), 0.08, null)
     expect(band).toMatchObject({ show: true, sd: 0.08, sdSource: 'live' })
+  })
+
+  it('does not let a widening range SD move the bands (it grows with the problem)', () => {
+    const calm = residualBand(pts([0.1, -0.1, 0.05]), 0.1, 0.5)
+    const noisy = residualBand(pts([2, -2, 1.5]), 1.8, 0.5)
+    expect(calm.show && noisy.show && calm.sd === noisy.sd).toBe(true)
   })
 
   it('still hides the bands when there is no reference either', () => {

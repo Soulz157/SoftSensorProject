@@ -13,6 +13,7 @@ import {
   ReferenceDot,
 } from 'recharts'
 import { formatAxisValue } from '@/lib/monitoring'
+import { evenTicks, type CompressedGap } from '@/lib/time-gap-compress'
 import {
   CLIP_SD,
   MIN_BAND_POINTS,
@@ -60,6 +61,8 @@ interface Props {
    *  the range has too few points (or no spread) for a live SD of its own. */
   referenceSd?: number | null
   mode: ResidualMode
+  /** Silences squeezed out of the axis (shared with the chart above). */
+  gaps?: CompressedGap[]
 }
 
 /**
@@ -215,6 +218,7 @@ export function ResidualChart({
   sdBasis = 'residual',
   referenceSd = null,
   mode,
+  gaps = [],
 }: Props) {
   const isPct = mode === 'pct'
   // MODEL-SERVE-011-T20. Same inclusive-endIndex convention the zoom
@@ -304,7 +308,7 @@ export function ResidualChart({
 
   return (
     <div className="w-full">
-      {(beyondText || shownBand?.sdSource === 'reference') && (
+      {(beyondText || shownBand) && (
         <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
           {beyondText && (
             <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-1 font-medium text-foreground">
@@ -312,9 +316,11 @@ export function ResidualChart({
               {beyondText}
             </span>
           )}
-          {shownBand?.sdSource === 'reference' && (
+          {shownBand && (
             <span className="text-muted-foreground">
-              {`SD ${formatAxisValue(shownBand.sd)} from the training test set — this range has too few points for its own.`}
+              {shownBand.sdSource === 'reference'
+                ? `Bands from the training test-set SD ${formatAxisValue(shownBand.sd)}, the one the status uses${shownBand.liveSd !== null ? ` · this range's SD ${formatAxisValue(shownBand.liveSd)}` : ''}`
+                : `Bands from this range's SD ${formatAxisValue(shownBand.sd)}: this version has no training SD.`}
             </span>
           )}
         </div>
@@ -364,7 +370,33 @@ export function ResidualChart({
                 tick={AXIS_TICK}
                 stroke="var(--border)"
                 minTickGap={40}
+                ticks={
+                  gaps.length > 0
+                    ? evenTicks(visible.map(r => r.t), 8)
+                    : undefined
+                }
               />
+              {/* Silences squeezed out of the axis (`lib/time-gap-compress`):
+                  marked, never hidden. Same marker on both charts. */}
+              {gaps.map(g => (
+                <ReferenceArea
+                  key={`gap-${g.x0}`}
+                  x1={g.x0}
+                  x2={g.x1}
+                  ifOverflow="hidden"
+                  fill="var(--muted)"
+                  fillOpacity={0.7}
+                  stroke="var(--border)"
+                  strokeDasharray="3 3"
+                  label={{
+                    value: 'No data',
+                    position: 'insideTop',
+                    fill: 'var(--muted-foreground)',
+                    fontSize: 10,
+                  }}
+                />
+              ))}
+
               <YAxis
                 domain={shownBand ? shownBand.domain : ['auto', 'auto']}
                 // With bands shown the domain is fixed on purpose: an outlier

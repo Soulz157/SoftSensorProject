@@ -312,6 +312,9 @@ const InferenceWindowTruthJoinSchema = z.object({
   // MODEL-SERVE-046. Worst single |residual| in the window; python from before
   // this field omits it, and 0 is its "nothing paired" value.
   max_abs_residual: z.number().nonnegative().default(0),
+  // Every pair's |residual|, one per pair. Python from before this field
+  // omits it: [] then, and the window counts as unrecorded (no evidence).
+  abs_residuals: z.array(z.number().nonnegative()).default([]),
 });
 
 export type InferenceWindowTruthJoinResult = z.infer<

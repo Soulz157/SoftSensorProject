@@ -2090,6 +2090,13 @@ model InferenceWindowTruth {
   /// 0 with `n = 0`.
   maxAbsResidual Float @default(0)
 
+  /// Every pair's |predicted - actual|, one per pair, so the status counts
+  /// the SHARE of points beyond each band rather than judging by the worst.
+  /// `length == n` marks the window as fully recorded. Rows joined before
+  /// this existed hold [] and count as no evidence, never as a perfect score
+  /// (their `maxAbsResidual` defaulted to 0 the same way).
+  absResiduals Float[] @default([])
+
   /// The tolerance actually in force for THIS join, on the row — never
   /// re-derived from current config when read back later. Same rule and
   /// same reason as PredictionLog.samplingRate.

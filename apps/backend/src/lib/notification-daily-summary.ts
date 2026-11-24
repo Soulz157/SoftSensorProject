@@ -154,6 +154,7 @@ export function buildDailySummaryData(input: {
         m?.sdRatio ?? null,
         m?.warnSd ?? null,
         m?.criticalSd ?? null,
+        m?.sdStatus ?? null,
       ),
     });
   }

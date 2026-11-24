@@ -130,6 +130,7 @@ def test_no_lab_sample_reports_no_error_rather_than_an_error_of_zero(monkeypatch
     assert result["object_key"] is None
     assert result["checksum"] is None
     assert result["max_abs_residual"] == 0.0
+    assert result["abs_residuals"] == []
     # Predictions still counted — "no truth" and "no predictions" are
     # different states and must stay distinguishable.
     assert result["prediction_rows"] == 1
@@ -227,6 +228,32 @@ def test_max_abs_residual_is_the_worst_single_point_whatever_its_sign(monkeypatc
 
     assert result["n"] == 2
     assert result["max_abs_residual"] == pytest.approx(30.0)
+
+
+def test_every_paired_residual_is_returned_as_a_magnitude(monkeypatch):
+    """The share-of-points status rule counts how many points fall beyond each
+    band, which the worst point alone cannot say. One magnitude per pair, so
+    `len(abs_residuals) == n` is what marks a window as fully recorded."""
+    store = RecordingStore()
+    _write_predictions(
+        store,
+        [("2026-09-14 15:00:00", 41.0), ("2026-09-14 15:10:00", 20.0)],
+    )
+    _patch_truth(
+        monkeypatch,
+        _truth_frame(
+            [
+                ("2026-09-14 15:00:00", 40.0, STATUS_GOOD),  # residual +1
+                ("2026-09-14 15:10:00", 50.0, STATUS_GOOD),  # residual -30
+            ]
+        ),
+    )
+
+    result = ground_truth_service.join_window_truth(store, _request(300))
+
+    assert len(result["abs_residuals"]) == result["n"] == 2
+    assert sorted(result["abs_residuals"]) == [pytest.approx(1.0), pytest.approx(30.0)]
+    assert max(result["abs_residuals"]) == pytest.approx(result["max_abs_residual"])
 
 
 def test_several_lab_samples_snapping_to_one_prediction_keep_only_the_closest(

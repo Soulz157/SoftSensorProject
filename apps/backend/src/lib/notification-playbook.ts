@@ -1,3 +1,4 @@
+import type { ResidualSdStatus } from './residual-sd-health';
 import {
   outOfRangeBandFor,
   sdBandFor,
@@ -159,6 +160,8 @@ export interface HealthEvidence {
   sdRatio: number | null;
   warnSd: number | null;
   criticalSd: number | null;
+  /** The residual verdict when it was stored; decides the residual band. */
+  sdStatus?: ResidualSdStatus | null;
   frozenColumns: string[];
 }
 
@@ -191,7 +194,12 @@ export function diagnose(
 ): DiagnosisResult | null {
   if (!e) return null;
   const outOfRangeBand = outOfRangeBandFor(e.maxOutOfRangePct, thresholds);
-  const residualBand = sdBandFor(e.sdRatio, e.warnSd, e.criticalSd);
+  const residualBand = sdBandFor(
+    e.sdRatio,
+    e.warnSd,
+    e.criticalSd,
+    e.sdStatus ?? null,
+  );
   const base = { outOfRangeBand, residualBand };
 
   if (e.frozenColumns.length > 0) {
@@ -256,6 +264,13 @@ export function parseEvidence(raw: unknown): HealthEvidence | null {
     sdRatio: num(o.sdRatio),
     warnSd: num(o.warnSd),
     criticalSd: num(o.criticalSd),
+    sdStatus:
+      o.sdStatus === 'UNKNOWN' ||
+      o.sdStatus === 'OK' ||
+      o.sdStatus === 'WARN' ||
+      o.sdStatus === 'ALERT'
+        ? o.sdStatus
+        : null,
     frozenColumns: Array.isArray(o.frozenColumns)
       ? o.frozenColumns.filter((c): c is string => typeof c === 'string')
       : [],

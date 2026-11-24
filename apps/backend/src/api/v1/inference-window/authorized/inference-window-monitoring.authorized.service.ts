@@ -366,6 +366,10 @@ export class InferenceWindowMonitoringService {
           ratio: null,
           baselineSd: null,
           n: 0,
+          overWarn: 0,
+          overCritical: 0,
+          shareOverWarn: null,
+          shareOverCritical: null,
         },
       };
     }
@@ -558,7 +562,9 @@ export class InferenceWindowMonitoringService {
           select: {
             windowStart: true,
             n: true,
-            maxAbsResidual: true,
+            // Every pair's |residual|: the status counts the share beyond
+            // each band (`classifyResidualPoints`).
+            absResiduals: true,
           },
         })
       : [];

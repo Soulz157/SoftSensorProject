@@ -199,6 +199,7 @@ export class NotificationEvaluatorService
       driftSummary: health.driftSummary,
       sdRatio: health.residualSd.ratio,
       thresholds: health.thresholds,
+      residual: health.residualSd,
       statusWord,
       statusSince: resolveStatusSince({
         prevMetrics: prevRow ? parseMetrics(prevRow.metrics) : null,
@@ -306,6 +307,7 @@ export class NotificationEvaluatorService
           sdRatio: metricsData.sdRatio,
           warnSd: metricsData.warnSd,
           criticalSd: metricsData.criticalSd,
+          sdStatus: metricsData.sdStatus,
           frozenColumns: next.frozenColumns,
         },
         at: now,

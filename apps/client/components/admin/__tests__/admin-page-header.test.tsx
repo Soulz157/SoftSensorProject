@@ -58,6 +58,28 @@ describe('AdminPageHeader', () => {
     expect(flagged?.className).not.toBe(plain?.className)
   })
 
+  it('puts middle steps between Admin and the page: a link, and a plain label', () => {
+    render(
+      <AdminPageHeader
+        {...base}
+        crumb="Settings"
+        trail={[
+          { label: 'Workspaces', href: '/admin/workspaces' },
+          { label: 'Alpha Plant' },
+        ]}
+        segments={[]}
+      />,
+    )
+    expect(screen.getByRole('link', { name: 'Workspaces' })).toHaveAttribute(
+      'href',
+      '/admin/workspaces',
+    )
+    // A step with no href is a label, not a dead link.
+    expect(screen.getByText('Alpha Plant')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Alpha Plant' })).toBeNull()
+    expect(screen.getByText('Settings', { selector: '[aria-current]' })).toBeTruthy()
+  })
+
   it('omits the summary line when there are no figures', () => {
     render(<AdminPageHeader {...base} segments={[]} />)
     expect(screen.queryByTestId('users-summary')).toBeNull()

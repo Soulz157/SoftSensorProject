@@ -1265,6 +1265,9 @@ class InferenceWindowTruthJoinResponse(BaseModel):
     #: MODEL-SERVE-046. Largest |predicted - actual| over this window's
     #: pairs; 0.0 when `n == 0`. The per-point residual status reads it.
     max_abs_residual: float = 0.0
+    #: Every pair's |predicted - actual|, one per pair (`len == n`). The
+    #: share-of-points status rule counts these against each band.
+    abs_residuals: list[float] = Field(default_factory=list)
 
 
 class InferenceWindowTruthSeriesRequest(BaseModel):

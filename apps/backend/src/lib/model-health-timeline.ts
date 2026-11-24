@@ -84,6 +84,17 @@ const REPEAT_GAP_MS = 24 * 3_600_000;
 const worse = (a: string, b: string) =>
   (SEVERITY_RANK[b] ?? 0) > (SEVERITY_RANK[a] ?? 0) ? b : a;
 
+const RESIDUAL_RANK = { UNKNOWN: 0, OK: 1, WARN: 2, ALERT: 3 } as const;
+type ResidualStatusKey = keyof typeof RESIDUAL_RANK;
+function worseResidual(
+  a: ResidualStatusKey | null,
+  b: ResidualStatusKey | null,
+): ResidualStatusKey | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return RESIDUAL_RANK[b] > RESIDUAL_RANK[a] ? b : a;
+}
+
 function peakEvidence(
   a: HealthEvidence | null,
   b: HealthEvidence | null,
@@ -97,6 +108,7 @@ function peakEvidence(
     worstColumn: bWorse ? b.worstColumn : (a.worstColumn ?? b.worstColumn),
     maxOutOfRangePct: max(a.maxOutOfRangePct, b.maxOutOfRangePct),
     sdRatio: max(a.sdRatio, b.sdRatio),
+    sdStatus: worseResidual(a.sdStatus ?? null, b.sdStatus ?? null),
     warnSd: b.warnSd ?? a.warnSd,
     criticalSd: b.criticalSd ?? a.criticalSd,
     frozenColumns: [...new Set([...a.frozenColumns, ...b.frozenColumns])],

@@ -237,7 +237,7 @@ describe('deriveDeployStatuses (batched)', () => {
       // version and no joined pairs both mean UNKNOWN, which this axis
       // defines as silent.
       modelVersion: { findMany: jest.fn().mockResolvedValue([]) },
-      inferenceWindowTruth: { groupBy: jest.fn().mockResolvedValue([]) },
+      inferenceWindowTruth: { findMany: jest.fn().mockResolvedValue([]) },
       // MODEL-SERVE-046. Held-deviation fallback reads: empty by default.
       tagObservation: { findMany: jest.fn().mockResolvedValue([]) },
       predictionLog: { findMany: jest.fn().mockResolvedValue([]) },
@@ -345,7 +345,7 @@ describe('deriveDeployStatuses (batched)', () => {
       inferenceSchedule: { findMany: jest.Mock };
       inferenceWindow: { groupBy: jest.Mock; findMany: jest.Mock };
       modelVersion: { findMany: jest.Mock };
-      inferenceWindowTruth: { groupBy: jest.Mock };
+      inferenceWindowTruth: { findMany: jest.Mock };
     };
     // Batched over every id, once.
     expect(mock.inferenceSchedule.findMany).toHaveBeenCalledTimes(1);
@@ -361,7 +361,7 @@ describe('deriveDeployStatuses (batched)', () => {
     expect(mock.modelVersion.findMany).toHaveBeenCalledTimes(1);
     // ZERO, not one: no model has a production version in this fixture, and
     // the aggregate is skipped entirely rather than sent with an empty `in`.
-    expect(mock.inferenceWindowTruth.groupBy).toHaveBeenCalledTimes(0);
+    expect(mock.inferenceWindowTruth.findMany).toHaveBeenCalledTimes(0);
   });
 
   /**
@@ -400,14 +400,14 @@ describe('deriveDeployStatuses (batched)', () => {
         ]),
       },
       inferenceWindowTruth: {
-        groupBy: jest.fn().mockResolvedValue([
+        findMany: jest.fn().mockResolvedValue([
           {
             modelVersionId: 'v1',
             windowStart: new Date(),
-            // One window whose worst residual is 8 against a reference SD
-            // of 2 -> 4 SD out, past criticalSd.
-            _sum: { n: 40 },
-            _max: { maxAbsResidual: 8 },
+            // 40 pairs, 4 of them at 8 against a reference SD of 2 (4 SD
+            // out): 10% beyond criticalSd, past the 5% alert share.
+            n: 40,
+            absResiduals: [8, 8, 8, 8, ...Array<number>(36).fill(1)],
           },
         ]),
       },
@@ -416,9 +416,9 @@ describe('deriveDeployStatuses (batched)', () => {
     const result = await deriveDeployStatuses(prisma, ['m1', 'm2']);
 
     const mock = prisma as unknown as {
-      inferenceWindowTruth: { groupBy: jest.Mock };
+      inferenceWindowTruth: { findMany: jest.Mock };
     };
-    expect(mock.inferenceWindowTruth.groupBy).toHaveBeenCalledTimes(1);
+    expect(mock.inferenceWindowTruth.findMany).toHaveBeenCalledTimes(1);
     // m1 has the pairs: the list now carries a REAL graded verdict, which is
     // the whole point of T08 — before it, this payload could only ever emit
     // OFF or a liveness ALERT.
@@ -482,12 +482,12 @@ describe('deriveDeployStatuses (batched)', () => {
       },
       // m2 HAS a joined pair whose worst point is only 5 (0.5 SD).
       inferenceWindowTruth: {
-        groupBy: jest.fn().mockResolvedValue([
+        findMany: jest.fn().mockResolvedValue([
           {
             modelVersionId: 'v2',
             windowStart: new Date(),
-            _sum: { n: 3 },
-            _max: { maxAbsResidual: 5 },
+            n: 3,
+            absResiduals: [5, 1, 1],
           },
         ]),
       },
@@ -885,7 +885,7 @@ describe('deriveDeployStatuses — frozen detection (MODEL-SERVE-001-T30)', () =
         findMany: jest.fn().mockResolvedValue([]),
       },
       modelVersion: { findMany: jest.fn().mockResolvedValue([]) },
-      inferenceWindowTruth: { groupBy: jest.fn().mockResolvedValue([]) },
+      inferenceWindowTruth: { findMany: jest.fn().mockResolvedValue([]) },
       // MODEL-SERVE-046. Held-deviation fallback reads: empty by default.
       tagObservation: { findMany: jest.fn().mockResolvedValue([]) },
       predictionLog: { findMany: jest.fn().mockResolvedValue([]) },
@@ -1168,7 +1168,7 @@ describe('deriveDeployStatuses — training-range drift on the list (MODEL-SERVE
         modelVersion: {
           findMany: jest.fn().mockResolvedValue([PRODUCTION_VERSION]),
         },
-        inferenceWindowTruth: { groupBy: jest.fn().mockResolvedValue([]) },
+        inferenceWindowTruth: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as Parameters<typeof deriveDeployStatuses>[0],
       findMany,
     };

@@ -542,9 +542,15 @@ function rowDescription(r: DigestRow): string {
       r.warnSd !== null && r.criticalSd !== null
         ? ` (band ${r.warnSd.toFixed(1)}x / ${r.criticalSd.toFixed(1)}x)`
         : '';
+    // The status is graded by the share of points beyond each band; say that
+    // share when the row carries it, with the worst point beside it.
+    const share =
+      r.sdPoints && r.sdOverCritical !== null && r.sdOverCritical !== undefined
+        ? `${r.sdOverCritical}/${r.sdPoints} points beyond ${r.criticalSd !== null ? `${r.criticalSd.toFixed(1)}x` : 'the critical band'}, `
+        : '';
     candidates.push({
       band: r.sdBand,
-      text: `Worst residual ${r.sdRatio.toFixed(1)}x SD ${BAND_LABEL[r.sdBand]}${band}`,
+      text: `Residual ${share}worst ${r.sdRatio.toFixed(1)}x SD ${BAND_LABEL[r.sdBand]}${band}`,
     });
   }
   const worst = candidates.reduce<(typeof candidates)[number] | null>(

@@ -460,32 +460,35 @@ export async function deriveDeployStatuses(
   // the detail badge grade the same model from the same sample — two
   // different bounds would let them disagree, which is the contradiction
   // this feature exists to remove.
-  const truthGroups = productionVersions.length
-    ? await prisma.inferenceWindowTruth.groupBy({
-        // MODEL-SERVE-046. Per WINDOW, not per version: the latest-24h cut
-        // is anchored to the newest joined window and applied in memory
+  const truthRows = productionVersions.length
+    ? await prisma.inferenceWindowTruth.findMany({
+        // Per WINDOW, not per version: the latest-24h cut is anchored to the
+        // newest joined window and applied in memory
         // (`classifyResidualPoints`), so it needs the windows themselves.
-        // Still ONE query for every model — a window is unique per version,
-        // so this is a row-per-window read of two numbers.
-        by: ['modelVersionId', 'windowStart'],
+        // Still ONE query for every model; a window is unique per version.
+        // `absResiduals` (one per pair) is what the share-of-points rule
+        // counts against each band.
         where: {
           modelVersionId: { in: productionVersions.map((v) => v.id) },
           windowStart: { gte: truthPoolSince() },
         },
-        _sum: { n: true },
-        _max: { maxAbsResidual: true },
+        select: {
+          modelVersionId: true,
+          windowStart: true,
+          n: true,
+          absResiduals: true,
+        },
       })
     : [];
   const truthByVersion = new Map<string, ResidualPointWindow[]>();
-  for (const g of truthGroups) {
-    const windows = truthByVersion.get(g.modelVersionId) ?? [];
+  for (const row of truthRows) {
+    const windows = truthByVersion.get(row.modelVersionId) ?? [];
     windows.push({
-      windowStart: g.windowStart,
-      // A group with no rows sums to null, which is zero pairs.
-      n: g._sum.n ?? 0,
-      maxAbsResidual: g._max.maxAbsResidual ?? 0,
+      windowStart: row.windowStart,
+      n: row.n,
+      absResiduals: row.absResiduals,
     });
-    truthByVersion.set(g.modelVersionId, windows);
+    truthByVersion.set(row.modelVersionId, windows);
   }
 
   // MODEL-SERVE-046. Held-deviation fallback, ONLY for versions with no joined

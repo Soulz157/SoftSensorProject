@@ -293,6 +293,7 @@ export class NotificationTimelineAuthorizedService {
           sdRatio: metrics.sdRatio,
           warnSd: metrics.warnSd,
           criticalSd: metrics.criticalSd,
+          sdStatus: metrics.sdStatus,
           frozenColumns: state.frozenColumns,
         }
       : null;

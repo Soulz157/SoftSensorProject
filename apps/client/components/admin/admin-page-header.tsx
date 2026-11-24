@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import Link from 'next/link'
 import {
   Breadcrumb,
@@ -32,6 +32,7 @@ export interface AdminSummarySegment {
  */
 export function AdminPageHeader({
   crumb,
+  trail = [],
   title,
   description,
   segments,
@@ -40,6 +41,8 @@ export function AdminPageHeader({
 }: {
   /** Current page, last in the path ("Users"). */
   crumb: string
+  /** Steps between Admin and the current page; one without `href` is a label. */
+  trail?: { label: string; href?: string }[]
   title: string
   description: string
   segments: AdminSummarySegment[]
@@ -56,6 +59,21 @@ export function AdminPageHeader({
               <Link href="/admin/dashboard">Admin</Link>
             </BreadcrumbLink>
           </BreadcrumbItem>
+          {trail.map(step => (
+            <Fragment key={step.label}>
+              <BreadcrumbSeparator />
+              <BreadcrumbItem>
+                {step.href ? (
+                  <BreadcrumbLink asChild>
+                    <Link href={step.href}>{step.label}</Link>
+                  </BreadcrumbLink>
+                ) : (
+                  // No href: a place we are inside of, not somewhere to go.
+                  <span className="text-muted-foreground">{step.label}</span>
+                )}
+              </BreadcrumbItem>
+            </Fragment>
+          ))}
           <BreadcrumbSeparator />
           <BreadcrumbItem>
             <BreadcrumbPage>{crumb}</BreadcrumbPage>
