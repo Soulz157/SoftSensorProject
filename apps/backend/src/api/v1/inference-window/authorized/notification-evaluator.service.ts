@@ -8,6 +8,7 @@ import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { env } from '@/config/env.config';
 import { deriveDeployStatuses } from '@/lib/deploy-status';
 import {
+  baselineEvent,
   evaluateMonitoringTransition,
   type MonitoringSnapshot,
 } from '@/lib/notification-transition';
@@ -186,6 +187,10 @@ export class NotificationEvaluatorService
     };
 
     const result = evaluateMonitoringTransition(prev, next);
+    // MODEL-HEALTH-TIMELINE. What the model's feed records: the notified
+    // event, or — on a first evaluation that is already a problem — the
+    // baseline event that opens its episode (recorded, never delivered).
+    const recorded = result.notify ?? baselineEvent(prev, next);
 
     // MODEL-SERVE-031. Written on EVERY pass, not only on a change: the
     // digest reads these numbers back from `ModelAlertState`, so they must
@@ -256,7 +261,7 @@ export class NotificationEvaluatorService
         await closeAcks(tx, modelId, now);
       }
 
-      if (!result.notify) return;
+      if (!recorded) return;
 
       const deployArg = deployStatus as Parameters<
         typeof monitoringTransitionDetail
@@ -281,10 +286,10 @@ export class NotificationEvaluatorService
         modelName: model.name,
         workspaceName: model.workspace.name,
         axis: 'MONITORING',
-        event: result.notify.event,
-        severity: result.notify.severity,
+        event: recorded.event,
+        severity: recorded.severity,
         title: notificationHeadline({
-          kind: result.notify.event,
+          kind: recorded.event,
           modelName: model.name,
           fromStatus,
           toStatus,
@@ -316,6 +321,9 @@ export class NotificationEvaluatorService
         // the workspace digest `sendDigests` writes after the loop.
         deliver: false,
       });
+
+      // A baseline is recorded for the feed only: no digest, no ack level.
+      if (!result.notify) return;
 
       // MODEL-HEALTH-V2. How the team is handling it decides whether this
       // transition reaches the workspace digest (rule B, shelve, plant

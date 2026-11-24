@@ -1,4 +1,5 @@
 import {
+  baselineEvent,
   evaluateMonitoringTransition,
   type MonitoringSnapshot,
 } from './notification-transition';
@@ -152,5 +153,33 @@ describe('evaluateMonitoringTransition (MODEL-SERVE-022-D01/D03, V01)', () => {
   it('entering OFF or UNKNOWN from anything sends nothing', () => {
     expect(evaluateMonitoringTransition(alertStale, off).notify).toBeNull();
     expect(evaluateMonitoringTransition(warn, unknown).notify).toBeNull();
+  });
+});
+
+describe('baselineEvent (MODEL-HEALTH-TIMELINE)', () => {
+  it('records the opening event when the first evaluation is already a problem', () => {
+    expect(baselineEvent(null, alertStale)).toEqual({
+      event: 'MONITORING_ALERT',
+      severity: 'CRITICAL',
+    });
+    expect(baselineEvent(null, warn)).toEqual({
+      event: 'MONITORING_WARNING',
+      severity: 'WARNING',
+    });
+    expect(baselineEvent(null, frozenA)).toEqual({
+      event: 'SENSOR_FROZEN',
+      severity: 'WARNING',
+    });
+  });
+
+  it('records nothing for a healthy or unmeasured first evaluation', () => {
+    expect(baselineEvent(null, ok)).toBeNull();
+    expect(baselineEvent(null, off)).toBeNull();
+    expect(baselineEvent(null, unknown)).toBeNull();
+  });
+
+  it('records nothing once a baseline exists', () => {
+    expect(baselineEvent(ok, alertStale)).toBeNull();
+    expect(baselineEvent(alertStale, alertSource)).toBeNull();
   });
 });
