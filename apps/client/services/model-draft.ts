@@ -51,6 +51,9 @@ export interface ModelDraft {
    *  before it renders. */
   selectedRunId: string | null
   savedModelId: string | null
+  /** MODEL-IMPORT-006-T04. Set when this draft is a new version of an existing
+   *  uploaded model; Save then adds the next version to it. */
+  targetModelId?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -61,6 +64,8 @@ export interface CreateModelDraftInput {
   plantId?: string
   nodeId?: string
   datasetId?: string
+  /** MODEL-IMPORT-006-T04. Draft a new version of this uploaded model. */
+  targetModelId?: string
 }
 
 /**

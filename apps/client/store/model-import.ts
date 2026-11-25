@@ -42,10 +42,22 @@ export const mpImportFileAtom = atom<ModelImportInfo | null>(null)
 /** Run id of the sandbox check that is scoring the upload, if started. */
 export const mpImportRunIdAtom = atom<string | null>(null)
 
+/**
+ * MODEL-IMPORT-006-T04. The uploaded model this wizard run adds a NEW VERSION
+ * to, or null for a new model. Set only by the "Upload a new version" entry.
+ */
+export interface TargetModel {
+  id: string
+  name: string
+}
+
+export const mpTargetModelAtom = atom<TargetModel | null>(null)
+
 /** Clears the whole upload path — used by the wizard reset and on a path switch. */
 export const resetModelImportAtom = atom(null, (_get, set) => {
   set(mpPathAtom, 'train')
   set(mpImportSetupAtom, EMPTY_IMPORT_SETUP)
   set(mpImportFileAtom, null)
   set(mpImportRunIdAtom, null)
+  set(mpTargetModelAtom, null)
 })

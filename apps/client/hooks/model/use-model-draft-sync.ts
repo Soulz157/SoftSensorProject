@@ -15,6 +15,7 @@ import {
   mpHyperparamsAtom,
   mpTrainTestSplitAtom,
 } from '@/store/model-pipeline'
+import { mpTargetModelAtom } from '@/store/model-import'
 
 const PATCH_DEBOUNCE_MS = 600
 
@@ -94,6 +95,8 @@ export function useModelDraftSync(
 
   const draftId = useAtomValue(mpServerDraftIdAtom)
   const setDraftId = useSetAtom(mpServerDraftIdAtom)
+  // MODEL-IMPORT-006-T04. A "new version" run creates its draft for that model.
+  const targetModel = useAtomValue(mpTargetModelAtom)
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -107,6 +110,7 @@ export function useModelDraftSync(
         plantId: plantId || undefined,
         nodeId: equipmentId || undefined,
         datasetId: selectedDataset?.id,
+        ...(targetModel && { targetModelId: targetModel.id }),
       })
       setDraftId(res.data.id)
       return res.data.id
@@ -119,6 +123,7 @@ export function useModelDraftSync(
     equipmentId,
     selectedDataset?.id,
     setDraftId,
+    targetModel,
   ])
 
   useEffect(

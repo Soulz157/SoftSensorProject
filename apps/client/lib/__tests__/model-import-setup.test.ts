@@ -3,6 +3,7 @@ import {
   deployBlockReason,
   formatBytes,
   inputKnowledge,
+  isImportedAlgorithm,
   matchModelInputs,
   moveTag,
   parseTagList,
@@ -329,5 +330,14 @@ describe('presetInputs', () => {
     expect(
       presetInputs(doc({ required_base_tags: ['ONLY_IN_UNION'] })).featureTags,
     ).toEqual(['ONLY_IN_UNION'])
+  })
+})
+
+describe('isImportedAlgorithm', () => {
+  it('is true only for an uploaded model', () => {
+    expect(isImportedAlgorithm('imported')).toBe(true)
+    for (const a of ['ridge', 'ols', 'lstm', '', null, undefined]) {
+      expect(isImportedAlgorithm(a)).toBe(false)
+    }
   })
 })

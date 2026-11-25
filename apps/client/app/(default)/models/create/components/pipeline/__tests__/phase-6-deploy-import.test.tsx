@@ -6,7 +6,11 @@ import {
   mpServerDraftIdAtom,
   mpTrainingResultAtom,
 } from '@/store/model-pipeline'
-import { mpImportFileAtom, mpPathAtom } from '@/store/model-import'
+import {
+  mpImportFileAtom,
+  mpPathAtom,
+  mpTargetModelAtom,
+} from '@/store/model-import'
 import { Phase6Deploy } from '../phase-6-deploy'
 import { brandModelVersionNumber } from '@/lib/model-version-number'
 import { modelVersionService } from '@/services/model-version'
@@ -59,7 +63,10 @@ vi.mock('@/services/model-import', async importOriginal => {
     await importOriginal<typeof import('@/services/model-import')>()
   return { ...actual, modelImportService: { get: vi.fn() } }
 })
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+const nav = vi.hoisted(() => ({ push: vi.fn() }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: nav.push }),
+}))
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }))
@@ -95,8 +102,13 @@ const FILE: ModelImportInfo = {
 
 const getImport = vi.mocked(modelImportService.get)
 
-function renderPhase6(file: ModelImportInfo | null, path = 'upload') {
+function renderPhase6(
+  file: ModelImportInfo | null,
+  path = 'upload',
+  target: { id: string; name: string } | null = null,
+) {
   const store = createStore()
+  store.set(mpTargetModelAtom, target)
   store.set(mpServerDraftIdAtom, 'draft-1')
   store.set(mpPathAtom, path as 'upload' | 'train')
   store.set(mpImportFileAtom, file)
@@ -207,5 +219,40 @@ describe('Phase6Deploy — an uploaded model', () => {
     expect(screen.getByText('Algorithms')).toBeInTheDocument()
     expect(screen.queryByText('Approval')).not.toBeInTheDocument()
     expect(getImport).not.toHaveBeenCalled()
+  })
+})
+
+describe('Phase6Deploy — a new version of an uploaded model (MODEL-IMPORT-006-T04)', () => {
+  const TARGET = { id: 'model-9', name: 'Uploaded pH' }
+
+  it('says it saves a new version of that model, and offers no deploy', () => {
+    renderPhase6(FILE, 'upload', TARGET)
+
+    expect(
+      screen.getByText('Save as a new version of Uploaded pH'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Save as new version' }),
+    ).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /Save & Deploy/ })).toBeNull()
+  })
+
+  it("leaves the model's own monitoring settings alone", () => {
+    renderPhase6(FILE, 'upload', TARGET)
+
+    expect(screen.queryByLabelText('Drift monitor')).toBeNull()
+    expect(screen.queryByText(/Monitoring & retrain/)).toBeNull()
+  })
+
+  it("saves, then lands on the model's Versions tab to promote it", async () => {
+    renderPhase6(FILE, 'upload', TARGET)
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Save as new version' }),
+    )
+
+    await waitFor(() => expect(commit).toHaveBeenCalledTimes(1))
+    expect(nav.push).toHaveBeenCalledWith('/models/model-1?tab=versions')
+    expect(modelVersionService.promote).not.toHaveBeenCalled()
   })
 })

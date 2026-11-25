@@ -347,8 +347,8 @@
       "id": "MODEL-IMPORT-006",
       "title": "Save, deploy and serve an imported model end to end",
       "priority": 6,
-      "status": "pending",
-      "progress": 0,
+      "status": "in_progress",
+      "progress": 60,
       "dependencies": [
         "MODEL-IMPORT-005"
       ],
@@ -357,14 +357,16 @@
         {
           "id": "MODEL-IMPORT-006-T01",
           "title": "Save Model: algorithm 'imported' accepted, no partial record on failure",
-          "status": "pending",
-          "progress": 0
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "No code change needed: saveDraftService already accepts any algorithm string (ModelConfigSchema.algorithm is z.string), copies run.hyperparameters whole onto the version (importId survives, which the approval gate reads), and does every write in one $transaction. Pinned by 3 specs in model-draft.authorized.service.spec.ts (imported save, no approval needed to save, failure inside the transaction surfaces). Checked: drafts are never hard-deleted, so ModelImport's onDelete:Cascade never removes a saved model's approval."
         },
         {
           "id": "MODEL-IMPORT-006-T02",
           "title": "Retrain is hidden/disabled for an imported model (the platform cannot refit a foreign pipeline)",
-          "status": "pending",
-          "progress": 0
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "Backend: triggerRetrainService refuses an incumbent with algorithm 'imported' (422, 'Upload a new model file as a new version instead') before any work is queued; +1 spec. Auto-retrain is stored but not wired to any trigger (lib/model-health.ts), and its only switch (Create Model Step 6) is already hidden on the upload path. Client: model page shows UploadedModelRetrainNotice in the Retrain tab and never opens ModelRetrainDialog for an uploaded model (lib isImportedAlgorithm; the client Algorithm union is left untouched)."
         },
         {
           "id": "MODEL-IMPORT-006-T03",
@@ -375,6 +377,27 @@
         {
           "id": "MODEL-IMPORT-006-T04",
           "title": "Decide and build the replace-with-new-upload path (new version of the same Model vs new Model)",
+          "status": "completed",
+          "progress": 100,
+          "decision": "A (user, 2026-11-25): a new upload becomes a new VERSION of the same Model, like a retrain: upload -> check -> evaluate against the current version -> admin approval -> promote. Same inputs required.",
+          "implementation_notes": "Decision A. ModelDraft.targetModelId (plain id, indexed; migration 20261125090000_model_draft_target_model, verified on a scratch DB). createDraftService accepts targetModelId only for an uploaded model (latest version algorithm 'imported') in the same workspace and takes its name/place. saveDraftService branches to saveAsNewVersion: imported run only; same lab tag and the same input SET as the PRODUCTION (else newest) version (inputMismatch); one transaction adds version N+1 (STAGING), adopts the run, marks the draft SAVED, logs MODEL_UPDATED. Client: 'Upload a new version' button in the uploaded model's Retrain tab -> /models/create?newVersionOf=&workspaceId= ; wizard forces the upload path, fixes name/place (banner, locked details), Step 1 gate ignores the name clash and model limit, Step 6 'Save as new version' with no deploy and no monitoring card, then lands on ?tab=versions. 11 backend + 4 client specs."
+        },
+        {
+          "id": "MODEL-IMPORT-006-T05",
+          "title": "Reclaim an abandoned draft's import dataset and model file (hook into the MODEL-FLOW-011 draft sweeper)",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "lib/model-import-reclaim.ts reclaimDraftImports(prisma, draftId): deletes each upload's objects via /v1/model-imports/delete and reclaims the draft's import-dataset artifacts via /v1/preprocess/artifacts/reclaim, stamping objectReclaimedAt; rows kept; skips a dataset any Model/ModelVersion references; throws on first failure. Called by ModelDraftCleanupAdminService inside its reclaim try, so a failure leaves the draft eligible. Only eligible (abandoned/idle) drafts, never SAVED/TRAINED. 6 + 2 specs."
+        },
+        {
+          "id": "MODEL-IMPORT-006-T06",
+          "title": "Run the isolated serving instance: docker-compose service; note the Azure bicep gap",
+          "status": "pending",
+          "progress": 0
+        },
+        {
+          "id": "MODEL-IMPORT-006-T07",
+          "title": "Docs: ARCHITECTURE.md + SECURITY.md (inspect/imported modes, approval gate, two serving instances)",
           "status": "pending",
           "progress": 0
         }
@@ -385,6 +408,19 @@
       "verification": [
         "end-to-end run",
         "docs/ARCHITECTURE.md + docs/SECURITY.md updated"
+      ],
+      "order": [
+        "T01",
+        "T02",
+        "T05",
+        "T04",
+        "T06",
+        "T03",
+        "T07"
+      ],
+      "open_items": [
+        "Apply migration 20261125090000_model_draft_target_model to the dev DB before running the backend: every ModelDraft query selects the new column.",
+        "T06 isolated serving instance, T03 browser end-to-end, T07 docs"
       ]
     }
   ],

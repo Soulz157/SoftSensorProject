@@ -6,6 +6,7 @@ import type { SavedDataset } from '@/store/datasets'
 import {
   mpImportFileAtom,
   mpPathAtom,
+  mpTargetModelAtom,
   resetModelImportAtom,
 } from '@/store/model-import'
 import {
@@ -151,6 +152,9 @@ export function useModelPipelineNav(): UsePipelineNavResult {
   // MODEL-IMPORT-005. On the upload path Step 1 also needs the model file.
   const path = useAtomValue(mpPathAtom)
   const importFile = useAtomValue(mpImportFileAtom)
+  // MODEL-IMPORT-006-T04. A new version keeps its model's name and takes no new
+  // model slot, so neither the name clash nor the model limit applies.
+  const newVersion = useAtomValue(mpTargetModelAtom) !== null
   const resetModelImport = useSetAtom(resetModelImportAtom)
   const setTrainState = useSetAtom(mpTrainStateAtom)
   const setCreatedModelId = useSetAtom(mpCreatedModelIdAtom)
@@ -171,8 +175,8 @@ export function useModelPipelineNav(): UsePipelineNavResult {
             workspaceId !== '' &&
             plantId !== '' &&
             equipmentId !== '' &&
-            !nameConflict &&
-            modelLimitNote === null &&
+            (newVersion || !nameConflict) &&
+            (newVersion || modelLimitNote === null) &&
             selectedDataset !== null &&
             (path !== 'upload' || importFile !== null)
           )
@@ -213,6 +217,7 @@ export function useModelPipelineNav(): UsePipelineNavResult {
       trainState,
       path,
       importFile,
+      newVersion,
     ],
   )
 

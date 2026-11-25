@@ -46,6 +46,7 @@ import {
   Snowflake,
   StopCircle,
   Terminal,
+  Upload,
   User,
   WifiOff,
   XCircle,
@@ -72,6 +73,7 @@ import { ModelEvaluation } from '../evaluation/components/model-backfill'
 import { ModelUpsertDialog } from '../views/components/model-upsert-dialog'
 import { ModelRetrainDialog } from './components/model-retrain-dialog'
 import { RetrainTab } from './components/retrain-tab'
+import { isImportedAlgorithm } from '@/lib/model-import-setup'
 import { InputDataTab } from './components/input-data-tab'
 import { ModelMonitoringTab } from './components/monitoring/model-monitoring-tab'
 import { WindowLogsTab } from './components/window-logs-tab'
@@ -464,6 +466,11 @@ export default function ModelDetailPage({
    * retrain lands a different algorithm than the one configured. Rendered as
    * "configured" rather than "running" for that reason.
    */
+  // MODEL-IMPORT-006-T02. Uploaded from outside the platform: there is no
+  // training basis here to refit, so Retrain is replaced by a notice (the
+  // server refuses a retrain of it too).
+  const isUploaded = isImportedAlgorithm(model.data?.config?.algorithm)
+
   const algorithmLabel = model.data?.config?.algorithm
     ? (ALGORITHM_LABELS[model.data.config.algorithm] ??
       model.data.config.algorithm)
@@ -1041,6 +1048,11 @@ export default function ModelDetailPage({
           <TabsContent value="retrain" className="mt-4">
             {monitoringDenied ? (
               <MonitoringAccessNotice />
+            ) : isUploaded ? (
+              <UploadedModelRetrainNotice
+                modelId={model.id}
+                workspaceId={model.workspaceId}
+              />
             ) : (
               <RetrainTab
                 modelId={model.id}
@@ -1097,7 +1109,7 @@ export default function ModelDetailPage({
         model={model}
       />
       <ModelRetrainDialog
-        open={retrainOpen}
+        open={retrainOpen && !isUploaded}
         onClose={() => setRetrainOpen(false)}
         model={model}
         incumbent={retrain.incumbent}
@@ -1190,6 +1202,42 @@ export default function ModelDetailPage({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  )
+}
+
+/**
+ * MODEL-IMPORT-006-T02. An uploaded model was fitted somewhere else, by a
+ * pipeline the platform does not have, so it cannot be retrained here. A new
+ * model file is how it is improved, as a new version of this same model.
+ */
+function UploadedModelRetrainNotice({
+  modelId,
+  workspaceId,
+}: {
+  modelId: string
+  workspaceId: string
+}) {
+  const newVersionHref =
+    `/models/create?newVersionOf=${encodeURIComponent(modelId)}` +
+    `&workspaceId=${encodeURIComponent(workspaceId)}`
+  return (
+    <div className="flex flex-col items-center gap-3 py-16 text-center text-muted-foreground">
+      <RefreshCw className="h-10 w-10 opacity-30" aria-hidden />
+      <p className="text-base font-medium">
+        Uploaded models are not retrained here
+      </p>
+      <p className="max-w-md text-sm">
+        This model was trained outside the platform, so there is nothing here to
+        refit it with. To improve it, upload a new model file as a new version
+        of this model.
+      </p>
+      <Button asChild size="sm" className="mt-2 gap-1.5">
+        <Link href={newVersionHref}>
+          <Upload className="h-4 w-4" aria-hidden />
+          Upload a new version
+        </Link>
+      </Button>
     </div>
   )
 }

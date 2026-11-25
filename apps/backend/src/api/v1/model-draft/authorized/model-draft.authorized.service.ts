@@ -5,7 +5,11 @@ import { AppException } from '@softsensor/common';
 import { assertWorkspaceCapacity } from '@/lib/workspace-limits';
 import { noteIfAtLimit } from '@/lib/activity';
 import { getRunManifest } from '@/lib/python-preprocess-client';
-import { buildModelVersionData } from '@/lib/model-version-from-run';
+import {
+  buildModelVersionData,
+  nextModelVersionNumber,
+} from '@/lib/model-version-from-run';
+import { IMPORTED_ALGORITHM } from '@/lib/model-import-approval';
 import { ModelConfigSchema } from '@/api/v1/model/authorized/dto/model.authorized.dto';
 import {
   type CreateModelDraftDto,
@@ -44,6 +48,42 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * Model exists pre-Save) and because its own comment documents the
  * module-cycle constraint that blocks importing it directly.
  */
+
+/** A stored JSON value as a list of strings, or null when it is not one. */
+function stringList(value: unknown): string[] | null {
+  return Array.isArray(value) && value.every((v) => typeof v === 'string')
+    ? value
+    : null;
+}
+
+/**
+ * MODEL-IMPORT-006-T04. Why a new uploaded version does not take the same
+ * inputs as the current one, or null when it does. Inputs compare as a SET:
+ * the trainer feeds a model in its own recorded order, so the order the tags
+ * were picked in does not make two files different.
+ */
+export function inputMismatch(
+  current: { featureColumns: unknown; targetY: string } | null,
+  next: { featureColumns: unknown; targetY: string },
+): string | null {
+  if (!current) return null;
+  if (current.targetY !== next.targetY) {
+    return `it predicts ${next.targetY}, not ${current.targetY}.`;
+  }
+  const was = stringList(current.featureColumns);
+  const now = stringList(next.featureColumns);
+  // A version that recorded no inputs cannot be compared; only a recorded
+  // difference refuses.
+  if (!was || !now) return null;
+  const missing = was.filter((t) => !now.includes(t));
+  const added = now.filter((t) => !was.includes(t));
+  if (missing.length === 0 && added.length === 0) return null;
+  const parts: string[] = [];
+  if (missing.length) parts.push(`missing ${missing.join(', ')}`);
+  if (added.length) parts.push(`adds ${added.join(', ')}`);
+  return parts.join('; ') + '.';
+}
+
 @Injectable()
 export class ModelDraftAuthorizedService {
   constructor(private readonly prisma: PrismaService) {}
@@ -107,13 +147,18 @@ export class ModelDraftAuthorizedService {
 
   async createDraftService(user: Auth.UserPayload, dto: CreateModelDraftDto) {
     await this.assertWorkspaceAccess(dto.workspaceId, user);
+    const target = dto.targetModelId
+      ? await this.assertNewVersionTarget(dto.targetModelId, dto.workspaceId)
+      : null;
     const draft = await this.prisma.modelDraft.create({
       data: {
         workspaceId: dto.workspaceId,
-        name: dto.name,
+        // A new version keeps its model's name and place.
+        name: target ? target.name : dto.name,
         plantId: dto.plantId,
-        nodeId: dto.nodeId,
+        nodeId: target ? (target.nodesId ?? undefined) : dto.nodeId,
         datasetId: dto.datasetId,
+        targetModelId: target?.id,
         createdById: user.id,
       },
     });
@@ -124,6 +169,40 @@ export class ModelDraftAuthorizedService {
       type: 'SUCCESS' as const,
       data: this.mapDraft(draft),
     };
+  }
+
+  /**
+   * MODEL-IMPORT-006-T04. The model a "new version" draft adds to: in the same
+   * workspace, and itself uploaded from outside the platform (a trained model
+   * gets new versions by retraining, never by an upload).
+   */
+  private async assertNewVersionTarget(modelId: string, workspaceId: string) {
+    const model = await this.prisma.model.findFirst({
+      where: { id: modelId, workspaceId },
+      select: { id: true, name: true, nodesId: true },
+    });
+    if (!model) {
+      throw new AppException({
+        statusCode: 404,
+        message: 'Model not found in this workspace.',
+        type: 'ERROR',
+      });
+    }
+    const latest = await this.prisma.modelVersion.findFirst({
+      where: { modelId },
+      orderBy: { version: 'desc' },
+      select: { algorithm: true },
+    });
+    if (latest?.algorithm !== IMPORTED_ALGORITHM) {
+      throw new AppException({
+        statusCode: 422,
+        message:
+          'Only a model uploaded from outside the platform takes a new ' +
+          'version by upload. Retrain this model instead.',
+        type: 'ERROR',
+      });
+    }
+    return model;
   }
 
   /**
@@ -544,6 +623,12 @@ export class ModelDraftAuthorizedService {
     // between this check and the transaction below.
     const modelObjectKey = run.modelKey;
 
+    // MODEL-IMPORT-006-T04. A draft made from "Upload a new version" adds the
+    // next version to its model instead of creating one.
+    if (draft.targetModelId) {
+      return this.saveAsNewVersion(user, draft, run, modelObjectKey);
+    }
+
     const existingName = await this.prisma.model.findFirst({
       where: {
         workspaceId: draft.workspaceId,
@@ -736,6 +821,125 @@ export class ModelDraftAuthorizedService {
     }
   }
 
+  /**
+   * MODEL-IMPORT-006-T04. Save an uploaded model as the NEXT VERSION of the
+   * model the draft was made for. Same persistence boundary as a new model:
+   * this is the only write, and it is one transaction (the version, the run's
+   * adoption, the draft's SAVED status and the log line land together or not
+   * at all). The version starts STAGING; it goes live only through the usual
+   * approval and promote, never here.
+   *
+   * The new file must take the same inputs and predict the same lab tag as
+   * the version it would replace: the model's schedule, monitoring and drift
+   * baseline are all keyed on those, so a different set is a different model.
+   */
+  private async saveAsNewVersion(
+    user: Auth.UserPayload,
+    draft: { id: string; workspaceId: string; targetModelId: string | null },
+    run: PrismaTypes.ModelTrainingRunGetPayload<object>,
+    modelObjectKey: string,
+  ) {
+    const refuse = (statusCode: number, message: string) =>
+      new AppException({ statusCode, message, type: 'ERROR' });
+
+    if (run.algorithm !== IMPORTED_ALGORITHM) {
+      throw refuse(
+        422,
+        'Only an uploaded model can be saved as a new version this way.',
+      );
+    }
+    const model = await this.prisma.model.findFirst({
+      where: { id: draft.targetModelId ?? '', workspaceId: draft.workspaceId },
+      select: { id: true, name: true },
+    });
+    if (!model)
+      throw refuse(404, 'The model this version is for no longer exists.');
+
+    const incumbent =
+      (await this.prisma.modelVersion.findFirst({
+        where: { modelId: model.id, stage: 'PRODUCTION' },
+        select: {
+          version: true,
+          sourceRun: { select: { featureColumns: true, targetY: true } },
+        },
+      })) ??
+      (await this.prisma.modelVersion.findFirst({
+        where: { modelId: model.id },
+        orderBy: { version: 'desc' },
+        select: {
+          version: true,
+          sourceRun: { select: { featureColumns: true, targetY: true } },
+        },
+      }));
+    if (incumbent) {
+      const mismatch = inputMismatch(incumbent.sourceRun, {
+        featureColumns: run.featureColumns,
+        targetY: run.targetY,
+      });
+      if (mismatch) {
+        throw refuse(
+          422,
+          `This file does not take the same inputs as version ${incumbent.version}: ${mismatch} ` +
+            'Upload it as a new model instead, or pick the same tags.',
+        );
+      }
+    }
+
+    let frameworkVersions: Record<string, string> | null = null;
+    let modelChecksum: string | null = null;
+    if (run.manifestKey) {
+      try {
+        const manifest = await getRunManifest(run.manifestKey);
+        frameworkVersions = manifest.framework_versions;
+        modelChecksum = manifest.model_sha256 ?? null;
+      } catch {
+        frameworkVersions = null;
+        modelChecksum = null;
+      }
+    }
+
+    const version = await this.prisma.$transaction(async (tx) => {
+      const number = await nextModelVersionNumber(tx, model.id);
+      const created = await tx.modelVersion.create({
+        data: buildModelVersionData({
+          modelId: model.id,
+          version: number,
+          run,
+          modelObjectKey,
+          modelChecksum,
+          frameworkVersions,
+        }),
+        select: { id: true, version: true },
+      });
+      await tx.modelTrainingRun.update({
+        where: { id: run.id },
+        data: { modelId: model.id },
+      });
+      await tx.modelDraft.update({
+        where: { id: draft.id },
+        data: { status: 'SAVED', savedModelId: model.id },
+      });
+      await logEntry(tx, {
+        workspaceId: draft.workspaceId,
+        userId: user.id,
+        action: 'MODEL_UPDATED',
+        details: { subject: `${model.name} (version ${number} uploaded)` },
+      });
+      return created;
+    });
+
+    return {
+      statusCode: 201,
+      message: `Saved as version ${version.version}`,
+      type: 'SUCCESS' as const,
+      data: {
+        id: model.id,
+        name: model.name,
+        modelVersion: { id: version.id, version: version.version },
+      },
+    };
+  }
+
   private mapDraft(draft: {
     id: string;
     name: string | null;
@@ -751,6 +955,7 @@ export class ModelDraftAuthorizedService {
     currentRunId: string | null;
     selectedRunId: string | null;
     savedModelId: string | null;
+    targetModelId?: string | null;
     createdAt: Date;
     updatedAt: Date;
   }) {
@@ -769,6 +974,7 @@ export class ModelDraftAuthorizedService {
       currentRunId: draft.currentRunId,
       selectedRunId: draft.selectedRunId,
       savedModelId: draft.savedModelId,
+      targetModelId: draft.targetModelId ?? null,
       createdAt: draft.createdAt.toISOString(),
       updatedAt: draft.updatedAt.toISOString(),
     };

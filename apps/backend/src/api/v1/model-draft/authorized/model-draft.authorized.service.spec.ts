@@ -1,7 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- jest mocks are `any` by design */
 import { AppException } from '@softsensor/common';
 import { PrismaTypes } from '@softsensor/prisma';
-import { ModelDraftAuthorizedService } from './model-draft.authorized.service';
+import {
+  ModelDraftAuthorizedService,
+  inputMismatch,
+} from './model-draft.authorized.service';
 import { getRunManifest } from '@/lib/python-preprocess-client';
 
 jest.mock('@/lib/python-preprocess-client', () => ({
@@ -951,6 +954,90 @@ describe('ModelDraftAuthorizedService — saveDraftService (MODEL-FLOW-007)', ()
     ).rejects.toThrow('connection lost');
   });
 
+  // MODEL-IMPORT-006-T01. An uploaded model is saved exactly like a trained
+  // one. What must survive the save is `importId`: the approval gate reads it
+  // off the VERSION's hyperparameters, so a version without it could never be
+  // served, scheduled or promoted.
+  describe('an imported (uploaded) model', () => {
+    const IMPORTED_RUN = {
+      ...RUN_ROW,
+      algorithm: 'imported',
+      hyperparameters: { importId: 'import-1' },
+      splitSpec: { method: 'chronological', ratio: 0.5 },
+      metrics: { r2: 0.8, rmse: 0.4, test_rows: 120, imported_model: true },
+    };
+
+    function importedPrisma(overrides: Record<string, unknown> = {}) {
+      return draftPrisma({
+        modelTrainingRun: {
+          findUnique: jest.fn().mockResolvedValue(IMPORTED_RUN),
+          update: jest.fn(),
+        },
+        ...overrides,
+      });
+    }
+
+    it('saves it as version 1 and keeps the upload it came from on the version', async () => {
+      mockGetRunManifest.mockResolvedValue({
+        framework_versions: { 'scikit-learn': '1.5.2', joblib: '1.4.2' },
+        model_sha256: 'b'.repeat(64),
+      });
+      const prisma = importedPrisma();
+      const service = makeService(prisma);
+
+      const res = await service.saveDraftService(USER, 'draft-1', {
+        name: 'Uploaded pH',
+      });
+
+      expect(res.statusCode).toBe(201);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      const versionArgs = prisma.tx.modelVersion.create.mock.calls[0][0];
+      expect(versionArgs.data).toMatchObject({
+        version: 1,
+        algorithm: 'imported',
+        hyperparameters: { importId: 'import-1' },
+        modelObjectKey: IMPORTED_RUN.modelKey,
+        modelChecksum: 'b'.repeat(64),
+        frameworkVersions: { 'scikit-learn': '1.5.2', joblib: '1.4.2' },
+      });
+      const config = prisma.tx.model.create.mock.calls[0][0].data.data.config;
+      expect(config).toMatchObject({
+        algorithm: 'imported',
+        algorithms: ['imported'],
+        hyperparameters: { importId: 'import-1' },
+        trainTestSplit: 50,
+      });
+    });
+
+    it('needs no approval to SAVE: approval gates running it, not keeping it', async () => {
+      const prisma = importedPrisma();
+      const service = makeService(prisma);
+
+      await expect(
+        service.saveDraftService(USER, 'draft-1', { name: 'Uploaded pH' }),
+      ).resolves.toMatchObject({ statusCode: 201 });
+    });
+
+    it('a failure inside the transaction surfaces, and no success is reported', async () => {
+      const prisma = importedPrisma();
+      prisma.tx.modelVersion.create.mockRejectedValue(new Error('disk full'));
+      const service = makeService(prisma);
+
+      await expect(
+        service.saveDraftService(USER, 'draft-1', { name: 'Uploaded pH' }),
+      ).rejects.toThrow('disk full');
+      // The Model row, the run's adoption and the draft's SAVED status were
+      // all written through the transaction that failed, so Postgres rolls
+      // them back together: no Model is left behind without its version.
+      expect(prisma.tx.model.create).toHaveBeenCalledTimes(1);
+      expect(prisma.tx.modelDraft.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'SAVED' }),
+        }),
+      );
+    });
+  });
+
   // MODEL-FLOW-016-T12. Adoption itself is unchanged for a CV run — one run,
   // one model.joblib — but the saved config has to SAY it was a CV run, or a
   // fold mean reads as the shipped model's own held-out score.
@@ -1077,5 +1164,262 @@ describe('ModelDraftAuthorizedService — saveDraftService (MODEL-FLOW-007)', ()
       expect(config.crossValidation).toBeNull();
       expect(config.trainTestSplit).toBe(80);
     });
+  });
+});
+
+// MODEL-IMPORT-006-T04. A new upload of an uploaded model becomes the NEXT
+// VERSION of that same model (user decision A), never a second model.
+describe('ModelDraftAuthorizedService — a new version of an uploaded model', () => {
+  const IMPORTED_RUN = {
+    ...RUN_ROW,
+    algorithm: 'imported',
+    hyperparameters: { importId: 'import-2' },
+    targetY: 'PH.lab',
+    featureColumns: ['A', 'B', 'C'],
+  };
+  const VERSION_DRAFT = {
+    ...DRAFT_ROW,
+    currentRunId: 'run-1',
+    targetModelId: 'model-9',
+  };
+  const INCUMBENT = {
+    version: 3,
+    sourceRun: { featureColumns: ['C', 'A', 'B'], targetY: 'PH.lab' },
+  };
+
+  beforeEach(() => {
+    mockGetRunManifest.mockReset();
+    mockGetRunManifest.mockResolvedValue({ framework_versions: null });
+  });
+
+  function versionPrisma(
+    over: {
+      run?: Record<string, unknown>;
+      incumbent?: Record<string, unknown> | null;
+      model?: Record<string, unknown> | null;
+    } = {},
+  ) {
+    const prisma = buildPrisma({
+      modelDraft: {
+        findMany: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue(VERSION_DRAFT),
+        create: jest.fn(),
+        update: jest.fn(),
+      },
+      modelTrainingRun: {
+        findUnique: jest.fn().mockResolvedValue(over.run ?? IMPORTED_RUN),
+        update: jest.fn(),
+      },
+      model: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue(
+            over.model === undefined
+              ? { id: 'model-9', name: 'Uploaded pH' }
+              : over.model,
+          ),
+      },
+      modelVersion: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue(
+            over.incumbent === undefined ? INCUMBENT : over.incumbent,
+          ),
+      },
+    });
+    Object.assign(prisma.tx.modelVersion, {
+      findFirst: jest.fn().mockResolvedValue({ version: 3 }),
+      create: jest.fn().mockResolvedValue({ id: 'version-4', version: 4 }),
+    });
+    return prisma;
+  }
+
+  it('adds the next version to the same model and creates no model', async () => {
+    const prisma = versionPrisma();
+    const service = makeService(prisma);
+
+    const res = await service.saveDraftService(USER, 'draft-1', {
+      name: 'ignored',
+    });
+
+    expect(prisma.tx.model.create).not.toHaveBeenCalled();
+    const args = prisma.tx.modelVersion.create.mock.calls[0][0];
+    expect(args.data).toMatchObject({
+      modelId: 'model-9',
+      version: 4,
+      algorithm: 'imported',
+      hyperparameters: { importId: 'import-2' },
+    });
+    expect(args.data.stage).toBeUndefined(); // STAGING by default
+    expect(prisma.tx.modelTrainingRun.update).toHaveBeenCalledWith({
+      where: { id: 'run-1' },
+      data: { modelId: 'model-9' },
+    });
+    expect(prisma.tx.modelDraft.update).toHaveBeenCalledWith({
+      where: { id: 'draft-1' },
+      data: { status: 'SAVED', savedModelId: 'model-9' },
+    });
+    expect(prisma.tx.workspaceLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'MODEL_UPDATED',
+        details: { subject: 'Uploaded pH (version 4 uploaded)' },
+      }),
+    });
+    expect(res).toMatchObject({
+      statusCode: 201,
+      data: { id: 'model-9', modelVersion: { id: 'version-4', version: 4 } },
+    });
+  });
+
+  it('accepts the same inputs in a different order', async () => {
+    const service = makeService(versionPrisma());
+
+    await expect(
+      service.saveDraftService(USER, 'draft-1', { name: 'x' }),
+    ).resolves.toMatchObject({ statusCode: 201 });
+  });
+
+  it('refuses a file with different inputs, naming the difference', async () => {
+    const prisma = versionPrisma({
+      run: { ...IMPORTED_RUN, featureColumns: ['A', 'B', 'D'] },
+    });
+    const service = makeService(prisma);
+
+    const refused = service.saveDraftService(USER, 'draft-1', { name: 'x' });
+    await expect(refused).rejects.toMatchObject({ statusCode: 422 });
+    await expect(refused).rejects.toThrow(/missing C; adds D/);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a file that predicts a different lab tag', async () => {
+    const service = makeService(
+      versionPrisma({ run: { ...IMPORTED_RUN, targetY: 'COD.lab' } }),
+    );
+
+    await expect(
+      service.saveDraftService(USER, 'draft-1', { name: 'x' }),
+    ).rejects.toThrow(/predicts COD\.lab, not PH\.lab/);
+  });
+
+  it('refuses a run that is not an uploaded model', async () => {
+    const service = makeService(
+      versionPrisma({ run: { ...IMPORTED_RUN, algorithm: 'ridge' } }),
+    );
+
+    await expect(
+      service.saveDraftService(USER, 'draft-1', { name: 'x' }),
+    ).rejects.toMatchObject({ statusCode: 422 });
+  });
+
+  it('404s when the model it was for is gone', async () => {
+    const service = makeService(versionPrisma({ model: null }));
+
+    await expect(
+      service.saveDraftService(USER, 'draft-1', { name: 'x' }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  describe('creating the draft', () => {
+    function createPrisma(latestAlgorithm: string | null, model: unknown) {
+      return buildPrisma({
+        modelDraft: {
+          findMany: jest.fn(),
+          findFirst: jest.fn(),
+          create: jest
+            .fn()
+            .mockImplementation(({ data }: { data: Record<string, unknown> }) =>
+              Promise.resolve({ ...DRAFT_ROW, ...data }),
+            ),
+          update: jest.fn(),
+        },
+        model: { findFirst: jest.fn().mockResolvedValue(model) },
+        modelVersion: {
+          findFirst: jest
+            .fn()
+            .mockResolvedValue(
+              latestAlgorithm ? { algorithm: latestAlgorithm } : null,
+            ),
+        },
+      });
+    }
+
+    it("takes the model's name and place and records which model it is for", async () => {
+      const prisma = createPrisma('imported', {
+        id: 'model-9',
+        name: 'Uploaded pH',
+        nodesId: 'node-7',
+      });
+      const service = makeService(prisma);
+
+      const res = await service.createDraftService(USER, {
+        workspaceId: 'ws-1',
+        name: 'typed name',
+        targetModelId: 'model-9',
+      });
+
+      expect(prisma.model.findFirst).toHaveBeenCalledWith({
+        where: { id: 'model-9', workspaceId: 'ws-1' },
+        select: { id: true, name: true, nodesId: true },
+      });
+      expect(prisma.modelDraft.create.mock.calls[0][0].data).toMatchObject({
+        name: 'Uploaded pH',
+        nodeId: 'node-7',
+        targetModelId: 'model-9',
+      });
+      expect(res.data.targetModelId).toBe('model-9');
+    });
+
+    it('refuses a model that was trained on the platform', async () => {
+      const service = makeService(
+        createPrisma('ridge', { id: 'model-9', name: 'm', nodesId: null }),
+      );
+
+      await expect(
+        service.createDraftService(USER, {
+          workspaceId: 'ws-1',
+          targetModelId: 'model-9',
+        }),
+      ).rejects.toMatchObject({ statusCode: 422 });
+    });
+
+    it('refuses a model from another workspace', async () => {
+      const service = makeService(createPrisma('imported', null));
+
+      await expect(
+        service.createDraftService(USER, {
+          workspaceId: 'ws-1',
+          targetModelId: 'model-9',
+        }),
+      ).rejects.toMatchObject({ statusCode: 404 });
+    });
+  });
+});
+
+describe('inputMismatch', () => {
+  it('compares inputs as a set and the lab tag exactly', () => {
+    expect(
+      inputMismatch(
+        { featureColumns: ['A', 'B'], targetY: 'Y' },
+        { featureColumns: ['B', 'A'], targetY: 'Y' },
+      ),
+    ).toBeNull();
+    expect(
+      inputMismatch(
+        { featureColumns: ['A'], targetY: 'Y' },
+        { featureColumns: ['A'], targetY: 'Z' },
+      ),
+    ).toMatch(/predicts Z, not Y/);
+  });
+
+  it('only refuses a recorded difference', () => {
+    expect(
+      inputMismatch(
+        { featureColumns: null, targetY: 'Y' },
+        { featureColumns: ['A'], targetY: 'Y' },
+      ),
+    ).toBeNull();
+    expect(
+      inputMismatch(null, { featureColumns: ['A'], targetY: 'Y' }),
+    ).toBeNull();
   });
 });

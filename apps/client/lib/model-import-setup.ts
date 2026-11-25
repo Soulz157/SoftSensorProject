@@ -234,3 +234,13 @@ export function presetInputs(doc: PresetDocument): PresetInputs {
     equationCount: doc.features.filter(f => f.type === 'equation').length,
   }
 }
+
+/** The algorithm a model uploaded from outside the platform carries. Mirrors
+ *  the backend's and the trainer's `IMPORTED_ALGORITHM`. */
+export const IMPORTED_ALGORITHM = 'imported'
+
+/** Whether a model was uploaded rather than trained here. Takes a plain
+ *  string so the trained-algorithm union does not have to list it. */
+export function isImportedAlgorithm(algorithm: string | null | undefined) {
+  return algorithm === IMPORTED_ALGORITHM
+}

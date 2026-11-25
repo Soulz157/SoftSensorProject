@@ -1785,6 +1785,34 @@ describe('ModelRetrainAuthorizedService — MODEL-SERVE-014 additions', () => {
       expect(same.created()).toHaveLength(1);
     });
   });
+
+  // MODEL-IMPORT-006-T02. The platform cannot refit a pipeline it did not
+  // build, so a retrain of an uploaded model is refused before anything is
+  // queued, with the way forward in the message.
+  it('refuses to retrain an uploaded model, before queuing anything', async () => {
+    const prisma = makePrisma({
+      productionVersion: {
+        ...INCUMBENT_VERSION,
+        algorithm: 'imported',
+        hyperparameters: { importId: 'import-1' },
+      },
+    });
+    const candidateJobs = makeCandidateJobs(JOB_BASE);
+    const service = new ModelRetrainAuthorizedService(
+      prisma as never,
+      candidateJobs as never,
+      {} as never,
+    );
+
+    const refused = service.triggerRetrainService(
+      'model-1',
+      {} as never,
+      ADMIN,
+    );
+    await expect(refused).rejects.toMatchObject({ statusCode: 422 });
+    await expect(refused).rejects.toThrow(/Upload a new model file/);
+    expect(prisma.modelTrainingRun.findUnique).not.toHaveBeenCalled();
+  });
 });
 
 describe('ModelRetrainAuthorizedService.cancelRetrainJobService', () => {

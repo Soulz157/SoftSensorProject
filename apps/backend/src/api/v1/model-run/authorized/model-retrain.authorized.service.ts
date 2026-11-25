@@ -1,4 +1,5 @@
 import { logEntry } from '@/lib/workspace-log';
+import { IMPORTED_ALGORITHM } from '@/lib/model-import-approval';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService, PrismaTypes, PrismaModels } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
@@ -377,6 +378,20 @@ export class ModelRetrainAuthorizedService {
         message:
           `Model ${modelId} has no PRODUCTION version. Promote a version ` +
           'before retraining — a retrain improves on what is live.',
+        type: 'ERROR',
+      });
+    }
+
+    // MODEL-IMPORT-006-T02. An uploaded model was fitted somewhere else, by a
+    // pipeline the platform does not have: there is nothing here to refit it
+    // with. A new model file is the way to improve it (a new version of this
+    // same Model, MODEL-IMPORT-006-T04). Refused before any work is queued.
+    if (incumbent.algorithm === IMPORTED_ALGORITHM) {
+      throw new AppException({
+        statusCode: 422,
+        message:
+          'This model was uploaded from outside the platform, so it cannot be ' +
+          'retrained here. Upload a new model file as a new version instead.',
         type: 'ERROR',
       });
     }

@@ -12,7 +12,9 @@ import { DatasetPicker } from './dataset-picker'
 import { ImportSourcePanel } from './import-source-panel'
 import { useModelImport } from '@/hooks/model/use-model-import'
 import { cn } from '@/lib/utils'
-import type { ModelPath } from '@/store/model-import'
+import { mpTargetModelAtom, type ModelPath } from '@/store/model-import'
+import { useAtomValue } from 'jotai'
+import { GitBranch } from 'lucide-react'
 import { CreateDatasetDialog } from '@/app/(default)/data-studio/components/create-dataset-dialog'
 import { useModelCreateDatasetHandoff } from '@/hooks/dataset/use-model-create-dataset-handoff'
 
@@ -84,6 +86,9 @@ export function Phase1Details({
   // MODEL-IMPORT-005. Create only: an edited saved model has its own history.
   const imp = useModelImport(onSelectDataset)
   const uploading = mode === 'create' && imp.path === 'upload'
+  // MODEL-IMPORT-006-T04. A new version of an uploaded model: always the upload
+  // path, and the model's own name and place, which cannot change here.
+  const targetModel = useAtomValue(mpTargetModelAtom)
 
   return (
     <div className="space-y-5">
@@ -99,7 +104,29 @@ export function Phase1Details({
         </p>
       </div>
 
-      {mode === 'create' && (
+      {targetModel && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-xl bg-muted/50 px-4 py-3 ring-1 ring-foreground/10"
+        >
+          <GitBranch
+            className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
+            aria-hidden
+          />
+          <div className="space-y-0.5">
+            <p className="text-sm font-medium text-foreground">
+              New version of {targetModel.name}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              The file you upload is checked the same way, then saved as the
+              next version of this model. It goes live only after an
+              administrator approves it and it is promoted.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {mode === 'create' && !targetModel && (
         <div
           role="radiogroup"
           aria-label="How to get the model"
@@ -144,7 +171,7 @@ export function Phase1Details({
         </>
       )}
 
-      <ModelMetadataSection {...props} disabled={false} />
+      <ModelMetadataSection {...props} disabled={targetModel !== null} />
 
       {uploading ? (
         <ImportSourcePanel imp={imp} workspaceId={props.workspaceId} />
