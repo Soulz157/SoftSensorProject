@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import { useDatasetExport } from '../use-dataset-export'
 import { datasetVersionService } from '@/services/dataset-version'
+import { saveUrlAsFile } from '@/lib/download-file'
 
 vi.mock('@/services/dataset-version', () => ({
   datasetVersionService: {
@@ -9,6 +10,11 @@ vi.mock('@/services/dataset-version', () => ({
     job: vi.fn(),
     exportDownload: vi.fn(),
   },
+}))
+
+vi.mock('@/lib/download-file', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/download-file')>()),
+  saveUrlAsFile: vi.fn().mockResolvedValue(undefined),
 }))
 
 const openSpy = vi.fn()
@@ -55,7 +61,7 @@ describe('useDatasetExport', () => {
     expect(result.current.error).toBe('boom')
   })
 
-  it('download() fetches a fresh URL and opens it', async () => {
+  it('download() fetches a fresh URL and saves it in place, named after the dataset', async () => {
     vi.mocked(datasetVersionService.startExport).mockResolvedValue({
       data: { jobId: 'job-1' },
     } as never)
@@ -69,7 +75,9 @@ describe('useDatasetExport', () => {
       },
     } as never)
 
-    const { result } = renderHook(() => useDatasetExport('ds-1'))
+    const { result } = renderHook(() =>
+      useDatasetExport('ds-1', 'Reactor feed'),
+    )
     await act(async () => {
       await result.current.start()
     })
@@ -83,11 +91,14 @@ describe('useDatasetExport', () => {
       'ds-1',
       'export-1',
     )
-    expect(openSpy).toHaveBeenCalledWith(
+    expect(saveUrlAsFile).toHaveBeenCalledWith(
       'https://minio.example/signed',
-      '_blank',
-      'noreferrer',
+      'Reactor feed.csv',
     )
+    // No new tab, and still ready for another download.
+    expect(openSpy).not.toHaveBeenCalled()
+    expect(result.current.status).toBe('ready')
+    expect(result.current.downloading).toBe(false)
   })
 
   it('start() is a no-op when datasetId is null', async () => {

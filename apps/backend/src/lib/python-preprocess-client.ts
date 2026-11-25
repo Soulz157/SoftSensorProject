@@ -63,6 +63,30 @@ export async function presignArtifact(input: {
 }
 
 /**
+ * The CSV EXPORT artifact through the same `/artifacts/presign` endpoint.
+ * `row_count` is `null` for it — `export.csv` is not a parquet frame, so the
+ * connector does not read a footer off it — which `PresignArtifactSchema`
+ * rightly refuses for every parquet caller. A separate schema, the same
+ * reasoning as `PresignRunObjectSchema` below: the export download only needs
+ * the URL, and loosening the shared schema would weaken the training path's
+ * guarantee to accommodate it.
+ */
+const PresignExportSchema = PresignArtifactSchema.extend({
+  row_count: z.number().int().nonnegative().nullable(),
+});
+
+export async function presignExportArtifact(input: {
+  source_key: string;
+}): Promise<z.infer<typeof PresignExportSchema>> {
+  const res = await postToPython<unknown>(
+    '/v1/preprocess/artifacts/presign',
+    { source_key: input.source_key, sidecars: [] },
+    PYTHON_TIMEOUT.metadata,
+  );
+  return PresignExportSchema.parse(res);
+}
+
+/**
  * EXACTLY ONE of `model_id` / `draft_id` — mirrors the Python schema's own
  * `exactly_one_owner` validator. A run started from the wizard has no
  * model_id yet (MODEL-FLOW-003-T08) and presigns under `drafts/` instead.

@@ -263,7 +263,9 @@ class ArtifactPresignResponse(BaseModel):
     #: From the artifact's own bytes, so the container can verify what it
     #: downloaded against what NestJS recorded on the run row.
     checksum: str
-    row_count: int
+    #: Null only for the CSV export (`export.csv`), which is not a parquet
+    #: frame — every committed parquet artifact always reports its count.
+    row_count: int | None
     #: MODEL-SERVE-007-T06. The bucket `source_key` is relative to, so a run
     #: manifest can record a LOCATION rather than half of one. This service is
     #: the only component that knows the bucket name — NestJS has no S3

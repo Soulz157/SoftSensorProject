@@ -26,6 +26,7 @@ from fastapi import Response
 
 from intergrations.object_store import (
     GRID_SEARCH_RESULTS_FILENAME,
+    EXPORT_CSV_FILENAME,
     COLUMN_STATS_FILENAME,
     FEATURE_SPEC_FILENAME,
     MANIFEST_FILENAME,
@@ -2019,7 +2020,16 @@ def presign_artifact(store: ObjectStore, body) -> dict:
         sidecar_urls[filename] = store.presigned_get(
             key) if store.exists(key) else None
 
-    meta = store.get_frame_metadata(body.source_key)
+    # The EXPORT artifact is a CSV rendering, not a parquet frame: reading a
+    # parquet footer off it fails ("not a parquet file"), which made every
+    # Export CSV download 500. Its row count is the FINAL's own, which every
+    # caller already has, so it is reported as unknown rather than re-parsed.
+    split = split_data_key(body.source_key)
+    is_csv_export = split is not None and split[1] == EXPORT_CSV_FILENAME
+    row_count = (
+        None if is_csv_export
+        else store.get_frame_metadata(body.source_key)["row_count"]
+    )
 
     return {
         "data_url": data_url,
@@ -2028,7 +2038,7 @@ def presign_artifact(store: ObjectStore, body) -> dict:
         # exists so the container can detect a mismatch against what NestJS
         # recorded, and reading both from the same place would prove nothing.
         "checksum": store.checksum_of(body.source_key),
-        "row_count": meta["row_count"],
+        "row_count": row_count,
         # MODEL-SERVE-007-T06. The bucket this key is relative to. NestJS has
         # no S3 configuration of its own — this service is the only component
         # that knows the bucket name — so a manifest that wants to be

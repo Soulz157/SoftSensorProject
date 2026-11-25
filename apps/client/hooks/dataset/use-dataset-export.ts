@@ -3,12 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { datasetVersionService } from '@/services/dataset-version'
 import { pollDatasetJobUntilTerminal } from '@/lib/poll-preprocessing-job'
+import { csvFileName, saveUrlAsFile } from '@/lib/download-file'
 
 export type DatasetExportStatus = 'idle' | 'running' | 'ready' | 'error'
 
 export interface UseDatasetExportResult {
   status: DatasetExportStatus
   error: string | null
+  /** The CSV bytes are being fetched for the in-page save. */
+  downloading: boolean
   start: () => Promise<void>
   cancel: () => void
   download: () => Promise<void>
@@ -35,10 +38,13 @@ export interface UseDatasetExportResult {
  */
 export function useDatasetExport(
   datasetId: string | null,
+  /** Saved-file name stem, usually the dataset's own name. */
+  fileName?: string | null,
 ): UseDatasetExportResult {
   const [status, setStatus] = useState<DatasetExportStatus>('idle')
   const [error, setError] = useState<string | null>(null)
   const [artifactId, setArtifactId] = useState<string | null>(null)
+  const [downloading, setDownloading] = useState(false)
   const cancelledRef = useRef(false)
 
   // A caller like `DatasetDetailSheet` reuses ONE hook instance across
@@ -92,20 +98,25 @@ export function useDatasetExport(
   }, [])
 
   const download = useCallback(async () => {
-    if (!datasetId || !artifactId) return
+    if (!datasetId || !artifactId || downloading) return
+    setDownloading(true)
     try {
       const res = await datasetVersionService.exportDownload(
         datasetId,
         artifactId,
       )
-      window.open(res.data.downloadUrl, '_blank', 'noreferrer')
+      // Saved in place: no new tab, nothing for a popup blocker to stop, and
+      // the button stays ready for another download without a page refresh.
+      await saveUrlAsFile(res.data.downloadUrl, csvFileName(fileName))
     } catch (err) {
       setStatus('error')
       setError(
         err instanceof Error ? err.message : 'Could not download export.',
       )
+    } finally {
+      setDownloading(false)
     }
-  }, [datasetId, artifactId])
+  }, [datasetId, artifactId, downloading, fileName])
 
-  return { status, error, start, cancel, download }
+  return { status, error, downloading, start, cancel, download }
 }

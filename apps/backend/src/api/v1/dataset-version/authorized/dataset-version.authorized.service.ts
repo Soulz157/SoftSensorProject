@@ -7,7 +7,7 @@ import {
   postToPython,
   PYTHON_TIMEOUT,
 } from '@/lib/python-client';
-import { presignArtifact } from '@/lib/python-preprocess-client';
+import { presignExportArtifact } from '@/lib/python-preprocess-client';
 import {
   artifactKey,
   sidecarKey,
@@ -1897,7 +1897,10 @@ export class DatasetVersionAuthorizedService {
     // object surfaces as a Python-side failure from `presignArtifact`
     // itself (it also reads the object's metadata/checksum), not a falsy
     // `data_url` here — so there is no separate 404 branch to write.
-    const presigned = await presignArtifact({
+    // Not `presignArtifact`: its schema requires a parquet row count, which
+    // the CSV export does not have — that parse failure was the 500 behind
+    // every Export CSV download.
+    const presigned = await presignExportArtifact({
       source_key: exportArtifact.objectKey,
     });
 
