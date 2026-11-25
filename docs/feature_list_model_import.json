@@ -348,7 +348,7 @@
       "title": "Save, deploy and serve an imported model end to end",
       "priority": 6,
       "status": "in_progress",
-      "progress": 75,
+      "progress": 90,
       "dependencies": [
         "MODEL-IMPORT-005"
       ],
@@ -399,8 +399,9 @@
         {
           "id": "MODEL-IMPORT-006-T07",
           "title": "Docs: ARCHITECTURE.md + SECURITY.md (inspect/imported modes, approval gate, two serving instances)",
-          "status": "pending",
-          "progress": 0
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "docs/ARCHITECTURE.md: ModelImport row, 'Uploaded Models (MODEL-IMPORT)' section (flow, imported/inspect modes, raw inputs, input order, new versions, abandoned drafts, settings, image 1.0.29), inspect added to the container queue section and settings, decisions row. docs/SECURITY.md new section 5 (where a file may be opened, sandbox, approval gate incl. promote, Azure identity scoping, known limits). ARCHITECTURE.md already failed prettier at HEAD, so it was not reformatted."
         }
       ],
       "acceptance_criteria": [
@@ -420,8 +421,9 @@
         "T07"
       ],
       "open_items": [
-        "Apply migration 20261125090000_model_draft_target_model to the dev DB before running the backend: every ModelDraft query selects the new column.",
-        "T06 isolated serving instance, T03 browser end-to-end, T07 docs"
+        "T03: browser end-to-end (upload -> check -> save -> approve -> promote -> predict). Needs: migration 20261125090000_model_draft_target_model applied to the dev DB, serving started with SERVING_MODE=imported on 8101 and SERVING_IMPORTED_API_URL set, the backend restarted, and a logged-in browser. Acceptance: live predictions equal the check's predictions for the same rows.",
+        "Not deploy-tested: infra/main.bicep serving-imported app and the scoped Key Vault role (compiles only).",
+        "Inspect-mode container dispatch never run against real Docker."
       ]
     }
   ],

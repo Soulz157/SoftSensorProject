@@ -224,6 +224,7 @@ Use `prisma.$transaction([...])` for all multi-step writes.
 | `RefreshToken` | Active refresh tokens (rotated on each use)                                                            |
 | `AuthLog`      | Login/logout audit trail                                                                               |
 | `WorkspaceLog` | Workspace Activity log: who did what, written in the action's own transaction (`lib/workspace-log.ts`) |
+| `ModelImport`  | A model file a user uploaded into a draft: stored bytes, checksum, check result, admin approval, input read (see [Uploaded Models](#uploaded-models-model-import)) |
 
 ---
 
@@ -304,8 +305,8 @@ Deployment setup is in `infra/README.md`. Where containers run on Azure is undec
 
 ## Container Job Queue (CONTAINER-QUEUE-001)
 
-Train, score, batch and scheduled-inference containers start only when the host
-has room. `ContainerDispatchService` (`api/v1/trainning-container/authorized`)
+Train, score, batch, scheduled-inference and inspect (uploaded-model input read)
+containers start only when the host has room. `ContainerDispatchService` (`api/v1/trainning-container/authorized`)
 runs two BullMQ queues on Redis.
 
 - **The DB row is the source of truth.** Launch writes the row (`QUEUED`,
@@ -320,8 +321,9 @@ runs two BullMQ queues on Redis.
   with the running containers listed from Docker. Host full pauses the queue, so
   the highest-priority job is never overtaken. A workspace at its cap delays
   only its own job. A job bigger than the whole budget fails with the reason.
-- **Priority:** live inference, score, batch, train, backfill windows. Train and
-  batch cannot use the slice held for inference.
+- **Priority:** live inference and inspect (a person is waiting on Step 1), score,
+  batch, train, backfill windows. Train and batch cannot use the slice held for
+  inference.
 - **Single backend replica and one Docker host**, like every sweep here.
 
 | Setting                                                                | Default                           |
@@ -330,6 +332,7 @@ runs two BullMQ queues on Redis.
 | `TRAINING_MEMORY_BYTES`, `TRAINING_NANO_CPUS`                          | 4 GiB, 2 CPUs                     |
 | `CONTAINER_{SCORE,BATCH}_MEMORY_BYTES`, `CONTAINER_INFER_MEMORY_BYTES` | 2 GiB, 1 GiB                      |
 | `CONTAINER_{SCORE,BATCH,INFER}_CPUS`                                   | 1                                 |
+| `CONTAINER_INSPECT_CPUS`, `CONTAINER_INSPECT_MEMORY_BYTES`             | 1, 1 GiB                          |
 | `CONTAINER_BUDGET_CPUS`, `CONTAINER_BUDGET_MEMORY_BYTES`               | Docker's totals minus the reserve |
 | `CONTAINER_HOST_RESERVE_CPUS`, `CONTAINER_HOST_RESERVE_MEMORY_BYTES`   | 1, 1.5 GiB                        |
 | `CONTAINER_HELD_CPUS`, `CONTAINER_HELD_MEMORY_BYTES`                   | 1, 1 GiB                          |
@@ -339,6 +342,62 @@ runs two BullMQ queues on Redis.
 Redis has its own compose network and a password, because training containers
 run untrusted code on `monorepo_network`. With Redis down, launches still
 succeed and rows wait, but **no container starts** until it returns.
+
+## Uploaded Models (MODEL-IMPORT)
+
+A user can bring a scikit-learn Pipeline trained elsewhere (`.joblib` / `.pkl` /
+`.pickle`) into Create Model and deploy it like a platform-trained one. The
+six-step flow and its one persistence rule are unchanged: **Save Model is the
+only step that creates a `Model`.** Everything before it works on the draft.
+
+```
+Step 1  upload bytes ─▶ inspect container reads the input names (a hint)
+        pick source, tags, range ─▶ raw dataset (no cleaning, no scaling)
+Step 3  check container loads the file, refuses it with a reason or scores it
+Step 5  Evaluation, unchanged (reads the same run state a training run writes)
+Step 6  Save Model ─▶ version 1 (STAGING)
+        admin approves the file ─▶ promote ─▶ schedule ─▶ served
+```
+
+- **An imported run is an ordinary run** with `algorithm = 'imported'`. It reuses
+  claim, token, container, completion and the manifest, so Evaluation and
+  monitoring read it unchanged. `TrainingAlgorithmEnum` does not list it: the
+  public draft-run route refuses it, and only the import service launches one.
+- **Raw inputs end to end.** The model's own Pipeline preprocesses, so the
+  dataset has an identity feature spec (`rawInput: true`), PSI references and
+  live drift aggregates are in raw units, and serving and batch pass values
+  through without platform scaling (`softsensor_scaling.takes_raw_input`).
+- **Container modes.** `imported` (scores the file) and `inspect` (reads its input
+  names and count) run in the trainer image like any other mode. The trainer
+  refuses a `MODE` it does not know instead of training. `inspect` writes only
+  the `ModelImport.inspect*` columns, never `status`, `validation` or approval:
+  it is a hint, and the Step 3 check stays the authority.
+- **Input order.** A model that recorded its column names is fed in its own
+  order, whatever order the tags were picked in. One fitted on a plain array
+  records only a count, so the picked order is the model's order and cannot be
+  checked: Step 1 lets the user reorder or paste a list and says so.
+- **New versions.** An uploaded model is improved by uploading a new file, not by
+  retraining (the platform has no pipeline to refit; `triggerRetrainService`
+  refuses it). "Upload a new version" opens the same flow with
+  `ModelDraft.targetModelId`; Save adds version N+1 (STAGING) in one transaction,
+  only if the file takes the same input set and lab tag. It goes live through
+  approval and promote like any version.
+- **Abandoned drafts.** The draft sweeper (`MODEL-FLOW-011`) also deletes the
+  upload's objects and the draft's raw import dataset bytes (rows kept, never for
+  a saved model). Import datasets are hidden from every dataset list.
+
+| Setting                                      | Default / meaning                                                |
+| -------------------------------------------- | ---------------------------------------------------------------- |
+| `MODEL_IMPORT_MAX_UPLOAD_MB`                 | 256                                                              |
+| `SERVING_IMPORTED_API_URL`                   | empty: uploaded models are refused (503), never sent to `SERVING_API_URL` |
+| `SERVING_MODE` (apps/serving)                | `shared` (default) or `imported`                                 |
+
+Trainer image 1.0.29 carries the `imported` and `inspect` modes. An older image
+fails both.
+
+The trust model, the approval gate and the two serving instances are in
+`docs/SECURITY.md` §5. Azure runs the isolated instance as
+`app-softsensor-serving-imported` (`infra/README.md`).
 
 ## Key Architectural Decisions
 
@@ -350,3 +409,4 @@ succeed and rows wait, but **no container starts** until it returns.
 | Client state   | Jotai over Zustand                           | Atomic model fits workspace selector pattern          |
 | Styling        | Tailwind v4 CSS-first                        | CSS variables for theming; no runtime style injection |
 | Error throwing | `AppException` only                          | Consistent error envelope across all features         |
+| Uploaded models | Load only in isolated processes, behind admin approval | A pickle runs its author's code when loaded; see SECURITY.md §5 |
