@@ -348,7 +348,7 @@
       "title": "Save, deploy and serve an imported model end to end",
       "priority": 6,
       "status": "in_progress",
-      "progress": 60,
+      "progress": 75,
       "dependencies": [
         "MODEL-IMPORT-005"
       ],
@@ -392,8 +392,9 @@
         {
           "id": "MODEL-IMPORT-006-T06",
           "title": "Run the isolated serving instance: docker-compose service; note the Azure bicep gap",
-          "status": "pending",
-          "progress": 0
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "Azure: infra/main.bicep adds app-softsensor-serving-imported (same servingImage, SERVING_MODE=imported, port 8100), its own identity id-softsensor-serving-imported, urls.servingImported, backend env SERVING_IMPORTED_API_URL, output name. FOUND AND FIXED: modules/containerapp.bicep granted every app Key Vault Secrets User on the WHOLE vault, which would hand an uploaded pickle's process the DB password and signing keys through the managed-identity endpoint; new param scopeSecretAccessToListed (default false, so the other apps are unchanged) gives the isolated app a role on the serving-api-token secret alone. Verified in the compiled template (az bicep build exit 0; shared serving unchanged, isolated scoped). Dev: pnpm --filter serving dev:imported (port 8101); .env.example rewritten. docker-compose has no serving service at all (serving runs via pnpm dev), so none was added. NOT done and stated in infra/README.md: Container Apps gives no per-app egress policy or read-only root filesystem here, so the approval gate remains the main control. Not deploy-tested (no Azure access from here)."
         },
         {
           "id": "MODEL-IMPORT-006-T07",

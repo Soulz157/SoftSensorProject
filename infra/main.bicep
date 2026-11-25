@@ -104,6 +104,7 @@ var names = {
   backend: 'app-${namePrefix}-backend${sfx}'
   python: 'app-${namePrefix}-python${sfx}'
   serving: 'app-${namePrefix}-serving${sfx}'
+  servingImported: 'app-${namePrefix}-serving-imported${sfx}'
   postgres: 'psql-${namePrefix}${sfx}'
   redis: 'redis-${namePrefix}${sfx}'
   logs: 'log-${namePrefix}${sfx}'
@@ -171,6 +172,14 @@ resource backendIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-
 
 resource servingIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: 'id-${namePrefix}-serving${sfx}'
+  location: location
+}
+
+// MODEL-IMPORT-006-T06. Its own identity, so what the isolated instance may
+// reach is granted to IT alone: the serving token and the registry pull, and
+// nothing else (no database, no storage account, no other secret).
+resource servingImportedIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: 'id-${namePrefix}-serving-imported${sfx}'
   location: location
 }
 
@@ -315,6 +324,7 @@ var urls = {
   backend: 'https://${names.backend}.${jobs.outputs.defaultDomain}'
   python: 'https://${names.python}.${jobs.outputs.defaultDomain}'
   serving: 'https://${names.serving}.${jobs.outputs.defaultDomain}'
+  servingImported: 'https://${names.servingImported}.${jobs.outputs.defaultDomain}'
 }
 
 module acaDns 'modules/aca-dns.bicep' = if (createContainerAppsDnsZone) {
@@ -419,6 +429,10 @@ module backend 'modules/containerapp.bicep' = if (deployApps) {
         { name: 'CLIENT_APP_URL', value: urls.client }
         { name: 'PYTHON_API_URL', value: urls.python }
         { name: 'SERVING_API_URL', value: urls.serving }
+        // Models users uploaded are scored ONLY by the isolated instance. The
+        // backend refuses them (503) when this is empty rather than falling
+        // back to SERVING_API_URL.
+        { name: 'SERVING_IMPORTED_API_URL', value: urls.servingImported }
         // Trainer executions run in the same environment and call back here.
         { name: 'INTERNAL_API_BASE', value: urls.backend }
         { name: 'SMTP_HOST', value: smtpHost }
@@ -497,6 +511,41 @@ module serving 'modules/containerapp.bicep' = if (deployApps) {
   }
 }
 
+// MODEL-IMPORT-006-T06. The isolated serving instance for models users
+// uploaded. Loading an uploaded pickle runs its author's code in the loading
+// process, so those models are never loaded by the shared `serving` app above:
+// that app refuses them (SERVING_MODE=shared, the default), this one refuses
+// everything else (SERVING_MODE=imported), and the backend routes by algorithm.
+// SAME image as `serving`, so the two can never disagree about how a model is
+// loaded or scored. What isolates it is what it is NOT given: its own identity
+// holding a role on the serving-api-token secret ALONE (not the vault), no
+// database, no storage credentials (model bytes arrive over a presigned URL),
+// no other secret.
+module servingImported 'modules/containerapp.bicep' = if (deployApps) {
+  name: 'app-serving-imported-${environmentName}'
+  params: {
+    name: names.servingImported
+    location: appCommon.location
+    environmentId: appCommon.environmentId
+    registryName: appCommon.registryName
+    registryLoginServer: appCommon.registryLoginServer
+    keyVaultName: appCommon.keyVaultName
+    keyVaultUri: appCommon.keyVaultUri
+    identityId: servingImportedIdentity.id
+    identityPrincipalId: servingImportedIdentity.properties.principalId
+    image: servingImage
+    port: 8100
+    keyVaultSecrets: ['serving-api-token']
+    // Not the whole vault: this app runs code a user uploaded.
+    scopeSecretAccessToListed: true
+    env: [
+      { name: 'SERVING_MODE', value: 'imported' }
+      { name: 'BACKEND_API_BASE', value: urls.backend }
+      { name: 'SERVING_API_TOKEN', secretRef: 'serving-api-token' }
+    ]
+  }
+}
+
 // The backend starts, reads and stops trainer executions. Scoped to that one
 // job, not the resource group.
 resource backendRunsJobs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
@@ -527,6 +576,7 @@ output appNames object = {
   backend: names.backend
   python: names.python
   serving: names.serving
+  servingImported: names.servingImported
 }
 output urls object = urls
 output containerAppsDomain string = jobs.outputs.defaultDomain

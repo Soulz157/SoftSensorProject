@@ -16,6 +16,7 @@ Users on the SCG network ──internal load balancer──> client (Next.js) �
 | Component         | Resource                                                                          | Notes                                                                                                                                      |
 | ----------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Apps              | Container Apps `app-softsensor-{client,backend,python,serving}` in `cae-softsensor` | One replica each, always on. Pulled with each app's user-assigned identity (`id-softsensor-<app>`); secrets are Key Vault references. URL: `https://<app>.<environment default domain>` (deployment output `urls`). Moved off App Service when the subscription's App Service quota ran out. |
+| Serving, isolated | Container App `app-softsensor-serving-imported`                                   | Same image as `serving`, started with `SERVING_MODE=imported`. The only app that loads models users uploaded: loading an uploaded pickle runs its author's code. `serving` refuses those models, this one refuses everything else, and the backend routes by algorithm to `SERVING_IMPORTED_API_URL` (and refuses with a 503 if it is empty). Its identity `id-softsensor-serving-imported` holds a role on the `serving-api-token` secret alone, not on the vault, and nothing on storage or the database. |
 | Training          | `cae-softsensor`, job `caj-softsensor-trainer`                            | The backend starts one execution per train/score/batch/infer container (`CONTAINER_RUNTIME=aca`). Consumption profile: no cost while idle. |
 | Migrations, smoke | job `caj-softsensor-ops`                                                      | Backend image, run by the pipeline from inside the VNet.                                                                                   |
 | Database          | `psql-softsensor` (PostgreSQL 16, Burstable B1ms, 32 GB)                      |                                                                                                                                            |
@@ -136,3 +137,13 @@ The Logic App takes the same payload the backend already sends to a Teams Workfl
 ## Local development
 
 Nothing changes: `CONTAINER_RUNTIME` defaults to `docker`, `STORAGE_BACKEND` to `minio`. To run the Python service against a dev storage account from a laptop, the account needs public access with an IP rule, which this template does not set up for `dev` any more.
+
+### Isolated serving for uploaded models
+
+`app-softsensor-serving-imported` is deployed with the other apps and needs no extra image or pipeline step: it takes the image the `serving` app currently runs. After a new serving image is released, an infra deploy brings both apps to it.
+
+What isolates it, and what does not:
+
+- **Identity.** Its own managed identity, with a role on the `serving-api-token` secret only (`scopeSecretAccessToListed` in `modules/containerapp.bicep`). The other apps keep the vault-wide role they have always had.
+- **Credentials.** No database URL and no storage credentials: the model file arrives over a presigned URL and its descriptor comes from the backend.
+- **Not isolated by this template.** Container Apps has no per-app egress policy and no read-only root filesystem setting here, so the app can still reach whatever the hub firewall lets the environment reach, and it can write inside its container. Tightening either needs a network rule or a platform feature outside this template; until then the approval gate (an administrator approves each file before it can be served) is what stands between an uploaded file and this process.

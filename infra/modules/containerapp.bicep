@@ -22,6 +22,9 @@ param env array
 @description('Key Vault secret names the app reads. Each becomes an app secret of the same name.')
 param keyVaultSecrets array = []
 
+@description('false (default): the identity reads EVERY secret in the vault, as every app has. true: only the secrets in keyVaultSecrets, one role assignment each. Use true for an app that runs code a user supplied (the isolated serving instance for uploaded models): a vault-wide grant would let that code read the database password and every signing key.')
+param scopeSecretAccessToListed bool = false
+
 param cpu string = '0.5'
 param memory string = '1Gi'
 @description('1 keeps the app warm, like App Service alwaysOn.')
@@ -55,7 +58,7 @@ resource pullRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   }
 }
 
-resource secretsRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+resource secretsRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!scopeSecretAccessToListed) {
   scope: vault
   name: guid(vault.id, identityId, secretsUser)
   properties: {
@@ -64,6 +67,21 @@ resource secretsRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', secretsUser)
   }
 }
+
+resource listedSecrets 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing = [for s in keyVaultSecrets: if (scopeSecretAccessToListed) {
+  parent: vault
+  name: s
+}]
+
+resource listedSecretsRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (s, i) in keyVaultSecrets: if (scopeSecretAccessToListed) {
+  scope: listedSecrets[i]
+  name: guid(vault.id, s, identityId, secretsUser)
+  properties: {
+    principalId: identityPrincipalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', secretsUser)
+  }
+}]
 
 resource app 'Microsoft.App/containerApps@2025-01-01' = {
   name: name
@@ -115,7 +133,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
       }
     }
   }
-  dependsOn: [pullRole, secretsRole]
+  dependsOn: [pullRole, secretsRole, listedSecretsRole]
 }
 
 output id string = app.id
