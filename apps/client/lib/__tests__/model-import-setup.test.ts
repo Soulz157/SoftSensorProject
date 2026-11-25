@@ -7,6 +7,7 @@ import {
   moveTag,
   parseTagList,
   pickableWindow,
+  presetInputs,
   toStamp,
   setupProblem,
   toDatasetInput,
@@ -14,6 +15,7 @@ import {
 } from '../model-import-setup'
 import { hasModelFileExtension } from '@/services/model-import'
 import type { ModelImportInfo } from '@/services/model-import'
+import type { PresetDocument, PresetFeature } from '@/lib/feature-preset'
 import type { ImportSetup } from '@/store/model-import'
 
 const GOOD: ImportSetup = {
@@ -259,5 +261,73 @@ describe('matchModelInputs', () => {
   it('reads a hit with no canonical name as the name asked for', () => {
     const resolved = new Map([['A', { actualName: null }]])
     expect(matchModelInputs(['A'], resolved).matched).toEqual(['A'])
+  })
+})
+
+describe('presetInputs', () => {
+  const feature = (over: Partial<PresetFeature>): PresetFeature => ({
+    type: 'raw_tag',
+    name: 'X',
+    formula: null,
+    description: '',
+    range: '',
+    range_parsed: null,
+    relation: '',
+    required_base_tags: [],
+    parse_warnings: [],
+    ...over,
+  })
+  const doc = (over: Partial<PresetDocument>): PresetDocument => ({
+    schema_version: 2,
+    preset_id: 'p-1',
+    unit: 'U1',
+    config_no: 1,
+    name: 'Boiler purity',
+    plant: 'P',
+    sampling_point: 'S',
+    target_y: 'PURITY.lab',
+    features: [],
+    required_base_tags: [],
+    incomplete: false,
+    ...over,
+  })
+
+  it('takes every base tag in the preset order, deduped, and the lab tag apart', () => {
+    const result = presetInputs(
+      doc({
+        features: [
+          feature({ name: 'FLOW_1', required_base_tags: ['FLOW_1'] }),
+          feature({
+            type: 'equation',
+            name: 'RATIO',
+            formula: 'FLOW_1 / TEMP_2',
+            required_base_tags: ['FLOW_1', 'TEMP_2'],
+          }),
+          feature({ name: 'PRES_3', required_base_tags: ['PRES_3'] }),
+        ],
+        required_base_tags: ['FLOW_1', 'TEMP_2', 'PRES_3'],
+      }),
+    )
+
+    expect(result).toEqual({
+      featureTags: ['FLOW_1', 'TEMP_2', 'PRES_3'],
+      targetTag: 'PURITY.lab',
+      equationCount: 1,
+    })
+  })
+
+  it('never lists the lab tag as an input, even if a feature reads it', () => {
+    const result = presetInputs(
+      doc({
+        features: [feature({ required_base_tags: ['PURITY.lab', 'FLOW_1'] })],
+      }),
+    )
+    expect(result.featureTags).toEqual(['FLOW_1'])
+  })
+
+  it('still counts a tag only listed in the union', () => {
+    expect(
+      presetInputs(doc({ required_base_tags: ['ONLY_IN_UNION'] })).featureTags,
+    ).toEqual(['ONLY_IN_UNION'])
   })
 })

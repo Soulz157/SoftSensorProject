@@ -329,16 +329,19 @@
       "open_items": [
         "Pre-existing client failures at HEAD, files untouched: feature-count-sweep, phase-4-model-selection, chart-time-axis, model-selection-contract, lib/monitoring (16 tests)",
         "Browser end-to-end of Steps 1-6 on the upload path (not run)",
-        "Trainer image 1.0.29 must be built and re-pinned (imported + inspect modes); the local .env still sets TRAINING_IMAGE=...:1.0.28",
-        "Apply both new migrations to the dev DB: 20261124110000_model_import_approval and 20261124120000_model_import_inspection",
-        "Inspect-mode container dispatch not run against real Docker"
+        "Inspect-mode container dispatch not run against real Docker (image built, routes answer 401 without a token)"
       ],
       "implementation_notes": {
         "promote_gate": "ModelVersionAuthorizedService.promote() calls assertImportedModelApproved before verifying the object, so promote AND rollback refuse an unapproved/revoked upload with 403. putSchedule(enable) was already gated through getDescriptorByVersionIdService -> buildDescriptor (confirmed by reading, no dedicated test). 10 new tests in model-version-promote-import.authorized.service.spec.ts.",
         "admin_screen": "/admin/model-imports (sidebar 'Uploaded Models'): tabs Waiting/Approved/All, row shows file, checksum prefix, workspace/draft, uploader, check summary or refusal reason, approver; Approve one click, Withdraw behind a confirm dialog; server refusal reasons shown. services/model-import-admin.ts, hooks/admin/use-model-import-approvals.ts, lib/model-import-admin.ts. 26 tests (lib 17, page 9).",
         "input_order": "Users no longer have to remember the input order. (1) Copy fixed: order matters only for a model fitted on a plain array; a model that recorded feature_names_in_ is reordered to its own order by the trainer (_feature_order). (2) MODE=inspect: right after upload the file is read in the sandbox trainer container (pipelines/inspection.py, same load/refusals as imported.py) and the backend stores ModelImport.inspect* (migration 20261124120000_model_import_inspection, verified on a scratch DB). Step 1 lists the model's inputs, matches them against PI by exact name (case-only = unusable), auto-picks into an empty list, offers 'Use the model's inputs' otherwise, hides reorder. Inspection never writes status/validation/approval. Own token guard + inspect-claim/log/complete, zod-bounded report (<=2000 names, <=256 chars). Exit without report, restart, spawn failure, timeout -> FAILED with a plain message; client stops waiting after 120 s. (3) Count-only/unknown: up/down reorder, paste a list, count mismatch flagged, neutral caveat that a wrong order is not detectable."
       },
-      "remaining": "Only the manual browser end-to-end (verification item 2) is left; needs the approval migration applied to the dev DB and an isolated serving instance."
+      "remaining": "Only the manual browser end-to-end (verification item 2) is left; needs the approval migration applied to the dev DB and an isolated serving instance.",
+      "done_since": [
+        "Trainer image 1.0.29 built locally (34c902cd1c7f), 163/163 inside it; .env re-pinned to 1.0.29",
+        "Migrations model_import, model_import_approval, model_import_inspection applied to the dev DB",
+        "Feature preset reuse in the upload path's Tags card, incl. workbook upload/selection (uncommitted)"
+      ]
     },
     {
       "id": "MODEL-IMPORT-006",

@@ -37,6 +37,14 @@ const SOURCES: SavedDataSource[] = [
   },
 ]
 
+vi.mock('@/hooks/dataset/use-feature-presets', () => ({
+  useFeaturePresets: () => ({
+    presets: [],
+    loading: false,
+    error: null,
+    loadDocument: vi.fn(),
+  }),
+}))
 vi.mock('@/hooks/use-data-sources', () => ({
   useDataSources: () => ({ sources: SOURCES, loading: false }),
 }))
@@ -97,7 +105,7 @@ beforeEach(() => vi.clearAllMocks())
 
 describe('ImportSourcePanel', () => {
   it('lists only PI sources, as selectable cards', () => {
-    render(<ImportSourcePanel imp={imp()} />)
+    render(<ImportSourcePanel workspaceId="ws-1" imp={imp()} />)
 
     const group = screen.getByRole('radiogroup', { name: 'Data source' })
     expect(group).toHaveTextContent('Plant PI')
@@ -107,7 +115,7 @@ describe('ImportSourcePanel', () => {
 
   it('picking a source starts its tags over', async () => {
     const i = imp()
-    render(<ImportSourcePanel imp={i} />)
+    render(<ImportSourcePanel workspaceId="ws-1" imp={i} />)
 
     await userEvent.click(screen.getByRole('radio'))
 
@@ -119,7 +127,7 @@ describe('ImportSourcePanel', () => {
   })
 
   it('shows no tags or time range until a source is picked', () => {
-    render(<ImportSourcePanel imp={imp()} />)
+    render(<ImportSourcePanel workspaceId="ws-1" imp={imp()} />)
 
     expect(
       screen.queryByRole('group', { name: 'Matching tags' }),
@@ -133,7 +141,7 @@ describe('ImportSourcePanel', () => {
     const i = imp({
       setup: { ...EMPTY, sourceId: 'pi-1', targetTag: 'LAB_X' },
     })
-    render(<ImportSourcePanel imp={i} />)
+    render(<ImportSourcePanel workspaceId="ws-1" imp={i} />)
 
     await userEvent.click(
       tagRow('TAG_A').getByRole('button', { name: 'Input' }),
@@ -151,6 +159,7 @@ describe('ImportSourcePanel', () => {
   it('numbers the inputs, in the order they will be given to the model', () => {
     render(
       <ImportSourcePanel
+        workspaceId="ws-1"
         imp={imp({
           setup: { ...PICKED, featureTags: ['TAG_A', 'TAG_B'] },
           problem: null,
@@ -167,6 +176,7 @@ describe('ImportSourcePanel', () => {
   it('keeps Fetch Data off and says why while the setup is incomplete', () => {
     render(
       <ImportSourcePanel
+        workspaceId="ws-1"
         imp={imp({
           setup: { ...PICKED, start: '' },
           problem: 'Pick the start and end time.',
@@ -180,7 +190,7 @@ describe('ImportSourcePanel', () => {
 
   it('fetches once the setup is complete', async () => {
     const i = imp({ setup: PICKED, problem: null })
-    render(<ImportSourcePanel imp={i} />)
+    render(<ImportSourcePanel workspaceId="ws-1" imp={i} />)
 
     await userEvent.click(screen.getByRole('button', { name: /Fetch Data/ }))
 
@@ -190,6 +200,7 @@ describe('ImportSourcePanel', () => {
   it('after a fetch offers Re-fetch as a secondary action and says it is done', () => {
     render(
       <ImportSourcePanel
+        workspaceId="ws-1"
         imp={imp({ setup: PICKED, problem: null, datasetReady: true })}
       />,
     )
@@ -204,6 +215,7 @@ describe('ImportSourcePanel', () => {
   it('shows the server reason when the fetch fails', () => {
     render(
       <ImportSourcePanel
+        workspaceId="ws-1"
         imp={imp({
           setup: PICKED,
           problem: null,
@@ -220,6 +232,7 @@ describe('ImportSourcePanel', () => {
   it('still shows an upload error before any source is picked', () => {
     render(
       <ImportSourcePanel
+        workspaceId="ws-1"
         imp={imp({ error: 'Upload a .joblib or .pkl file.' })}
       />,
     )
@@ -230,7 +243,12 @@ describe('ImportSourcePanel', () => {
   })
 
   it('uses the calendar picker for both ends of the range', () => {
-    render(<ImportSourcePanel imp={imp({ setup: PICKED, problem: null })} />)
+    render(
+      <ImportSourcePanel
+        workspaceId="ws-1"
+        imp={imp({ setup: PICKED, problem: null })}
+      />,
+    )
 
     expect(
       screen.getByRole('button', { name: 'Fetch window start' }),

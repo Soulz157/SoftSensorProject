@@ -4,6 +4,7 @@ import type {
   ModelInspection,
 } from '@/services/model-import'
 import type { ImportSetup } from '@/store/model-import'
+import type { PresetDocument } from '@/lib/feature-preset'
 
 /**
  * MODEL-IMPORT-005. Pure rules for the upload path's Step 1 form, kept out of
@@ -195,4 +196,41 @@ export function matchModelInputs(
     else out.caseOnly.push({ model: name, source: actual })
   }
   return out
+}
+
+export interface PresetInputs {
+  /** Raw PI tags the preset reads, in its own order, without the lab tag. */
+  featureTags: string[]
+  /** The lab tag the preset predicts. */
+  targetTag: string
+  /** Engineered features the preset defines. An uploaded model is given raw
+   *  tags only, so these are NOT computed for it. */
+  equationCount: number
+}
+
+/**
+ * MODEL-IMPORT-005. What a feature preset means for an uploaded model: the raw
+ * tags it reads and the lab tag it predicts. Every feature contributes its base
+ * tags (a raw-tag feature is its own tag; an equation reads several), deduped in
+ * the preset's order, so a model trained on the preset's raw tags gets them in
+ * the order the preset lists them.
+ */
+export function presetInputs(doc: PresetDocument): PresetInputs {
+  const seen = new Set<string>()
+  const featureTags: string[] = []
+  const add = (tag: string) => {
+    if (!tag || tag === doc.target_y || seen.has(tag)) return
+    seen.add(tag)
+    featureTags.push(tag)
+  }
+  for (const feature of doc.features) {
+    for (const tag of feature.required_base_tags) add(tag)
+  }
+  // Any base tag only listed in the union (older documents) still counts.
+  for (const tag of doc.required_base_tags) add(tag)
+  return {
+    featureTags,
+    targetTag: doc.target_y,
+    equationCount: doc.features.filter(f => f.type === 'equation').length,
+  }
 }

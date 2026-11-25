@@ -19,6 +19,7 @@ import { useDataSources } from '@/hooks/use-data-sources'
 import { useImportTagSearch } from '@/hooks/model/use-import-tag-search'
 import { useImportInspection } from '@/hooks/model/use-import-inspection'
 import { ImportInputsSection } from './import-inputs-section'
+import { ImportPresetPicker } from './import-preset-picker'
 import type { UseModelImportResult } from '@/hooks/model/use-model-import'
 import {
   formatBytes,
@@ -31,6 +32,8 @@ import { cn } from '@/lib/utils'
 
 interface Props {
   imp: UseModelImportResult
+  /** For the workspace's feature presets. */
+  workspaceId: string
 }
 
 /** One card's heading: icon, title, and what the card is for. Same shape as
@@ -94,7 +97,7 @@ function RoleToggle({
  * both places. Only PI sources are listed — the ones the tag search can browse.
  * The file is stored as bytes and is not opened until the check in Step 3.
  */
-export function ImportSourcePanel({ imp }: Props) {
+export function ImportSourcePanel({ imp, workspaceId }: Props) {
   const { setup, file, busy, error, problem, datasetReady } = imp
   const { sources, loading: sourcesLoading } = useDataSources()
   const piSources = sources.filter(s => s.type === 'aveva')
@@ -219,11 +222,14 @@ export function ImportSourcePanel({ imp }: Props) {
         <>
           {/* ── Tags ───────────────────────────────────────────────────── */}
           <div className={CARD}>
-            <CardHeading
-              icon={Tags}
-              title="Tags"
-              hint="Mark each model input, and the lab tag it predicts"
-            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardHeading
+                icon={Tags}
+                title="Tags"
+                hint="Mark each model input, and the lab tag it predicts"
+              />
+              <ImportPresetPicker workspaceId={workspaceId} imp={imp} />
+            </div>
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <div className="grid gap-1.5">
                 <Label htmlFor="import-tag-search" className="text-xs">

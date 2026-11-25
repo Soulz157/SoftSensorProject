@@ -882,7 +882,9 @@ function SdtaCard({
   )
 }
 
-function PresetSource({
+/** The workbook drop zone and the current file. Shared with the Create Model
+ *  upload path's preset picker (MODEL-IMPORT-005), so both look the same. */
+export function PresetSource({
   currentImport,
   importing,
   dragging,

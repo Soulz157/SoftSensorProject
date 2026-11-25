@@ -147,7 +147,7 @@ export function Phase1Details({
       <ModelMetadataSection {...props} disabled={false} />
 
       {uploading ? (
-        <ImportSourcePanel imp={imp} />
+        <ImportSourcePanel imp={imp} workspaceId={props.workspaceId} />
       ) : (
         <DatasetPicker
           workspaceId={props.workspaceId}
