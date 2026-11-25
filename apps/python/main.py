@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from config import settings
 from intergrations.pi_http import install_pi_timeouts
-from routers import csv_source, data_source, preprocess, presets
+from routers import csv_source, data_source, model_import, preprocess, presets
 
 
 DESCRIPTION = """
@@ -123,6 +123,7 @@ def create_app() -> FastAPI:
 
     app.include_router(data_source)
     app.include_router(csv_source)
+    app.include_router(model_import)
     app.include_router(preprocess)
     app.include_router(presets)
 

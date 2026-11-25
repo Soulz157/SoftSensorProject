@@ -62,6 +62,50 @@ export async function presignArtifact(input: {
   return PresignArtifactSchema.parse(res);
 }
 
+const PresignModelImportSchema = z.object({
+  data_url: z.string().url(),
+  /** sha256, hex, re-hashed by the connector from the stored bytes. */
+  checksum: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
+/**
+ * MODEL-IMPORT-004. A short-lived read URL for ONE uploaded model, for the
+ * sandbox container that loads it. Only the prefix is sent; the connector
+ * derives the key and refuses anything that is not an import prefix.
+ */
+export async function presignModelImport(input: {
+  key_prefix: string;
+}): Promise<z.infer<typeof PresignModelImportSchema>> {
+  const res = await postToPython<unknown>(
+    '/v1/model-imports/presign',
+    input,
+    PYTHON_TIMEOUT.metadata,
+  );
+  return PresignModelImportSchema.parse(res);
+}
+
+const IdentityFeatureSpecSchema = z.object({
+  feature_spec_key: z.string().min(1),
+  feature_hash: z.string().min(1),
+});
+
+/**
+ * MODEL-IMPORT-002. Writes the empty-recipe `feature_spec.json` beside a RAW
+ * artifact (no features, nothing scaled). The spec's content is decided by the
+ * connector, never by the caller — only the artifact key and the target go up.
+ */
+export async function writeIdentityFeatureSpec(input: {
+  source_key: string;
+  target_y: string;
+}): Promise<z.infer<typeof IdentityFeatureSpecSchema>> {
+  const res = await postToPython<unknown>(
+    '/v1/preprocess/artifacts/identity-spec',
+    input,
+    PYTHON_TIMEOUT.metadata,
+  );
+  return IdentityFeatureSpecSchema.parse(res);
+}
+
 /**
  * The CSV EXPORT artifact through the same `/artifacts/presign` endpoint.
  * `row_count` is `null` for it — `export.csv` is not a parquet frame, so the

@@ -198,6 +198,15 @@ def _scaled_feature_stats(
     uncovered tag must not fail the whole window), so a bug in this
     partition itself raises loudly rather than silently re-fitting.
     """
+    # MODEL-IMPORT-004. An imported model's artifact is raw and nothing scaled
+    # it, so its live window is summarised in raw units — the same units its
+    # `column_stats.json` baseline was built in. (Without this the function
+    # found no scalingParams, covered nothing, and returned None: live drift
+    # was silently blind for every imported model.)
+    if spec.get("rawInput"):
+        raw_covered = [c for c in feature_columns if c in frame.columns]
+        return {c: _column_aggregate(frame[c]) for c in raw_covered} or None
+
     scalers = {entry["tag"]: entry["method"] for entry in (spec.get("scaling") or [])}
     fitted_params = spec.get("scalingParams") or {}
 

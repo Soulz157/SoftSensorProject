@@ -46,13 +46,17 @@ from .psi import (
 from .rounding import _js_round, _median_sorted, _round_to
 from .scaling import (
     DEFAULT_SCALER,
+    RAW_INPUT_ALGORITHMS,
     FeatureError,
     NotInvertibleError,
     _scale_column,
     _welford_population_std,
+    assert_model_input_coverage,
     assert_scaling_coverage,
     infer_scaler_method,
     inverse_scale_column,
+    takes_raw_input,
+    to_model_input,
     to_model_ready,
 )
 
@@ -78,7 +82,11 @@ __all__ = [
     "FeatureError",
     "_scale_column",
     "_welford_population_std",
+    "assert_model_input_coverage",
     "assert_scaling_coverage",
+    "RAW_INPUT_ALGORITHMS",
+    "takes_raw_input",
+    "to_model_input",
     "to_model_ready",
     "DEFAULT_PSI_BIN_COUNT",
     "MIN_PSI_BINS",

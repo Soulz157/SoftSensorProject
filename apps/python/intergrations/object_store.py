@@ -47,6 +47,7 @@ import io
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 import uuid
@@ -1378,6 +1379,54 @@ def draft_runs_prefix(draft_id: str) -> str:
     return f"{DRAFT_ROOT}{draft_id}/runs/"
 
 
+#: MODEL-IMPORT-003. An uploaded model is always stored under this name,
+#: whatever extension the user's file had, so no user-supplied text ever
+#: reaches an object key. Mirrored in apps/backend/src/lib/artifact-keys.ts.
+MODEL_IMPORT_FILENAME = "model.joblib"
+
+_IMPORT_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def model_import_prefix(draft_id: str, import_id: str) -> str:
+    """`drafts/{draftId}/imports/{importId}/` — one uploaded model file.
+
+    A third shape under `drafts/`, beside `drafts/{id}/runs/` (a ModelDraft's
+    training runs) and `drafts/{id}/artifacts/` (a DatasetDraft's artifacts);
+    `is_draft_run_key` and `is_committed_artifact_key` both refuse it.
+    """
+    return f"{DRAFT_ROOT}{draft_id}/imports/{import_id}/"
+
+
+def model_import_key(prefix: str) -> str:
+    return f"{prefix}{MODEL_IMPORT_FILENAME}"
+
+
+def is_model_import_prefix(prefix: str) -> bool:
+    """Whether `prefix` is exactly `drafts/{draftId}/imports/{importId}/`.
+
+    The one guard between a caller-supplied prefix and a write or delete, so it
+    is strict: fixed shape, the trailing slash, and ids drawn from a plain
+    alphabet (no `.`, `..`, empty or nested segments).
+    """
+    if not prefix.startswith(DRAFT_ROOT) or not prefix.endswith("/"):
+        return False
+    parts = prefix[len(DRAFT_ROOT):-1].split("/")
+    return (
+        len(parts) == 3
+        and parts[1] == "imports"
+        and bool(_IMPORT_SEGMENT.match(parts[0]))
+        and bool(_IMPORT_SEGMENT.match(parts[2]))
+    )
+
+
+def is_model_import_key(key: str) -> bool:
+    """Whether `key` is exactly an uploaded model's object:
+    `drafts/{draftId}/imports/{importId}/model.joblib`."""
+    if not key.endswith("/" + MODEL_IMPORT_FILENAME):
+        return False
+    return is_model_import_prefix(key[: -len(MODEL_IMPORT_FILENAME)])
+
+
 def is_committed_artifact_key(key: str) -> bool:
     """Whether `key` is a committed artifact's data object.
 
@@ -1650,9 +1699,13 @@ def class_for_key(key: str) -> str:
     if key.startswith(CSV_SOURCE_ROOT):
         return RETENTION_REFERENCED
     if key.startswith(DRAFT_ROOT):
+        # MODEL-IMPORT-003. An uploaded model file is referenced by its
+        # `ModelImport` row and is the user's only copy until Save, so it is
+        # the same kind of thing as a run output, not a reclaimable draft
+        # artifact.
         return (
             RETENTION_REFERENCED
-            if is_draft_run_key(key)
+            if is_draft_run_key(key) or is_model_import_key(key)
             else RETENTION_SWEEPABLE
         )
     # PREDICTION_ROOT and PRESET_ROOT both fall through to the default below,

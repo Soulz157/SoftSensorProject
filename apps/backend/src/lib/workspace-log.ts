@@ -85,6 +85,9 @@ export const ACTION_CATEGORY: Record<PrismaEnums.WorkspaceAction, LogCategory> =
     ALERT_SHELVED: 'ALERTS',
     ALERT_UNSHELVED: 'ALERTS',
     ALERT_NOTE_ADDED: 'ALERTS',
+    MODEL_IMPORT_UPLOADED: 'MODELS',
+    MODEL_IMPORT_APPROVED: 'MODELS',
+    MODEL_IMPORT_REVOKED: 'MODELS',
   };
 
 export type LogAction = PrismaEnums.WorkspaceAction;
@@ -275,6 +278,12 @@ export function workspaceLogSentence(
       return `${actor} brought back alerts for ${q(d.subject, 'a model')}`;
     case 'ALERT_NOTE_ADDED':
       return `${actor} added a note on ${q(d.subject, 'a model')}`;
+    case 'MODEL_IMPORT_UPLOADED':
+      return `${actor} uploaded the model file ${q(d.subject, 'a model file')}`;
+    case 'MODEL_IMPORT_APPROVED':
+      return `${actor} approved the model file ${q(d.subject, 'a model file')} to run`;
+    case 'MODEL_IMPORT_REVOKED':
+      return `${actor} withdrew the approval of the model file ${q(d.subject, 'a model file')}`;
     case 'CHANNEL_CREATED':
       return `${actor} added the notification channel ${q(d.subject, 'a channel')}`;
     case 'CHANNEL_UPDATED':

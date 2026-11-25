@@ -4,6 +4,11 @@ import { useModels } from '@/hooks/workspace/use-models'
 import { useWorkspaceModelLimit } from '@/hooks/workspace/use-workspace-model-limit'
 import type { SavedDataset } from '@/store/datasets'
 import {
+  mpImportFileAtom,
+  mpPathAtom,
+  resetModelImportAtom,
+} from '@/store/model-import'
+import {
   MP_TOTAL_STEPS,
   mpAcceptanceCriteriaAtom,
   mpCurrentStepAtom,
@@ -143,6 +148,10 @@ export function useModelPipelineNav(): UsePipelineNavResult {
   const [criticalSd, setCriticalSdAtom] = useAtom(mpRetrainCriticalSdAtom)
   const [driftMonitor, setDriftMonitorAtom] = useAtom(mpDriftMonitorAtom)
   const trainState = useAtomValue(mpTrainStateAtom)
+  // MODEL-IMPORT-005. On the upload path Step 1 also needs the model file.
+  const path = useAtomValue(mpPathAtom)
+  const importFile = useAtomValue(mpImportFileAtom)
+  const resetModelImport = useSetAtom(resetModelImportAtom)
   const setTrainState = useSetAtom(mpTrainStateAtom)
   const setCreatedModelId = useSetAtom(mpCreatedModelIdAtom)
   const setSelectedMetrics = useSetAtom(mpSelectedMetricsAtom)
@@ -164,7 +173,8 @@ export function useModelPipelineNav(): UsePipelineNavResult {
             equipmentId !== '' &&
             !nameConflict &&
             modelLimitNote === null &&
-            selectedDataset !== null
+            selectedDataset !== null &&
+            (path !== 'upload' || importFile !== null)
           )
         case 2:
           // Dataset Review configures nothing of its own — it only requires
@@ -201,6 +211,8 @@ export function useModelPipelineNav(): UsePipelineNavResult {
       modelLimitNote,
       selectedDataset,
       trainState,
+      path,
+      importFile,
     ],
   )
 
@@ -304,6 +316,7 @@ export function useModelPipelineNav(): UsePipelineNavResult {
     // (use-create-model.ts), so a draft keyed to the OLD workspace must
     // not survive; the next meaningful edit creates a fresh one.
     setServerDraftId(null)
+    resetModelImport()
     // Added rows now always train (2026-10-14) — a workspace change must not
     // carry one model's rows into the next.
     setExtraVariants({})
@@ -331,6 +344,7 @@ export function useModelPipelineNav(): UsePipelineNavResult {
     setCurrentStep,
     setServerDraftId,
     setExtraVariants,
+    resetModelImport,
   ])
 
   return {

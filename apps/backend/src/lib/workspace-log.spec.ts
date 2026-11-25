@@ -220,3 +220,28 @@ describe('workspaceSettingChanges', () => {
     expect(c?.to?.endsWith('…')).toBe(true);
   });
 });
+
+// MODEL-IMPORT-004. The trail of who let an uploaded model file run.
+describe('uploaded model files', () => {
+  it('reads who uploaded, approved and withdrew approval of which file', () => {
+    expect(
+      S('MODEL_IMPORT_UPLOADED', 'Ada', { subject: 'boiler.joblib' }),
+    ).toBe('Ada uploaded the model file “boiler.joblib”');
+    expect(
+      S('MODEL_IMPORT_APPROVED', 'Root', { subject: 'boiler.joblib' }),
+    ).toBe('Root approved the model file “boiler.joblib” to run');
+    expect(
+      S('MODEL_IMPORT_REVOKED', 'Root', { subject: 'boiler.joblib' }),
+    ).toBe('Root withdrew the approval of the model file “boiler.joblib”');
+  });
+
+  it('files all three under Models', () => {
+    for (const action of [
+      'MODEL_IMPORT_UPLOADED',
+      'MODEL_IMPORT_APPROVED',
+      'MODEL_IMPORT_REVOKED',
+    ] as const) {
+      expect(ACTION_CATEGORY[action]).toBe('MODELS');
+    }
+  });
+});

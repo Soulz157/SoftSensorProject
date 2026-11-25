@@ -1,0 +1,123 @@
+import { fetchClient } from '@/lib/fetcher'
+
+/**
+ * MODEL-IMPORT-005. Client for bringing an externally trained scikit-learn model
+ * (.joblib / .pkl) into the Create Model flow. Every route belongs to a
+ * ModelDraft and creates NO Model row — Save Model stays the only place that
+ * does (CLAUDE.md §8).
+ *
+ * The file is sent as bytes and never opened by the API; it is loaded only in
+ * the sandboxed trainer container when the check runs.
+ */
+
+interface ApiResponse<T> {
+  data: T
+  statusCode: number
+  message: string
+  type: string
+}
+
+export type ModelImportStatus = 'UPLOADED' | 'VALIDATING' | 'VALID' | 'INVALID'
+
+export interface ModelImportInfo {
+  id: string
+  fileName: string
+  sizeBytes: number
+  checksum: string
+  status: ModelImportStatus
+  /** What the sandbox check found; null until it has run. */
+  validation: unknown
+  /** When an administrator approved the file; null until then. An uploaded
+   *  model cannot be deployed before this is set. */
+  approvedAt: string | null
+  /** What the isolated container read from the file right after upload: the
+   *  input names and count the model expects. A hint for Step 1 only — the
+   *  Step 3 check stays the authority. Absent from an older server. */
+  inspection?: ModelInspection | null
+  createdAt: string
+}
+
+export type InspectionStatus = 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED'
+
+export interface ModelInspection {
+  status: InspectionStatus
+  /** Column names the model was fitted on, in its order; null when it was
+   *  fitted on a plain array and recorded none. */
+  inputNames: string[] | null
+  /** How many inputs the model expects; null when it records no count. */
+  inputCount: number | null
+  /** Why the file could not be read (FAILED only), written for the user. */
+  error: string | null
+}
+
+export interface ImportDatasetInput {
+  sourceId: string
+  /** Model inputs, in the order the user listed them. */
+  featureTags: string[]
+  /** The lab measurement the model predicts. */
+  targetTag: string
+  startTime: string
+  endTime: string
+}
+
+export interface ImportDatasetResult {
+  datasetId: string
+  datasetName: string
+  versionId: string
+  finalArtifactId: string
+  rowCount: number
+  columnCount: number
+  missingPct: number
+  featureTags: string[]
+  targetTag: string
+}
+
+export interface StartImportRunResult {
+  runId: string
+  importId: string
+}
+
+/** Extensions the server accepts; checked here only to fail before uploading. */
+export const MODEL_FILE_EXTENSIONS = ['.joblib', '.pkl', '.pickle'] as const
+
+export function hasModelFileExtension(fileName: string): boolean {
+  const lower = fileName.toLowerCase()
+  return MODEL_FILE_EXTENSIONS.some(ext => lower.endsWith(ext))
+}
+
+const one = (draftId: string) =>
+  `/api/v1/authorized/model-drafts/${encodeURIComponent(draftId)}/import`
+
+export const modelImportService = {
+  createDataset: (
+    draftId: string,
+    body: ImportDatasetInput,
+  ): Promise<ApiResponse<ImportDatasetResult>> =>
+    fetchClient(`${one(draftId)}/dataset`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  upload: (
+    draftId: string,
+    file: File,
+  ): Promise<ApiResponse<ModelImportInfo>> => {
+    const form = new FormData()
+    form.append('file', file)
+    return fetchClient(`${one(draftId)}/model`, { method: 'POST', body: form })
+  },
+
+  get: (draftId: string): Promise<ApiResponse<ModelImportInfo | null>> =>
+    fetchClient(one(draftId), { method: 'GET' }),
+
+  /** `trainTestSplit` is a FRACTION (0.5–0.95): the share of the picked time
+   *  range skipped before the evaluation window starts. */
+  startRun: (
+    draftId: string,
+    body: { trainTestSplit?: number } = {},
+  ): Promise<ApiResponse<StartImportRunResult>> =>
+    fetchClient(`${one(draftId)}/run`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+}

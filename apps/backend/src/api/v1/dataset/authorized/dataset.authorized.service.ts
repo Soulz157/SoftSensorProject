@@ -1,4 +1,5 @@
 import { logEntry } from '@/lib/workspace-log';
+import { isImportDatasetConfig } from '@/lib/model-import';
 import { Injectable } from '@nestjs/common';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
@@ -221,7 +222,11 @@ export class DatasetAuthorizedService {
       statusCode: 200,
       message: 'Datasets fetched successfully',
       type: 'SUCCESS' as const,
-      data: items.map((item) => this.mapToResponse(item, user.id)),
+      data: items
+        // MODEL-IMPORT-005. A dataset built for an uploaded model belongs to its
+        // draft, not to the workspace's library.
+        .filter((item) => !isImportDatasetConfig(item.pipelineConfig))
+        .map((item) => this.mapToResponse(item, user.id)),
     };
   }
 

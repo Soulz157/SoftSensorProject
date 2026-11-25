@@ -1,4 +1,5 @@
 import { logEntry } from '@/lib/workspace-log';
+import { assertImportedModelApproved } from '@/lib/model-import-approval';
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
@@ -184,6 +185,8 @@ export class ModelVersionAuthorizedService {
       id: string;
       version: number;
       stage: 'STAGING' | 'PRODUCTION' | 'ARCHIVED';
+      algorithm: string;
+      hyperparameters: unknown;
       modelObjectKey: string;
       modelChecksum: string | null;
       metrics: unknown;
@@ -215,6 +218,14 @@ export class ModelVersionAuthorizedService {
         type: 'ERROR',
       });
     }
+
+    // MODEL-IMPORT-005. An uploaded model cannot become PRODUCTION before an
+    // administrator has approved its file. Serving would refuse it anyway
+    // (the descriptor is gated), but a PRODUCTION version that cannot serve is
+    // an outage the first request finds; refuse here, where the cause is
+    // visible. Rollback funnels through this method too, so a revoked file is
+    // not brought back by rolling back to it. Other algorithms pass untouched.
+    await assertImportedModelApproved(this.prisma, version, modelId);
 
     // T05. Verified BEFORE flipping the stage — a promote that succeeds
     // against a missing or altered object turns a deploy into an outage

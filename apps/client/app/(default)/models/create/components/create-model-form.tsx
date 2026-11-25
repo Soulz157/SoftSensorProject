@@ -8,7 +8,12 @@ import { useModelWizardMode } from '@/hooks/model/use-model-wizard-mode'
 import { WizardStepIndicator } from './wizard-step-indicator'
 import { Phase1Details } from './pipeline/phase-1-details'
 import { Phase2DatasetReview } from './pipeline/phase-2-dataset-review'
+import { Phase2ImportReview } from './pipeline/phase-2-import-review'
 import { Phase3TrainingConfig } from './pipeline/phase-3-training-config'
+import { Phase3ImportCheck } from './pipeline/phase-3-import-check'
+import { useAtomValue } from 'jotai'
+import { mpPathAtom } from '@/store/model-import'
+import { EmptyPanel } from './pipeline/model-selection/empty-panel'
 import { Phase5Evaluation } from './pipeline/phase-5-evaluation'
 import { Phase6Deploy } from './pipeline/phase-6-deploy'
 import { Phase4ModelSelection } from './pipeline/phase-4-model-selection'
@@ -46,6 +51,9 @@ export function CreateModelForm() {
   const nav = useModelPipelineNav()
   const { mode, modelName } = useModelWizardMode()
   const isEdit = mode === 'edit'
+  // MODEL-IMPORT-005. An uploaded model has nothing to configure or compare:
+  // Steps 3 and 4 swap their content, the six steps and the gates stay.
+  const uploading = useAtomValue(mpPathAtom) === 'upload' && !isEdit
 
   // Deploy (6) is terminal with its own Save & Finish action.
   const hideFooterNext = nav.currentStep === 6
@@ -79,13 +87,28 @@ export function CreateModelForm() {
       )
       break
     case 2:
-      body = <Phase2DatasetReview nav={nav} />
+      body = uploading ? (
+        <Phase2ImportReview nav={nav} />
+      ) : (
+        <Phase2DatasetReview nav={nav} />
+      )
       break
     case 3:
-      body = <Phase3TrainingConfig nav={nav} />
+      body = uploading ? (
+        <Phase3ImportCheck />
+      ) : (
+        <Phase3TrainingConfig nav={nav} />
+      )
       break
     case 4:
-      body = <Phase4ModelSelection nav={nav} />
+      body = uploading ? (
+        <EmptyPanel>
+          An uploaded model is a single candidate, so there is nothing to
+          choose. Continue to see how it scores.
+        </EmptyPanel>
+      ) : (
+        <Phase4ModelSelection nav={nav} />
+      )
       break
     case 5:
       body = <Phase5Evaluation nav={nav} />

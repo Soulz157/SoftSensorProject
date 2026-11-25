@@ -79,6 +79,13 @@ class RunContext:
         return self.mode == "infer"
 
     @property
+    def is_inspect_mode(self) -> bool:
+        # MODEL-IMPORT-005. RUN_ID is a ModelImport id: read an uploaded model
+        # file and report which inputs it expects. Loads the file, so it runs in
+        # the same sandbox as every other mode, and it never trains or scores.
+        return self.mode == "inspect"
+
+    @property
     def api(self) -> str:
         # MODEL-SERVE-003/006. RUN_ID holds a PredictionJob id in batch
         # mode and an InferenceWindow id in infer mode — the env var name
@@ -91,6 +98,8 @@ class RunContext:
             return f"{self.api_base}/api/v1/authorized/prediction-jobs/{self.run_id}"
         if self.is_infer_mode:
             return f"{self.api_base}/api/v1/authorized/inference-windows/{self.run_id}"
+        if self.is_inspect_mode:
+            return f"{self.api_base}/api/v1/authorized/model-imports/{self.run_id}"
         return f"{self.api_base}/api/v1/authorized/model/runs/{self.run_id}"
 
     @classmethod

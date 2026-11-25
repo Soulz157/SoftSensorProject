@@ -47,6 +47,16 @@ const MODEL_POPULATION_LABEL: Record<PredictionPopulation, string> = {
   'cv-oof': 'cross-validation folds',
 };
 
+/**
+ * What a run is launched from. `CreateTrainingRunDto` with `algorithm` widened
+ * from the public enum to any string, so the import route can launch an
+ * `imported` run through the same path — while the public draft-run route,
+ * which validates against `TrainingAlgorithmEnum`, still cannot (MODEL-IMPORT-004).
+ */
+export type LaunchRunRequest = Omit<CreateTrainingRunDto, 'algorithm'> & {
+  algorithm: string;
+};
+
 /** Anything longer than this and the token, not the run, is the risk. */
 const RUN_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 /** A chronological split needs enough labelled rows on BOTH sides to mean
@@ -100,7 +110,7 @@ export class ModelRunLaunchAuthorizedService {
    * draft can be stale at the instant Start Training is clicked. The body
    * is what the run row records and what makes the run reproducible.
    */
-  private async buildRunData(dto: CreateTrainingRunDto) {
+  private async buildRunData(dto: LaunchRunRequest) {
     const artifact = await this.prisma.datasetArtifact.findUnique({
       where: { id: dto.goldArtifactId },
     });
@@ -468,7 +478,7 @@ export class ModelRunLaunchAuthorizedService {
    */
   async launchDraftRun(
     draftId: string,
-    dto: CreateTrainingRunDto,
+    dto: LaunchRunRequest,
     candidateJobId?: string,
   ) {
     const draft = await this.prisma.modelDraft.findUnique({

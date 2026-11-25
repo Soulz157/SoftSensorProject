@@ -156,6 +156,8 @@ export class ModelEvaluationAuthorizedService {
     )) {
       const res = await predictRows({
         modelId,
+        // MODEL-IMPORT-004. An uploaded model goes only to the isolated instance.
+        algorithm: d.algorithm,
         rows: part.rows.map((r) => featureRow(r, featureColumns)),
         ...(sequenceLength && {
           timestamps: part.rows.map((r) => r.timestamp),

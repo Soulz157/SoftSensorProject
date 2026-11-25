@@ -16,11 +16,15 @@ from __future__ import annotations
 
 import sys
 
+#: Every MODE the backend may spawn this image with.
+KNOWN_MODES = frozenset({"train", "score", "batch", "infer", "inspect"})
+
 from api import RunApi
 from config import RunContext
 from pipelines import run_training
 from pipelines.batch import run_batch_scoring
 from pipelines.infer import run_inference
+from pipelines.inspection import run_inspection
 from pipelines.score import run_scoring
 
 
@@ -32,6 +36,17 @@ def main(context: RunContext, api: RunApi) -> int:
     second construction site here would be a second chance for the two to
     disagree about which mode this container is in.
     """
+    # MODEL-IMPORT-005. An unknown mode is refused, never trained: the backend
+    # spawning a newer mode on an older image would otherwise run a TRAINING job
+    # against an id that is not a training run, and the row would hang until its
+    # token expired. Refusing reports it terminal straight away.
+    if context.mode not in KNOWN_MODES:
+        raise ValueError(
+            f"This trainer image does not know the mode {context.mode!r}. "
+            "Rebuild and re-pin the image."
+        )
+    if context.is_inspect_mode:
+        return run_inspection(context, api)
     if context.is_score_mode:
         return run_scoring(context, api)
     if context.is_batch_mode:

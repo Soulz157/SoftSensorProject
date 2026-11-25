@@ -2051,6 +2051,44 @@ def presign_artifact(store: ObjectStore, body) -> dict:
     }
 
 
+def write_identity_feature_spec(store: ObjectStore, body) -> dict:
+    """MODEL-IMPORT-002. Write the "nothing was done to this frame" spec beside
+    a RAW artifact, so it can be scored like any other.
+
+    An imported model is scored on raw values (`softsensor_scaling.
+    takes_raw_input`), but the training/scoring plumbing keys on a feature spec
+    existing at all (`model-run-score` refuses a run without one). An honest
+    spec says exactly what happened to these bytes: no features, no scaling, the
+    target not scaled — which `build_feature_spec` already produces for an empty
+    recipe, so nothing here is special-cased.
+
+    A sidecar, never the data: the artifact's bytes and checksum are untouched.
+    Overwrites like every other sidecar, so a retried call converges.
+    """
+    if not is_committed_artifact_key(body.source_key):
+        raise ValueError(
+            f"'{body.source_key}' is not a committed artifact data key."
+        )
+    # MODEL-IMPORT-004. The input-drift reference. A trained model freezes PSI
+    # edges over its train split's Good RAW values before scaling; an imported
+    # model's inputs ARE raw, so the same call over this window's raw values is
+    # in exactly the units a live `/predict` payload carries. The target is left
+    # out: its drift is graded separately (`_target_aggregates`), never as an
+    # input.
+    frame = store.get_frame(body.source_key)
+    inputs = [tag for tag in tag_columns(frame) if tag != body.target_y]
+    psi_ref_edges = compute_psi_ref_edges(frame, inputs)
+    spec = build_feature_spec(
+        [], None, {}, target_y=body.target_y, psi_ref_edges=psi_ref_edges
+    )
+    # Not part of `featureHash`. Says "no platform transform was applied or may
+    # be", so live aggregates are taken in raw units (inference_window_service).
+    spec["rawInput"] = True
+    key = sidecar_key(body.source_key, FEATURE_SPEC_FILENAME)
+    store.put_json(key, spec)
+    return {"feature_spec_key": key, "feature_hash": spec["featureHash"]}
+
+
 def presign_model_run_upload(store: ObjectStore, body) -> dict:
     unknown = sorted(set(body.filenames) - _ALLOWED_RUN_UPLOADS)
     if unknown:

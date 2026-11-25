@@ -419,6 +419,47 @@ export function draftRunKey(
 }
 
 /**
+ * MODEL-IMPORT-003. An uploaded model is always stored under this name,
+ * whatever extension the user's file had, so no user-supplied text ever
+ * reaches an object key. Mirrors object_store.py — change both together.
+ */
+export const MODEL_IMPORT_FILENAME = 'model.joblib';
+
+const IMPORT_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/** `drafts/{draftId}/imports/{importId}/` — a third shape under `drafts/`,
+ *  beside `runs/` (training runs) and `artifacts/` (dataset drafts). */
+export function modelImportPrefix(draftId: string, importId: string): string {
+  return `${DRAFT_ROOT}${draftId}/imports/${importId}/`;
+}
+
+export function modelImportKey(prefix: string): string {
+  return `${prefix}${MODEL_IMPORT_FILENAME}`;
+}
+
+/** Exactly `drafts/{draftId}/imports/{importId}/` — fixed shape, trailing
+ *  slash, ids from a plain alphabet. The TS twin of `is_model_import_prefix`. */
+export function isModelImportPrefix(prefix: string): boolean {
+  if (!prefix.startsWith(DRAFT_ROOT) || !prefix.endsWith('/')) return false;
+  const parts = prefix.slice(DRAFT_ROOT.length, -1).split('/');
+  return (
+    parts.length === 3 &&
+    parts[1] === 'imports' &&
+    IMPORT_SEGMENT.test(parts[0]) &&
+    IMPORT_SEGMENT.test(parts[2])
+  );
+}
+
+/** Exactly an uploaded model's object. The TS twin of `is_model_import_key`. */
+export function isModelImportKey(key: string): boolean {
+  const suffix = `/${MODEL_IMPORT_FILENAME}`;
+  if (!key.endsWith(suffix)) return false;
+  return isModelImportPrefix(
+    key.slice(0, key.length - MODEL_IMPORT_FILENAME.length),
+  );
+}
+
+/**
  * MODEL-SERVE-003. Where a PredictionJob's output lands. Deliberately NOT
  * under MODEL_ROOT — that root names TRAINING-run outputs, and a batch
  * score is a different lifecycle keyed to its own PredictionJob, never a
@@ -570,7 +611,11 @@ export function classForKey(key: string): RetentionClass {
   // would invite a lifecycle rule to reclaim a file a live source points at.
   if (key.startsWith(CSV_SOURCE_ROOT)) return RETENTION_REFERENCED;
   if (key.startsWith(DRAFT_ROOT)) {
-    return isDraftRunKey(key) ? RETENTION_REFERENCED : RETENTION_SWEEPABLE;
+    // MODEL-IMPORT-003. An uploaded model is referenced by its ModelImport
+    // row and is the user's only copy until Save, like a run output.
+    return isDraftRunKey(key) || isModelImportKey(key)
+      ? RETENTION_REFERENCED
+      : RETENTION_SWEEPABLE;
   }
   return RETENTION_SWEEPABLE;
 }

@@ -20,6 +20,7 @@ import { DatasetModule } from './api/v1/dataset/dataset.module';
 import { DatasetVersionModule } from './api/v1/dataset-version/dataset-version.module';
 import { DatasetDraftModule } from './api/v1/dataset-draft/dataset-draft.module';
 import { ModelDraftModule } from './api/v1/model-draft/model-draft.module';
+import { ModelImportModule } from './api/v1/model-import/model-import.module';
 import { FeaturePresetModule } from './api/v1/feature-preset/feature.preset.module';
 import { ArtifactCleanupModule } from './api/v1/artifact-cleanup/artifact-cleanup.module';
 import { ModelDraftCleanupModule } from './api/v1/model-draft-cleanup/model-draft-cleanup.module';
@@ -73,6 +74,7 @@ import { UserNotificationModule } from './api/v1/user-notification/user-notifica
     DatasetVersionModule,
     DatasetDraftModule,
     ModelDraftModule,
+    ModelImportModule,
     FeaturePresetModule,
     ArtifactCleanupModule,
     ModelDraftCleanupModule,

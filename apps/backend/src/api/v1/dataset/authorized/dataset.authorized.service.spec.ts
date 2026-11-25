@@ -106,6 +106,44 @@ describe('DatasetAuthorizedService — workspace-wide read access', () => {
     });
   });
 
+  it('list leaves out datasets built for an uploaded model, and keeps every other', async () => {
+    const row = (id: string, pipelineConfig: unknown) => ({
+      id,
+      name: id,
+      description: null,
+      workspaceId: 'ws-1',
+      sourceIds: [],
+      tags: [],
+      pipelineConfig,
+      fileUrl: null,
+      rowCount: 1,
+      missingPct: 0,
+      currentVersionId: null,
+      currentArtifactId: null,
+      currentArtifact: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      createdById: 'user-1',
+      artifacts: [],
+      createdBy: { firstName: 'Ada', lastName: 'Lovelace' },
+      workspace: { members: [] },
+    });
+    const findMany = jest
+      .fn()
+      .mockResolvedValue([
+        row('plain', { tags: ['a'] }),
+        row('import', { origin: 'model-import' }),
+        row('studio', { origin: 'data-studio' }),
+      ]);
+    const service = new DatasetAuthorizedService({
+      dataset: { findMany },
+    } as never);
+
+    const res = await service.listDatasetService(USER, 'ws-1');
+
+    expect(res.data.map((d) => d.id)).toEqual(['plain', 'studio']);
+  });
+
   it('ADMIN bypasses membership but still excludes deleted workspaces', async () => {
     const prisma = makePrisma();
     const service = new DatasetAuthorizedService(prisma as never);

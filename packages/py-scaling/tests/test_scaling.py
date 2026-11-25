@@ -20,10 +20,13 @@ from softsensor_scaling import (
     NotInvertibleError,
     STATUS_GOOD,
     _scale_column,
+    assert_model_input_coverage,
     assert_scaling_coverage,
     infer_scaler_method,
     inverse_scale_column,
     status_column,
+    takes_raw_input,
+    to_model_input,
     to_model_ready,
 )
 
@@ -133,3 +136,62 @@ def test_method_is_inferred_from_the_params_own_key_shape():
     assert infer_scaler_method({"median": 0.0, "iqr": 1.0}) == "robust"
     with pytest.raises(FeatureError):
         infer_scaler_method({"lo": 0.0})
+
+
+# --- MODEL-IMPORT-001: raw-input models -------------------------------------
+
+
+def test_only_the_imported_algorithm_takes_raw_input():
+    assert takes_raw_input("imported")
+    for algorithm in ("ridge", "random_forest", "lstm", "gru", "", None):
+        assert not takes_raw_input(algorithm)
+
+
+def test_to_model_input_leaves_a_trained_model_exactly_as_to_model_ready_did():
+    df = _frame([1.0, 2.0, 3.0, 4.0])
+    params = {"TAG1": {"min": 0.0, "max": 8.0}}
+    expected, expected_params = to_model_ready(
+        df, ["TAG1"], {}, fitted_params=params
+    )
+    got, got_params = to_model_input(
+        df, ["TAG1"], {}, fitted_params=params, algorithm="ridge"
+    )
+    pd.testing.assert_frame_equal(got, expected)
+    assert got_params == expected_params
+    # Not raw: the minmax scaling really happened.
+    assert got["TAG1"].tolist() == [0.125, 0.25, 0.375, 0.5]
+
+
+def test_to_model_input_passes_raw_values_untouched_for_an_imported_model():
+    # Small magnitudes: the "none" scaler would round these to 0.0.
+    df = _frame([0.0004, 0.00051, 1234.56789, float("nan")])
+    got, params = to_model_input(df, ["TAG1"], {}, algorithm="imported")
+    assert params == {}
+    assert got["TAG1"].dtype == "float64"
+    np.testing.assert_array_equal(
+        got["TAG1"].to_numpy(), df["TAG1"].to_numpy()
+    )
+    # And it did not mutate the caller's frame.
+    assert got is not df
+
+
+def test_the_none_scaler_is_not_identity_which_is_why_raw_input_is_its_own_path():
+    df = _frame([0.0004, 0.00051])
+    rounded, _ = to_model_ready(df, ["TAG1"], {"TAG1": "none"})
+    assert rounded["TAG1"].tolist() == [0.0, 0.001]
+
+
+def test_to_model_input_coerces_numeric_strings_and_none_like_to_model_ready():
+    df = pd.DataFrame({"TAG1": [1, None, 3]}, dtype=object)
+    got, _ = to_model_input(df, ["TAG1"], {}, algorithm="imported")
+    assert got["TAG1"].dtype == "float64"
+    assert np.isnan(got["TAG1"].iloc[1])
+
+
+def test_an_imported_model_needs_no_recorded_scaling_params():
+    with pytest.raises(ValueError, match="Scaling refused"):
+        assert_model_input_coverage(["TAG1"], {}, {}, algorithm="ridge")
+    # No algorithm given behaves as before: still refused.
+    with pytest.raises(ValueError, match="Scaling refused"):
+        assert_model_input_coverage(["TAG1"], {}, {})
+    assert_model_input_coverage(["TAG1"], {}, {}, algorithm="imported")

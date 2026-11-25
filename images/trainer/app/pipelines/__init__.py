@@ -56,7 +56,8 @@ from importance import extract_feature_importance, extract_permutation_importanc
 from labels import labelled_mask
 from manifest import build_run_manifest
 from models import SEQUENCE_ALGORITHMS
-from pipelines import chronological, cv_expanding, windowed
+from pipelines import chronological, cv_expanding, imported, windowed
+from pipelines.imported import IMPORTED_ALGORITHM
 from pipelines.cv_gap import cv_gap_if_requested
 from pipelines.grid_search import run_grid_search
 from pipelines.context import (
@@ -210,6 +211,11 @@ def _prepare(api: RunApi) -> PreparedRun:
 def _select_strategy(prepared: PreparedRun, api: RunApi):
     """Pick exactly one strategy, and refuse the one combination that has no
     implementation rather than silently degrading to another."""
+    # MODEL-IMPORT-004. A model somebody else trained is loaded and scored,
+    # never fitted: its own strategy, and nothing below applies to it.
+    if prepared.algorithm == IMPORTED_ALGORITHM:
+        return imported.run
+
     is_sequence = prepared.algorithm in SEQUENCE_ALGORITHMS
     is_cv = prepared.spec["splitSpec"].get("method") == "cv_expanding"
 

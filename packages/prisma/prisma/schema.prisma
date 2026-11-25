@@ -62,6 +62,9 @@ enum WorkspaceAction {
   ALERT_ACKNOWLEDGED
   ALERT_SHELVED
   ALERT_UNSHELVED
+  MODEL_IMPORT_UPLOADED
+  MODEL_IMPORT_APPROVED
+  MODEL_IMPORT_REVOKED
   ALERT_NOTE_ADDED
   // Notification channels
   CHANNEL_CREATED
@@ -147,6 +150,8 @@ model User {
   datasetArtifacts       DatasetArtifact[]
   datasetDrafts          DatasetDraft[]
   modelDrafts            ModelDraft[]
+  modelImports           ModelImport[]         @relation("ModelImportCreator")
+  approvedModelImports   ModelImport[]         @relation("ModelImportApprover")
   modelCandidateJobs     ModelCandidateJob[]
   preprocessingJobs      PreprocessingJob[]
   presetImports          FeaturePresetImport[]
@@ -961,10 +966,104 @@ model ModelDraft {
 
   trainingRuns  ModelTrainingRun[]
   candidateJobs ModelCandidateJob[]
+  /// MODEL-IMPORT-003. Externally trained model files uploaded into this draft.
+  imports       ModelImport[]
 
   @@index([workspaceId])
   @@index([createdById])
   @@index([status])
+}
+
+/// MODEL-IMPORT-003. Where an uploaded model is in its check.
+/// MODEL-IMPORT-005. Progress of reading an upload's inputs (see
+/// `ModelImport.inspectStatus`).
+enum ModelImportInspectStatus {
+  /// Waiting for a container slot.
+  PENDING
+  RUNNING
+  DONE
+  /// The file could not be read; `inspectError` says why.
+  FAILED
+}
+
+enum ModelImportStatus {
+  /// Stored as bytes, never opened. Nothing has run it.
+  UPLOADED
+  /// The sandbox container is loading and scoring it (MODEL-IMPORT-004).
+  VALIDATING
+  VALID
+  /// Refused; `validation` says why.
+  INVALID
+}
+
+/// MODEL-IMPORT-003. An externally trained scikit-learn Pipeline (.joblib /
+/// .pkl) a user brought into the Create Model flow instead of training one.
+///
+/// The file is stored as BYTES ONLY: loading a pickle runs arbitrary code, so
+/// nothing in apps/backend or apps/python ever deserialises it. It is loaded
+/// by the trainer container (MODEL-IMPORT-004) and, once deployed, by
+/// whatever serves it — apps/serving is a shared long-lived process, so where
+/// an imported model may be served is a security decision (see
+/// docs/feature_list_model_import.json, decisions.serving_loads_in_process).
+/// Hangs off the draft and creates no Model: Save Model remains the only
+/// operation that does (CLAUDE.md §8).
+model ModelImport {
+  id           String     @id @default(uuid())
+  modelDraftId String
+  modelDraft   ModelDraft @relation(fields: [modelDraftId], references: [id], onDelete: Cascade)
+
+  /// The user's own file name, for display. Never part of an object key.
+  fileName  String
+  /// `drafts/{modelDraftId}/imports/{id}/model.joblib` — always that name,
+  /// whatever extension the user's file had.
+  objectKey String
+  sizeBytes BigInt
+  /// sha256 (hex) of the stored bytes, computed by the connector as it wrote.
+  checksum  String
+
+  status     ModelImportStatus @default(UPLOADED)
+  /// Written by the sandbox validation: the model's feature names, framework
+  /// versions, or the reason it was refused. Null until it has run.
+  validation Json?
+
+  createdBy   User     @relation("ModelImportCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  /// Who allowed this file to RUN, and when. Null until a platform admin
+  /// approves it: a deployed model is loaded by the serving plane (or a live
+  /// inference container) with the platform's access, so an uploaded pickle
+  /// may not be served or scheduled until someone accountable has approved
+  /// it. Revoking clears both, and the audit trail keeps the history
+  /// (WorkspaceAction.MODEL_IMPORT_APPROVED / _REVOKED).
+  approvedAt   DateTime?
+  approvedBy   User?     @relation("ModelImportApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedById String?
+
+  /// MODEL-IMPORT-005. The file read once in the sandbox container right after
+  /// upload, to learn which inputs the model expects, so Step 1 can pick the
+  /// tags for the user. A HINT only: it never moves `status` or `validation`,
+  /// which the Step 3 check owns, and approval never reads it.
+  inspectStatus         ModelImportInspectStatus?
+  /// Column names the model was fitted on, in its order (string[]); null when it
+  /// was fitted on a plain array and recorded none.
+  inspectInputNames     Json?
+  inspectInputCount     Int?
+  /// Why the file could not be read, written for the user (FAILED only).
+  inspectError          String?
+  /// sha256 of the inspect container's token; it authenticates only its own
+  /// claim/log/complete calls for THIS row.
+  inspectTokenHash      String?
+  inspectTokenExpiresAt DateTime?
+  inspectContainerId    String?
+  inspectStartedAt      DateTime?
+  inspectedAt           DateTime?
+
+  @@index([modelDraftId])
+  @@index([createdById])
+  @@index([approvedById])
+  @@index([inspectStatus])
 }
 
 enum ModelRunStatus {

@@ -36,6 +36,24 @@ SCRATCH = Path("/tmp/serving-cache")
 UNSERVABLE_ALGORITHMS: frozenset[str] = frozenset()
 
 
+#: MODEL-IMPORT-004. Mirrors `RAW_INPUT_ALGORITHMS` in softsensor_scaling.
+IMPORTED_ALGORITHM = "imported"
+
+
+def serves_algorithm(algorithm: str | None, mode: str) -> bool:
+    """Whether a serving instance in `mode` may load a model of `algorithm`.
+
+    ONE rule, used by the load itself (which refuses) and the startup warm
+    (which skips quietly), so the two cannot disagree about what this instance
+    is for. An uploaded model's pickle executes its author's code the moment it
+    loads, so it is only ever loaded by the instance built for that — and that
+    instance, equally, loads nothing else.
+    """
+    if mode == "imported":
+        return algorithm == IMPORTED_ALGORITHM
+    return algorithm != IMPORTED_ALGORITHM
+
+
 class LoadError(RuntimeError):
     """Safe to surface to the /predict caller as a 422 — never a bare 500."""
 
@@ -133,7 +151,23 @@ class ModelLoader:
         self._lock = threading.Lock()
         SCRATCH.mkdir(parents=True, exist_ok=True)
 
+    def serves(self, algorithm: str | None) -> bool:
+        return serves_algorithm(algorithm, settings.SERVING_MODE)
+
     def get(self, model_id: str, descriptor: dict[str, Any]) -> Any:
+        # MODEL-IMPORT-004. FIRST, before the cache and before any download:
+        # this process must never load a pickle it was not built to load.
+        if not self.serves(descriptor.get("algorithm")):
+            if settings.SERVING_MODE == "imported":
+                raise LoadError(
+                    "This serving instance only serves models uploaded from "
+                    "outside the platform."
+                )
+            raise LoadError(
+                "Models uploaded from outside the platform are served by a "
+                "dedicated, isolated instance, not by this one."
+            )
+
         key = (model_id, str(descriptor["versionId"]))
         with self._lock:
             entry = self._cache.get(key)

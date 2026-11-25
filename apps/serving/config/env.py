@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -66,6 +67,18 @@ class Settings(BaseSettings):
     # /predict wait longer than this, and a hung log call must not hold a
     # BackgroundTasks worker open indefinitely.
     SERVING_LOG_TIMEOUT_SECONDS: float = 5.0
+
+    # MODEL-IMPORT-004. Which models THIS instance may load.
+    #   shared   — every model the platform trained itself (the default, and
+    #              what every deployment before this setting is).
+    #   imported — ONLY models a user uploaded. Run as a separate, locked-down
+    #              instance (own container, no secrets beyond the two above,
+    #              read-only filesystem), because loading an uploaded pickle
+    #              executes the uploader's code in this process.
+    # Each mode REFUSES the other's models before downloading a byte, so a
+    # misrouted request can never load an uploaded pickle in the shared
+    # instance, nor a trained model in the isolated one.
+    SERVING_MODE: Literal["shared", "imported"] = "shared"
 
     model_config = SettingsConfigDict(
         env_file=(_REPO_ROOT / ".env", _SERVICE_ROOT / ".env"),

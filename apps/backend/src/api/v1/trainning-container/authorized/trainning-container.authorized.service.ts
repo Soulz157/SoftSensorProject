@@ -83,8 +83,17 @@ export class TrainningContainerAuthorizedService implements OnModuleInit {
   // 1.0.28 — AZURE-BLOB-001. upload_artifacts sends `x-ms-blob-type:
   // BlockBlob`, which Azure Blob requires on a presigned PUT and MinIO ignores.
   // ADDITIVE: nothing else changes, and an older image cannot upload to Azure.
+  //
+  // 1.0.29 — MODEL-IMPORT-004/005. pipelines/imported.py scores an uploaded
+  // scikit-learn model (algorithm `imported`) instead of fitting one, and
+  // MODE=inspect (pipelines/inspection.py) reads an upload's input names right
+  // after upload. train.py now REFUSES an unknown MODE instead of training, so
+  // a newer backend spawning a mode this image lacks fails fast. ADDITIVE for
+  // every trained algorithm. An older image fails an imported run and an
+  // inspection, so both need this one. Built locally (2026-11-25, image
+  // 34c902cd1c7f); trainer suite 163/163 inside it. Not pushed.
   private readonly imageRef =
-    process.env.TRAINING_IMAGE ?? 'scgc/soft-sensor-trainer:1.0.28';
+    process.env.TRAINING_IMAGE ?? 'scgc/soft-sensor-trainer:1.0.29';
   // private readonly network = process.env.TRAINING_NETWORK ?? 'dslake_default';
   private readonly network = 'monorepo_network';
 
@@ -289,6 +298,40 @@ export class TrainningContainerAuthorizedService implements OnModuleInit {
       reconciled += 1;
     }
 
+    // MODEL-IMPORT-005. Same existence check for an upload being read.
+    const inspectOrphans = await this.prisma.modelImport.findMany({
+      where: { inspectStatus: 'RUNNING' },
+      select: { id: true, inspectContainerId: true },
+    });
+    for (const upload of inspectOrphans) {
+      const container = upload.inspectContainerId
+        ? this.docker.getContainer(upload.inspectContainerId)
+        : null;
+      let alive = false;
+      if (container) {
+        try {
+          await container.inspect();
+          alive = true;
+        } catch {
+          alive = false;
+        }
+      }
+      if (container && alive) {
+        void this.watch(upload.id, container, 'inspect');
+      } else {
+        await this.prisma.modelImport.update({
+          where: { id: upload.id },
+          data: {
+            inspectStatus: 'FAILED',
+            inspectError: 'The server restarted while the file was being read.',
+            inspectedAt: new Date(),
+            inspectTokenExpiresAt: new Date(0),
+          },
+        });
+      }
+      reconciled += 1;
+    }
+
     if (reconciled > 0) {
       this.log.warn(
         `Reconciled ${reconciled} orphaned run/container(s) at boot.`,
@@ -371,7 +414,9 @@ export class TrainningContainerAuthorizedService implements OnModuleInit {
               ? 'batch-predict'
               : mode === 'infer'
                 ? 'scheduled-inference'
-                : 'training',
+                : mode === 'inspect'
+                  ? 'model-inspection'
+                  : 'training',
         'dslake.runId': id,
         // Read back by the admission check for its per-workspace cap.
         ...(workspaceId ? { 'dslake.workspaceId': workspaceId } : {}),
@@ -460,6 +505,18 @@ export class TrainningContainerAuthorizedService implements OnModuleInit {
       const { count } = await this.prisma.inferenceWindow.updateMany({
         where: { id, status: { in: ['PENDING', 'RUNNING'] } },
         data,
+      });
+      return count > 0;
+    }
+    if (mode === 'inspect') {
+      // MODEL-IMPORT-005. The upload's own inspect columns, never `status`.
+      const { count } = await this.prisma.modelImport.updateMany({
+        where: { id, inspectStatus: { in: ['PENDING', 'RUNNING'] } },
+        data: {
+          inspectStatus: 'RUNNING',
+          inspectContainerId: containerId,
+          inspectStartedAt: data.startedAt,
+        },
       });
       return count > 0;
     }
@@ -634,6 +691,11 @@ export class TrainningContainerAuthorizedService implements OnModuleInit {
         return;
       }
 
+      if (mode === 'inspect') {
+        await this.failUnreportedInspection(id, container, StatusCode);
+        return;
+      }
+
       const run = await this.prisma.modelTrainingRun.findUnique({
         where: { id },
         select: { status: true },
@@ -657,6 +719,45 @@ export class TrainningContainerAuthorizedService implements OnModuleInit {
     } finally {
       await this.reap(container, false);
     }
+  }
+
+  /**
+   * MODEL-IMPORT-005. An inspect container that exits without reporting (out of
+   * memory, or a pickle that calls exit) must not leave Step 1 waiting. A real
+   * report already landed always wins. The user sees a plain sentence; the log
+   * tail is the uploader's code's own output, so it is logged, not shown.
+   */
+  private async failUnreportedInspection(
+    id: string,
+    container: EngineContainer,
+    statusCode: number,
+  ) {
+    const upload = await this.prisma.modelImport.findUnique({
+      where: { id },
+      select: { inspectStatus: true },
+    });
+    if (
+      upload?.inspectStatus !== 'RUNNING' &&
+      upload?.inspectStatus !== 'PENDING'
+    ) {
+      return;
+    }
+    const tail = await this.tailLogs(container);
+    this.log.warn(
+      `inspection ${id} exited ${statusCode} without reporting. Tail: ${tail}`,
+    );
+    await this.prisma.modelImport.update({
+      where: { id },
+      data: {
+        inspectStatus: 'FAILED',
+        inspectError:
+          statusCode === 137
+            ? 'Loading the file used more memory than allowed.'
+            : 'Loading the file stopped before it finished.',
+        inspectedAt: new Date(),
+        inspectTokenExpiresAt: new Date(0),
+      },
+    });
   }
 
   private async tailLogs(container: EngineContainer): Promise<string> {

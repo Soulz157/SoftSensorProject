@@ -16,9 +16,9 @@ import numpy as np
 import pandas as pd
 from softsensor_scaling.windows import build_inference_windows, parse_interval
 from softsensor_scaling import (
-    assert_scaling_coverage,
+    assert_model_input_coverage,
     max_replay_lookback,
-    to_model_ready,
+    to_model_input,
 )
 
 
@@ -193,13 +193,22 @@ def rows_to_predictions(
     # would silently re-fit on THIS REQUEST's own (often single-row,
     # degenerate) statistics — catastrophic for standard/robust scalers,
     # and silently wrong for minmax on anything but the training range.
+    # MODEL-IMPORT-001. An imported model takes the raw tag values; every
+    # trained algorithm is guarded and scaled exactly as before.
+    algorithm = descriptor.get("algorithm")
     try:
-        assert_scaling_coverage(feature_columns, scalers, scaling_params)
+        assert_model_input_coverage(
+            feature_columns, scalers, scaling_params, algorithm=algorithm
+        )
     except ValueError as exc:
         raise PredictError(str(exc)) from exc
 
-    scaled, _ = to_model_ready(
-        frame, feature_columns, scalers, fitted_params=scaling_params
+    scaled, _ = to_model_input(
+        frame,
+        feature_columns,
+        scalers,
+        fitted_params=scaling_params,
+        algorithm=algorithm,
     )
     if descriptor.get("algorithm") in SEQUENCE_ALGORITHMS:
         return (

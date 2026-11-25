@@ -255,6 +255,26 @@ class ArtifactPresignRequest(BaseModel):
     sidecars: list[str] = Field(default_factory=list)
 
 
+class IdentityFeatureSpecRequest(BaseModel):
+    """MODEL-IMPORT-002. Write the empty-recipe feature spec beside a RAW
+    committed artifact. Only the artifact key and the target are sent: the
+    spec's content is never caller-supplied."""
+
+    model_config = {"extra": "forbid"}
+
+    source_key: str = Field(
+        ..., description="The committed artifact's data key (any stage)."
+    )
+    target_y: str | None = Field(
+        None, description="The lab tag a downstream run predicts."
+    )
+
+
+class IdentityFeatureSpecResponse(BaseModel):
+    feature_spec_key: str
+    feature_hash: str
+
+
 class ArtifactPresignResponse(BaseModel):
     data_url: str
     #: Keyed by the sidecar filename that was asked for. Null value = that

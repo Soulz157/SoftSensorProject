@@ -217,7 +217,103 @@ describe('ModelServingAuthorizedService.listProductionVersionsService', () => {
     const service = new ModelServingAuthorizedService(prisma);
     const result = await service.listProductionVersionsService();
     expect(result.data).toEqual([
-      { modelId: 'model-1', versionId: 'version-1', version: 2 },
+      // `algorithm` lets each serving instance skip, quietly, what it is not
+      // built to serve (MODEL-IMPORT-004).
+      {
+        modelId: 'model-1',
+        versionId: 'version-1',
+        version: 2,
+        algorithm: 'ols',
+      },
     ]);
+  });
+});
+
+// MODEL-IMPORT-004. An uploaded model's file URL is minted here, so this is
+// where it is held back until an administrator has approved the file.
+describe('getDescriptorService — an imported model', () => {
+  const IMPORTED = {
+    ...VERSION,
+    algorithm: 'imported',
+    hyperparameters: { importId: 'import-1' },
+  };
+
+  function serviceWith(
+    approvedAt: Date | null | 'no-row',
+    version: Record<string, unknown> = IMPORTED,
+  ) {
+    const findUnique = jest
+      .fn()
+      .mockResolvedValue(approvedAt === 'no-row' ? null : { approvedAt });
+    const prisma = {
+      ...(makePrisma({ version }) as object),
+      modelImport: { findUnique },
+    } as unknown as ConstructorParameters<
+      typeof ModelServingAuthorizedService
+    >[0];
+    return { service: new ModelServingAuthorizedService(prisma), findUnique };
+  }
+
+  it('is refused, with no file URL minted, until the file is approved', async () => {
+    const { service } = serviceWith(null);
+
+    const refusal = (await service
+      .getDescriptorService('model-1')
+      .catch((e: unknown) => e)) as AppException;
+    expect(refusal).toMatchObject({ statusCode: 403 });
+    expect(refusal.message).toContain('has not been approved to run');
+    expect(mockedPresignRunObject).not.toHaveBeenCalled();
+  });
+
+  it('is refused when its upload row is gone (fails closed)', async () => {
+    const { service } = serviceWith('no-row');
+
+    await expect(service.getDescriptorService('model-1')).rejects.toMatchObject(
+      {
+        statusCode: 403,
+      },
+    );
+    expect(mockedPresignRunObject).not.toHaveBeenCalled();
+  });
+
+  it('is refused for a pinned version too (batch jobs and old versions)', async () => {
+    const { service } = serviceWith(null);
+    (
+      service as unknown as {
+        prisma: { modelVersion: Record<string, jest.Mock> };
+      }
+    ).prisma.modelVersion.findUnique = jest.fn().mockResolvedValue(IMPORTED);
+
+    await expect(
+      service.getDescriptorByVersionIdService('version-1'),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(mockedPresignRunObject).not.toHaveBeenCalled();
+  });
+
+  it('gets an ordinary descriptor once approved', async () => {
+    const { service, findUnique } = serviceWith(
+      new Date('2026-11-24T10:00:00Z'),
+    );
+
+    const res = await service.getDescriptorService('model-1');
+
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { id: 'import-1' },
+      select: { approvedAt: true },
+    });
+    expect(res.data).toMatchObject({
+      algorithm: 'imported',
+      featureColumns: ['AI001A2.PV', 'FI001.PV'],
+      modelUrl: 'https://minio/model.joblib?sig=1',
+    });
+  });
+
+  it('never asks about approval for a trained model', async () => {
+    const { service, findUnique } = serviceWith(null, VERSION);
+
+    await expect(
+      service.getDescriptorService('model-1'),
+    ).resolves.toBeDefined();
+    expect(findUnique).not.toHaveBeenCalled();
   });
 });

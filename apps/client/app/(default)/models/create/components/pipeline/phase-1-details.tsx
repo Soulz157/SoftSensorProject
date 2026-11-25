@@ -9,6 +9,10 @@ import { ModelMetadataSection } from '../model-metadata-section'
 import { DraftResumeSection } from './draft-resume-section'
 import { PresetPicker } from './preset-picker'
 import { DatasetPicker } from './dataset-picker'
+import { ImportSourcePanel } from './import-source-panel'
+import { useModelImport } from '@/hooks/model/use-model-import'
+import { cn } from '@/lib/utils'
+import type { ModelPath } from '@/store/model-import'
 import { CreateDatasetDialog } from '@/app/(default)/data-studio/components/create-dataset-dialog'
 import { useModelCreateDatasetHandoff } from '@/hooks/dataset/use-model-create-dataset-handoff'
 
@@ -32,8 +36,21 @@ interface Props {
   onWorkspace: (id: string) => void
   onPlant: (id: string) => void
   onEquipment: (id: string) => void
-  onSelectDataset: (dataset: SavedDataset) => void
+  onSelectDataset: (dataset: SavedDataset | null) => void
 }
+
+const PATH_OPTIONS: { value: ModelPath; label: string; hint: string }[] = [
+  {
+    value: 'train',
+    label: 'Train a new model',
+    hint: 'Pick a dataset and train on the platform.',
+  },
+  {
+    value: 'upload',
+    label: 'Upload a model',
+    hint: 'Bring a scikit-learn model trained elsewhere.',
+  },
+]
 
 /**
  * Step 1 — order follows the Laws of UX, not the historical build order:
@@ -64,6 +81,9 @@ export function Phase1Details({
   // return trip lands on `/models/create`, which would drop the edit.
   const [createOpen, setCreateOpen] = useState(false)
   const handOffToDataStudio = useModelCreateDatasetHandoff()
+  // MODEL-IMPORT-005. Create only: an edited saved model has its own history.
+  const imp = useModelImport(onSelectDataset)
+  const uploading = mode === 'create' && imp.path === 'upload'
 
   return (
     <div className="space-y-5">
@@ -80,6 +100,40 @@ export function Phase1Details({
       </div>
 
       {mode === 'create' && (
+        <div
+          role="radiogroup"
+          aria-label="How to get the model"
+          className="grid gap-2 sm:grid-cols-2"
+        >
+          {PATH_OPTIONS.map(option => {
+            const active = imp.path === option.value
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => imp.choosePath(option.value)}
+                className={cn(
+                  'rounded-lg border px-4 py-3 text-left transition-colors',
+                  active
+                    ? 'border-primary bg-primary/5'
+                    : 'border-border hover:bg-muted/40',
+                )}
+              >
+                <span className="block text-sm font-medium text-foreground">
+                  {option.label}
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  {option.hint}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {mode === 'create' && !uploading && (
         <>
           {/* Above the preset picker: picking up unfinished work is a
               different intent from starting new, and it should be offered
@@ -92,14 +146,18 @@ export function Phase1Details({
 
       <ModelMetadataSection {...props} disabled={false} />
 
-      <DatasetPicker
-        workspaceId={props.workspaceId}
-        selectedDataset={selectedDataset}
-        onSelectDataset={onSelectDataset}
-        onCreateDataset={
-          mode === 'create' ? () => setCreateOpen(true) : undefined
-        }
-      />
+      {uploading ? (
+        <ImportSourcePanel imp={imp} />
+      ) : (
+        <DatasetPicker
+          workspaceId={props.workspaceId}
+          selectedDataset={selectedDataset}
+          onSelectDataset={onSelectDataset}
+          onCreateDataset={
+            mode === 'create' ? () => setCreateOpen(true) : undefined
+          }
+        />
+      )}
 
       {mode === 'create' && (
         <CreateDatasetDialog

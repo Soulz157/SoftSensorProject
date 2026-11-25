@@ -44,6 +44,8 @@ from schemas.preprocess import (
     DraftRunReclaimResponse,
     ArtifactPresignRequest,
     ArtifactPresignResponse,
+    IdentityFeatureSpecRequest,
+    IdentityFeatureSpecResponse,
     BoxplotRequest,
     BoxplotResponse,
     ModelRunUploadPresignRequest,
@@ -861,6 +863,23 @@ async def presign_artifact(
     store: ObjectStore = Depends(get_object_store),
 ):
     return await _run(artifact_service.presign_artifact, store, body)
+
+
+@router.post(
+    "/artifacts/identity-spec",
+    response_model=IdentityFeatureSpecResponse,
+    summary="Write the empty-recipe feature spec beside a RAW artifact",
+    description=(
+        "For an imported model's raw dataset (MODEL-IMPORT-002): no features, "
+        "no scaling. A sidecar only — the artifact's data and checksum are "
+        "untouched. Refuses anything that is not a committed artifact key."
+    ),
+)
+async def write_identity_feature_spec(
+    body: IdentityFeatureSpecRequest,
+    store: ObjectStore = Depends(get_object_store),
+):
+    return await _run(artifact_service.write_identity_feature_spec, store, body)
 
 
 @router.post(

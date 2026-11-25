@@ -28,7 +28,11 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
-from softsensor_scaling import assert_scaling_coverage, to_model_ready
+from softsensor_scaling import (
+    assert_model_input_coverage,
+    to_model_input,
+    to_model_ready,
+)
 
 from api import RunApi
 from artifacts import ArtifactSet, PARQUET_CONTENT_TYPE
@@ -179,7 +183,14 @@ def run_inference(context: RunContext, api: RunApi) -> int:
     # batch.py both apply, shared via softsensor_scaling so no
     # implementation can disagree about which tags need recorded fit state
     # (the empty-scaling-array trap).
-    assert_scaling_coverage(feature_columns, scalers, scaling_params)
+    # MODEL-IMPORT-001: an imported model records no scaling params and takes
+    # raw values, so there is nothing to cover for it.
+    assert_model_input_coverage(
+        feature_columns,
+        scalers,
+        scaling_params,
+        algorithm=spec.get("algorithm"),
+    )
 
     parquet_file = pq.ParquetFile(input_path)
     _assert_columns_present(set(parquet_file.schema_arrow.names), feature_columns)
@@ -203,8 +214,12 @@ def run_inference(context: RunContext, api: RunApi) -> int:
         timestamps = frame[TIMESTAMP_COLUMN]
         feature_frame = frame[feature_columns]
 
-        scaled, _ = to_model_ready(
-            feature_frame, feature_columns, scalers, fitted_params=scaling_params
+        scaled, _ = to_model_input(
+            feature_frame,
+            feature_columns,
+            scalers,
+            fitted_params=scaling_params,
+            algorithm=spec.get("algorithm"),
         )
         predictions = model.predict(scaled[feature_columns])
 

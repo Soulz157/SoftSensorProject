@@ -15,6 +15,7 @@ const profiles: Record<ContainerMode, ContainerResources> = {
   batch: { cpus: 1, memoryBytes: 2 * GIB },
   score: { cpus: 1, memoryBytes: 2 * GIB },
   infer: { cpus: 1, memoryBytes: GIB },
+  inspect: { cpus: 1, memoryBytes: GIB },
 };
 
 const budget = {

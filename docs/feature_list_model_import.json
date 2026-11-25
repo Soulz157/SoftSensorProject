@@ -1,0 +1,393 @@
+{
+  "project": "Model Creation Flow — Import an external model (.joblib / .pkl)",
+  "version": "1.0.0",
+  "status": "in_progress",
+  "progress": 50,
+  "description": "Let a user bring a trained scikit-learn Pipeline (.joblib / .pkl) into the existing four-step Create Model flow instead of training one. The user picks the data source and tags themselves, a target and a split; the uploaded model is validated and scored inside an isolated container, evaluated with the existing Evaluation UI, and persisted only by the existing Save Model step.",
+  "decisions": {
+    "unpickle_only_in_isolated_container": "CORRECTED. An uploaded file is never loaded in apps/backend or apps/python, and the trainer container loads it in a sandbox. But a deployed model is also loaded by apps/serving (services/loader.py joblib.load), a shared long-lived process; see serving_loads_in_process.",
+    "pipeline_takes_raw_values": "The upload must be a fitted object with predict() that accepts the RAW tag values (a full sklearn Pipeline including its own preprocessing). The platform applies NO scaling or feature engineering for an imported model, in training-time scoring or in serving.",
+    "user_picks_source_and_tags": "Step 1 offers source + tags directly for an imported model; the system builds a raw (unscaled, no feature engineering) dataset from them. Tags are matched to the model's feature_names_in_ by name automatically; unmatched features need an explicit user mapping before scoring.",
+    "evaluation_is_required": "CONFIRMED (2026-11-24). The model is deployed for real production use, like a platform-trained one, so residual-SD alerts and drift need a baseline: evaluation against lab data stays required. An earlier suggestion to make it optional was withdrawn.",
+    "framework_versions_checked_at_upload": "The sandbox records the pickle's sklearn/numpy/pandas versions and refuses the upload when they do not match the serving image, instead of failing later at deploy (serving already refuses at load time).",
+    "persistence_boundary_unchanged": "Upload, validation, scoring and evaluation write only draft/run state (ModelDraft, ModelTrainingRun, drafts/ objects). Save Model remains the only operation that creates the persistent Model (CLAUDE.md §8/§13).",
+    "serving_loads_in_process": "OPEN SECURITY DECISION for MODEL-IMPORT-004/006. The Deploy path reaches apps/serving: live-predict-driver.service.ts (the dense live series) and model-evaluation.authorized.service.ts both call serving-client.predictRows -> /v1/models/{id}/predict, which joblib.loads the model INSIDE the serving process. For a platform-trained model that is our own code; for an uploaded pickle it is arbitrary code running in a service shared by every model. Only the scheduled hourly window (dispatch 'infer' -> trainer container) is isolated. Options: (1) a separate, locked-down serving instance for imported models (no secrets, read-only filesystem, no egress) with the backend routing by algorithm; (2) move imported models' live/evaluation scoring onto isolated containers and refuse them in sync /predict via loader.UNSERVABLE_ALGORITHMS (an existing hook); (3) accept in-process loading but gate it: admin approval of each imported model + audit log. Recommendation: (1), with (3) as the minimum before first production use. DECIDED (2026-11-24): option 1 (a separate locked-down serving instance for imported models, the backend routing by algorithm, failing closed) PLUS option 3 (admin approval of each imported model + audit log) as the minimum before first production use.",
+    "production_parity": [
+      "Baseline residual SD: from the scored test split, copied to the version's metrics on Save (monitoring reads baselineResidualSd(production.metrics)). Without it the residual health is UNKNOWN.",
+      "Input drift reference: the identity spec written in MODEL-IMPORT-002 has EMPTY psiRef* maps, so PSI drift would stay silent. The sandbox job must compute raw-unit PSI reference edges and a raw column_stats baseline over the evaluation window and write them next to the artifact (MODEL-IMPORT-004).",
+      "Live drift aggregates: inference_window_service._scaled_feature_stats returns None for an imported model (no scalingParams), so live window histograms/stats are skipped. Must be made raw-unit for imported models, not left as a follow-up (MODEL-IMPORT-004/006).",
+      "Framework versions: a pickle only loads under the sklearn/numpy it was written with. The sandbox refuses a mismatch against the serving image at upload/validation time.",
+      "New versions: Retrain cannot refit a foreign Pipeline, so a replacement must arrive as a new upload. Decide whether that is a new version of the same Model (promote / rollback like any version) or a new Model (MODEL-IMPORT-006)."
+    ]
+  },
+  "existing_flow": {
+    "create_steps": "apps/client/app/(default)/models/create/components/pipeline/phase-1-details.tsx .. phase-6-deploy.tsx",
+    "draft_and_runs": "packages/prisma/prisma/schema.prisma: ModelDraft (:931), ModelTrainingRun (:985) — a run requires datasetId + goldArtifactId + imageDigest + tokenHash and stores modelKey/metricsKey/predictionsKey",
+    "container_engine": "apps/backend/src/api/v1/trainning-container/engine/container-engine.ts (dockerode locally, aca-jobs-engine.ts on Azure)",
+    "trainer_image": "images/trainer/app (train.py main(), api.py claim(), storage.py download_verified)",
+    "run_object_upload_allow_list": "apps/python/services/artifact_service.py presign_model_run_upload / _ALLOWED_RUN_UPLOADS",
+    "serving_load": "apps/serving/services/loader.py (sha256 + frameworkVersions check, then joblib.load)",
+    "serving_transform": "apps/serving/services/predict.py always applies softsensor_scaling.to_model_ready before predict"
+  },
+  "features": [
+    {
+      "id": "MODEL-IMPORT-001",
+      "title": "Identity transform: an imported model is served and scored on raw values",
+      "priority": 1,
+      "status": "completed",
+      "progress": 100,
+      "dependencies": [],
+      "description": "Serving and scoring both route rows through to_model_ready. Define how a run/version marks 'raw input, no platform transform' and make to_model_ready / assert_scaling_coverage / serving honour it without touching the path every trained model takes.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-001-T01",
+          "title": "Inspect softsensor_scaling.to_model_ready and assert_scaling_coverage; marker decided: algorithm == 'imported' (already on every descriptor, manifest and claim — no schema or API change)",
+          "status": "completed",
+          "progress": 100
+        },
+        {
+          "id": "MODEL-IMPORT-001-T02",
+          "title": "Route the prediction paths through softsensor_scaling.to_model_input / assert_model_input_coverage: apps/serving predict.py, trainer pipelines/infer.py (non-sequence) and pipelines/batch.py",
+          "status": "completed",
+          "progress": 100
+        },
+        {
+          "id": "MODEL-IMPORT-001-T03",
+          "title": "Tests: a trained model's path is byte-for-byte unchanged; an imported model receives raw values",
+          "status": "completed",
+          "progress": 100
+        }
+      ],
+      "acceptance_criteria": [
+        "A trained model's serving/scoring output is unchanged.",
+        "An imported model's predict() receives the raw tag values in feature_names_in_ order."
+      ],
+      "verification": [
+        "serving and trainer unit tests",
+        "existing serving tests pass unchanged"
+      ],
+      "implementation_notes": [
+        "packages/py-scaling/src/softsensor_scaling/scaling.py: RAW_INPUT_ALGORITHMS, takes_raw_input, assert_model_input_coverage, to_model_input. Trained algorithms delegate to the unchanged assert_scaling_coverage / to_model_ready.",
+        "The 'none' scaler is NOT identity: it rounds every value to 3 decimals (_round_to(v, 3)), which would corrupt small-magnitude tags — hence a dedicated raw branch that only casts to float64.",
+        "Left on to_model_ready on purpose: trainer infer.py lstm/gru path (an imported model is never a sequence model) and the training/holdout/retrain paths in apps/python artifact_service (an imported model never takes them)."
+      ],
+      "known_limitations": [
+        "apps/python inference_window_service._scaled_feature_stats returns None for an imported model (no scalingParams), so live drift aggregates are skipped for it rather than computed in raw units. Needs a raw-unit baseline — candidate follow-up after MODEL-IMPORT-006."
+      ],
+      "verification_results": {
+        "packages/py-scaling tests": "46 passed",
+        "apps/serving tests": "56 passed",
+        "images/trainer tests": "128 passed (includes new test_raw_input_batch.py: imported model scored raw end to end; trained model still scaled and still refused without scalingParams)",
+        "apps/python (window, artifact, export)": "138 passed"
+      }
+    },
+    {
+      "id": "MODEL-IMPORT-002",
+      "title": "Raw dataset from user-picked source + tags",
+      "priority": 2,
+      "status": "completed",
+      "progress": 100,
+      "dependencies": [],
+      "description": "Build a dataset artifact a ModelTrainingRun can point at, straight from a data source + tags + time range, with no cleaning, feature engineering or scaling — reusing the existing BRONZE materialize and FINAL commit rather than a new storage path.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-002-T01",
+          "title": "Confirmed reachable with no new storage path: BRONZE materialize -> promote (stage-agnostic, validated PASS on a real raw BRONZE) -> save/adopt. No cleaning, features or scaling job runs.",
+          "status": "completed",
+          "progress": 100
+        },
+        {
+          "id": "MODEL-IMPORT-002-T02",
+          "title": "POST authorized/model-drafts/:id/import/dataset (new ModelImportModule): composes DatasetDraftAuthorizedService, links datasetId + targetY to the ModelDraft, creates no Model row",
+          "status": "completed",
+          "progress": 100
+        },
+        {
+          "id": "MODEL-IMPORT-002-T03",
+          "title": "Write an identity feature spec (no features, nothing scaled) beside the raw artifact so it can be scored like any other (option ก)",
+          "status": "completed",
+          "progress": 100
+        }
+      ],
+      "acceptance_criteria": [
+        "The dataset holds raw values for exactly the picked tags + target",
+        "No dataset-wizard step is required"
+      ],
+      "verification": [
+        "backend + python tests"
+      ],
+      "implementation_notes": [
+        "apps/backend/src/api/v1/model-import/: module, controller, service, DTO, spec. DatasetDraftModule now exports DatasetDraftAuthorizedService.",
+        "Permission: workspace owner or non-VIEWER member (admin passes), same rule as model edit. The chosen DataSource must belong to the draft's workspace (or be the caller's own unattached source) before the server connects with its decrypted credentials.",
+        "On any failed step the throwaway dataset draft is abandoned and the ModelDraft is left untouched; the original error is what the caller sees.",
+        "Dataset is named 'Model import · <draft name> · <id>-<time>' and carries pipelineConfig {origin: 'model-import', rawInput: true, ...}.",
+        "Identity spec: python POST /v1/preprocess/artifacts/identity-spec (artifact_service.write_identity_feature_spec -> build_feature_spec([], None, {}, target_y)); the backend writes it after materialize, sets the BRONZE row's featureSpecKey BEFORE promote so the FINAL inherits it, and Save's adopt copies the whole prefix. feature_consistency (blocking) passes trivially for an empty recipe."
+      ],
+      "known_limitations": [
+        "Every call creates a Dataset that is visible in Data Studio; a retry with different tags leaves the previous one behind. MODEL-IMPORT-003's import record should store datasetId so a retry can replace it, and an abandoned model draft should clean it up.",
+        "Save adopts the FINAL and its BRONZE root, which share one object, so the raw bytes are copied twice. Storage cost only.",
+        "promote requires validation PASS (blocking: schema, duplicate timestamps, feature consistency); raw data that fails it is refused with the failed check named.",
+        "Not exercised end to end over HTTP with a real PI/CSV source: verified by unit tests, python /validate PASS on a real raw BRONZE, a read of promote/save/adopt, and the running dev server serving the new route (401 unauthenticated vs 404 for an unknown sibling)."
+      ],
+      "verification_results": {
+        "apps/backend model-import spec": "9 passed",
+        "apps/backend dataset-draft + model-draft + model-import": "187 passed",
+        "tsc / eslint / prettier": "clean",
+        "python /validate on a real raw BRONZE": "PASS (outlier check advisory only)",
+        "live dev server": "new route registered (401 unauthenticated, 404 for an unknown sibling route)",
+        "apps/backend model-import + dataset-draft + python-preprocess-client": "145 passed (incl. 19 model-import specs)",
+        "python identity-spec": "4 passed"
+      },
+      "dependency_for_next_features": [
+        "RESOLVED by option ก: a raw FINAL now carries featureSpecKey, so model-run-score / auto-score no longer refuse an imported run. MODEL-IMPORT-004 must still confirm readFeatureSpec's consumers accept the empty spec end to end (scalers = [], scalingParams = {}) — the raw branch from MODEL-IMPORT-001 already ignores them."
+      ],
+      "limitations_review": {
+        "retry_leaves_orphan_dataset": "FIXED. createImportDatasetService now replaces the draft's previous import dataset AFTER the new one is saved and linked, and only when it is provably throwaway: it was the draft's own datasetId, pipelineConfig.origin == 'model-import' with modelDraftId == this draft, and no Model / ModelVersion.sourceDatasetId / ModelTrainingRun references it. Bytes are reclaimed first (deleting a Dataset cascades its artifact rows away, so the cleanup sweeper could never find them), then the rows. Best effort and logged.",
+        "abandoned_draft_leaves_dataset": "OPEN, deliberately. A draft that is simply abandoned keeps its import dataset (visible in Data Studio as 'Model import · …'). Fix belongs with the ModelDraft reclaim sweeper (MODEL-FLOW-011) in MODEL-IMPORT-006: reclaim the draft's import dataset and drafts/{id}/imports/ together. Data Studio should also hide origin == 'model-import' datasets (MODEL-IMPORT-005).",
+        "raw_bytes_copied_twice_on_save": "WON'T FIX. Each artifact owning its own prefix is intentional (DS-LAKE-025): FINAL and its BRONZE root share one source object, and sharing the adopted key would let reclaiming one delete the other's bytes. Cost is storage for one raw window.",
+        "validation_must_pass": "WON'T FIX. The blocking checks (schema, duplicate timestamps, feature consistency) protect training; failing data is refused with the failed check named, and the user fixes the source or the time range."
+      }
+    },
+    {
+      "id": "MODEL-IMPORT-003",
+      "title": "Upload the model file into the draft (no unpickling)",
+      "priority": 3,
+      "status": "completed",
+      "progress": 100,
+      "dependencies": [],
+      "description": "Presigned upload of .joblib/.pkl into drafts/{draftId}/imports/{importId}/model.joblib with size limit, extension check, sha256, uploader recorded. Only workspace members who can manage models may upload. The file is stored as bytes only.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-003-T01",
+          "title": "Prisma ModelImport (+ ModelImportStatus) with ModelDraft/User back-relations; migration 20261124100000_model_import, generated offline and proven by replaying the whole history on a throwaway database ('No difference detected')",
+          "status": "completed",
+          "progress": 100
+        },
+        {
+          "id": "MODEL-IMPORT-003-T02",
+          "title": "Python: POST /v1/model-imports/upload (stores bytes, sha256 + size, key derived server-side, write-once) and /delete; key helpers + class_for_key mirrored in TS",
+          "status": "completed",
+          "progress": 100
+        },
+        {
+          "id": "MODEL-IMPORT-003-T03",
+          "title": "Backend: POST authorized/model-drafts/:id/import/model (multipart, streamed via temp file, 256 MB default limit) and GET .../import; owner or non-VIEWER only; replaces the previous upload after the new row exists",
+          "status": "completed",
+          "progress": 100
+        }
+      ],
+      "acceptance_criteria": [
+        "No backend/python code path deserialises the file",
+        "Oversize or wrong-extension uploads are refused",
+        "Viewer role cannot upload"
+      ],
+      "verification": [
+        "backend tests",
+        "security review"
+      ],
+      "implementation_notes": [
+        "No code path in apps/backend or apps/python deserialises the file. Proven by a test that uploads and deletes a booby-trapped pickle (its __reduce__ would write a marker file) and asserts the marker never appears.",
+        "The file is always stored as drafts/{draftId}/imports/{importId}/model.joblib; the user's file name is display-only and sanitised. Only .joblib / .pkl / .pickle accepted; MODEL_IMPORT_MAX_UPLOAD_MB (default 256) enforced by streaming with a per-call multipart limit; python keeps a 1 GiB backstop.",
+        "Retention: python class_for_key / TS classForKey now class an uploaded model as REFERENCED (it is the user's only copy until Save and is referenced by a ModelImport row), not the SWEEPABLE default of everything else under drafts/. Only a tmp/ lifecycle rule exists today, so nothing was at risk yet; this stops a future sweepable rule from deleting it.",
+        "Writes only draft state: no Model row is created (asserted in the specs)."
+      ],
+      "known_limitations": [
+        "The migration is NOT applied to the dev database. 'prisma migrate dev' refuses (it wants to RESET the database because 20260825030923_model_flow_005_fine_tuning_job was edited after it was applied). Apply just the new one with: npx dotenvx run -- pnpm --filter=@softsensor/prisma exec prisma migrate deploy   (migrate status shows it as the only pending migration). Until then the new endpoints fail on the missing table.",
+        "An abandoned ModelDraft does not yet reclaim drafts/{id}/imports/ (the MODEL-FLOW-011 sweeper only knows runs/). Cleanup is planned in MODEL-IMPORT-006 together with the import dataset.",
+        "No Azure Blob CORS or proxy changes are needed (the browser uploads to the backend, not to storage), but the nginx client_max_body_size must allow the model size."
+      ],
+      "verification_results": {
+        "python model_import + object_store": "79 passed (19 new), 26 skipped (MinIO-dependent, unrelated)",
+        "apps/backend model-import + artifact-keys + model-import lib": "84 passed",
+        "apps/backend full jest": "155 suites / 2495 tests pass; 9 suites fail and are pre-existing and unrelated (scaffold specs missing a PrismaService provider, auth specs expecting NestJS exceptions, stale mock paths); none are in a directory this work touched",
+        "tsc / eslint / prettier": "clean",
+        "live python upload round trip": "real object written to the local store, sha256 matched shasum, hostile file name sanitised, second write to the same prefix refused (422), cleanup deleted 1 object",
+        "prisma migration replay": "all 115 migrations replayed on a fresh scratch database (dropped afterwards); schema diff: no difference"
+      }
+    },
+    {
+      "id": "MODEL-IMPORT-004",
+      "title": "Sandbox validate + score job in the trainer image",
+      "priority": 4,
+      "status": "completed",
+      "progress": 100,
+      "dependencies": [
+        "MODEL-IMPORT-001",
+        "MODEL-IMPORT-002",
+        "MODEL-IMPORT-003"
+      ],
+      "description": "A new trainer mode 'import' launched through the existing container engine and claim token: download the uploaded file + raw dataset, joblib.load inside the sandbox, check it has predict() and feature_names_in_, record framework versions and refuse a mismatch with the serving image, predict on the test split, write model.joblib (copy), metrics.json, predictions.parquet and run_manifest.json through the existing run-object upload. The run is a ModelTrainingRun with algorithm 'imported'.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-004-T01",
+          "title": "Trainer import mode + guards (time/memory limits already enforced by the engine spec)",
+          "status": "completed",
+          "progress": 0
+        },
+        {
+          "id": "MODEL-IMPORT-004-T02",
+          "title": "Backend launch path for an imported run (reuse model-run-launch, no hyperparameters)",
+          "status": "completed",
+          "progress": 0
+        },
+        {
+          "id": "MODEL-IMPORT-004-T03",
+          "title": "Clear failure reasons: not a Pipeline, no predict, feature mismatch, version mismatch, predict error",
+          "status": "completed",
+          "progress": 0
+        },
+        {
+          "id": "MODEL-IMPORT-004-T04",
+          "title": "Compute raw-unit PSI reference edges and column_stats baseline over the evaluation window and write them beside the raw artifact (production parity: input drift)",
+          "status": "completed",
+          "progress": 0
+        },
+        {
+          "id": "MODEL-IMPORT-004-T05",
+          "title": "Make inference_window_service live drift aggregates raw-unit for imported models instead of returning None",
+          "status": "completed",
+          "progress": 0
+        },
+        {
+          "id": "MODEL-IMPORT-004-T06",
+          "title": "Resolve decisions.serving_loads_in_process BEFORE any imported model can be deployed",
+          "status": "completed",
+          "progress": 0
+        }
+      ],
+      "acceptance_criteria": [
+        "The file is loaded only by a process built for it: the trainer container (run) and the isolated serving instance (SERVING_MODE=imported); the shared serving instance and backend/python never unpickle it",
+        "A version mismatch fails the run with a readable reason",
+        "Successful run exposes the same keys Evaluation already reads"
+      ],
+      "verification": [
+        "trainer tests",
+        "backend tests",
+        "manual run against a known-good and a known-bad pickle"
+      ],
+      "implementation_notes": {
+        "approval_audit": "ADMIN-only approve/revoke (/authorized/model-imports/admin), approve needs status VALID, idempotent, audit rows (MODEL_IMPORT_UPLOADED/APPROVED/REVOKED) written in the same $transaction as the change. assertImportedModelApproved fails closed inside ModelServingAuthorizedService.buildDescriptor (single descriptor choke point: serving, live, batch, evaluation).",
+        "serving_isolation": "apps/serving SERVING_MODE shared|imported; each refuses the other's models before any download (serves_algorithm, also skips them in the startup warm). Backend lib/serving-client servingBaseUrlFor routes algorithm=='imported' to SERVING_IMPORTED_API_URL, no default, no fallback, 503 when unset. production-versions listing now carries algorithm.",
+        "migration": "prisma/migrations/20261124110000_model_import_approval verified on a scratch DB; NOT applied to dev DB - run: npx dotenvx run -- pnpm --filter=@softsensor/prisma exec prisma migrate deploy"
+      },
+      "verification_results": {
+        "trainer tests": "images/trainer 148 passed (20 imported-model tests, real sklearn Pipelines, good and bad files)",
+        "backend tests": "model-import/serving/inference-window/evaluation/model-run/lib suites: 1682 passed; 1 failing suite model-run.authorized.controller.spec.ts is pre-existing boilerplate (no providers for RunTokenGuard)",
+        "other": "apps/serving 70 passed, apps/python 1297 passed, py-scaling 46 passed; tsc clean; eslint 0 errors on touched dirs",
+        "not_run": "docker image run of the trainer; HTTP e2e with real PI/CSV source and auth token; real isolated serving container; Azure bicep not updated; docker-compose has no serving service to clone"
+      }
+    },
+    {
+      "id": "MODEL-IMPORT-005",
+      "title": "Create Flow UI: 'Upload model' path inside the existing steps",
+      "priority": 5,
+      "status": "in_progress",
+      "progress": 95,
+      "dependencies": [
+        "MODEL-IMPORT-002",
+        "MODEL-IMPORT-003",
+        "MODEL-IMPORT-004"
+      ],
+      "description": "Step 1 adds a 'Train a new model / Upload a model' choice and source + tags picking for the upload path; Step 2 shows target, split and the feature-to-tag mapping instead of algorithm/training controls and starts validation+scoring; Step 3 Evaluation and Step 4 Save Model are unchanged and consume the run.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-005-T01",
+          "title": "Step 1 choice + file input + source/tags picker",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "Self-contained picker (decision: new picker, not dwSelectedSourcesAtom). services/model-import.ts, store/model-import.ts (mpPathAtom etc, reset from resetWizardAtom + resetPipeline), lib/model-import-setup.ts (+21 tests), hooks/model/use-import-tag-search.ts, use-model-import.ts, pipeline/import-source-panel.tsx, phase-1-details.tsx path toggle (create mode only), nav canAdvance(1) needs uploaded file on upload path. PI sources only. tsc+eslint clean. Not yet run in a browser."
+        },
+        {
+          "id": "MODEL-IMPORT-005-T02",
+          "title": "Step 2 import panel: target, split, feature mapping, progress and failure reasons",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "hooks/model/use-import-check.ts (start run, poll, writes mpTrainState/mpTrainingResult/mpArtifactRef like training; server failureReason shown; 8 tests), pipeline/phase-3-import-check.tsx (file/tags summary, skip slider 50-95%, Check model), create-model-form swaps Step 3 content and gives Step 4 a pass-through on upload path. Backend dataset list now hides origin=='model-import' datasets (isImportDatasetConfig, in-memory filter; a Prisma JSON-path NOT would drop datasets with no origin key). Client accepts .pickle like the server. Remaining for T02: Step 2 Dataset Review on a raw import dataset not verified; no per-feature mapping view beyond the tag summary. Step 2: pipeline/phase-2-import-review.tsx (own short review: rows/tags/missing, role per tag, raw-data note, no Data Studio edit, no split; 5 tests) because the usual review offers 'Edit dataset' into Data Studio, where the import dataset is hidden."
+        },
+        {
+          "id": "MODEL-IMPORT-005-T03",
+          "title": "Evaluation/Save gating: Save disabled until the imported run is scored",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "Save allowed once scored; Save & Deploy disabled until the file is approved (lib deployBlockReason; handleSave also refuses). GET /import now returns approvedAt; hooks/model/use-import-approval re-reads it on arrival and on 'Check again'. Step 6 shows Model + Approval rows instead of algorithm/split/tuning, hides auto-retrain on the upload path. Tests: phase-6-deploy-import (8), nav Step 1 gate (3), deployBlockReason (3), backend approvedAt (2)."
+        }
+      ],
+      "acceptance_criteria": [
+        "The four-step flow is unchanged for a trained model",
+        "Save Model is the only persistence point for an imported model"
+      ],
+      "verification": [
+        "client tests",
+        "manual end-to-end in the browser"
+      ],
+      "inspection_notes": {
+        "real_flow": "Client wizard is 6 steps (Select Dataset, Dataset Review, Model Config, Model Selection, Evaluation, Save Model) in create-model-form.tsx; gates in hooks/model/use-model-pipeline-nav.ts canAdvance; trainState (mpTrainStateAtom) 'done' unlocks 3->4->5. Imported run can reuse pollRun/trainState so steps 5-6 stay unchanged.",
+        "draft_sync": "use-model-draft-sync PATCHes datasetId/targetY from jotai; setting mpSelectedDatasetAtom to the import dataset keeps it consistent with what POST /import/dataset already wrote.",
+        "blocker_found": "No reusable source+tag picker for Step 1: tag search hooks (use-dataset-tag-metadata, use-tag-resolution, use-multi-pattern-search) read the Data Studio atom dwSelectedSourcesAtom, so reuse would write wizard state of another flow. Decision needed: new self-contained picker vs reuse dw atoms.",
+        "backend_contract": "POST /authorized/model-drafts/:id/import/dataset {sourceId, featureTags[], targetTag, startTime, endTime,...} -> {datasetId, rowCount,...}; POST .../import/model multipart -> {id,fileName,sizeBytes,checksum,status,validation}; POST .../import/run {trainTestSplit 0.5-0.95} -> {runId, importId}; GET .../import -> upload or null."
+      },
+      "open_items": [
+        "Pre-existing client failures at HEAD, files untouched: feature-count-sweep, phase-4-model-selection, chart-time-axis, model-selection-contract, lib/monitoring (16 tests)",
+        "Browser end-to-end of Steps 1-6 on the upload path (not run)",
+        "Trainer image 1.0.29 must be built and re-pinned (imported + inspect modes); the local .env still sets TRAINING_IMAGE=...:1.0.28",
+        "Apply both new migrations to the dev DB: 20261124110000_model_import_approval and 20261124120000_model_import_inspection",
+        "Inspect-mode container dispatch not run against real Docker"
+      ],
+      "implementation_notes": {
+        "promote_gate": "ModelVersionAuthorizedService.promote() calls assertImportedModelApproved before verifying the object, so promote AND rollback refuse an unapproved/revoked upload with 403. putSchedule(enable) was already gated through getDescriptorByVersionIdService -> buildDescriptor (confirmed by reading, no dedicated test). 10 new tests in model-version-promote-import.authorized.service.spec.ts.",
+        "admin_screen": "/admin/model-imports (sidebar 'Uploaded Models'): tabs Waiting/Approved/All, row shows file, checksum prefix, workspace/draft, uploader, check summary or refusal reason, approver; Approve one click, Withdraw behind a confirm dialog; server refusal reasons shown. services/model-import-admin.ts, hooks/admin/use-model-import-approvals.ts, lib/model-import-admin.ts. 26 tests (lib 17, page 9).",
+        "input_order": "Users no longer have to remember the input order. (1) Copy fixed: order matters only for a model fitted on a plain array; a model that recorded feature_names_in_ is reordered to its own order by the trainer (_feature_order). (2) MODE=inspect: right after upload the file is read in the sandbox trainer container (pipelines/inspection.py, same load/refusals as imported.py) and the backend stores ModelImport.inspect* (migration 20261124120000_model_import_inspection, verified on a scratch DB). Step 1 lists the model's inputs, matches them against PI by exact name (case-only = unusable), auto-picks into an empty list, offers 'Use the model's inputs' otherwise, hides reorder. Inspection never writes status/validation/approval. Own token guard + inspect-claim/log/complete, zod-bounded report (<=2000 names, <=256 chars). Exit without report, restart, spawn failure, timeout -> FAILED with a plain message; client stops waiting after 120 s. (3) Count-only/unknown: up/down reorder, paste a list, count mismatch flagged, neutral caveat that a wrong order is not detectable."
+      },
+      "remaining": "Only the manual browser end-to-end (verification item 2) is left; needs the approval migration applied to the dev DB and an isolated serving instance."
+    },
+    {
+      "id": "MODEL-IMPORT-006",
+      "title": "Save, deploy and serve an imported model end to end",
+      "priority": 6,
+      "status": "pending",
+      "progress": 0,
+      "dependencies": [
+        "MODEL-IMPORT-005"
+      ],
+      "description": "Save Model persists the imported run like a trained one (version, artifact refs, featureColumns, frameworkVersions); deploy and live inference serve it through the identity transform.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-006-T01",
+          "title": "Save Model: algorithm 'imported' accepted, no partial record on failure",
+          "status": "pending",
+          "progress": 0
+        },
+        {
+          "id": "MODEL-IMPORT-006-T02",
+          "title": "Retrain is hidden/disabled for an imported model (the platform cannot refit a foreign pipeline)",
+          "status": "pending",
+          "progress": 0
+        },
+        {
+          "id": "MODEL-IMPORT-006-T03",
+          "title": "End-to-end verification: upload -> score -> evaluate -> save -> deploy -> predict",
+          "status": "pending",
+          "progress": 0
+        },
+        {
+          "id": "MODEL-IMPORT-006-T04",
+          "title": "Decide and build the replace-with-new-upload path (new version of the same Model vs new Model)",
+          "status": "pending",
+          "progress": 0
+        }
+      ],
+      "acceptance_criteria": [
+        "Live predictions match the container's scoring predictions for the same rows"
+      ],
+      "verification": [
+        "end-to-end run",
+        "docs/ARCHITECTURE.md + docs/SECURITY.md updated"
+      ]
+    }
+  ],
+  "deferred": [
+    "skops / ONNX as safer formats alongside joblib/pickle",
+    "Retrain or fine-tune of an imported model",
+    "Non-sklearn frameworks (xgboost/lightgbm native, torch)"
+  ]
+}

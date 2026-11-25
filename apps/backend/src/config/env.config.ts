@@ -168,6 +168,13 @@ export const env = {
   // base URL and not a credential — nothing here fails closed, because
   // there is nothing to fail closed ON.
   SERVING_API_URL: process.env.SERVING_API_URL ?? 'http://localhost:8100',
+  // MODEL-IMPORT-004. The dedicated, isolated serving instance for models a
+  // user uploaded (apps/serving with SERVING_MODE=imported). DELIBERATELY NO
+  // DEFAULT and no fallback to SERVING_API_URL: loading an uploaded pickle
+  // executes its author's code in the process that loads it, so when this is
+  // unset an uploaded model is REFUSED rather than quietly served by the
+  // shared instance.
+  SERVING_IMPORTED_API_URL: process.env.SERVING_IMPORTED_API_URL ?? '',
 
   // How often the driver WAKES, which is not how often a model is scored:
   // each schedule carries its own `livePredictCadenceMinutes` (default 10,
@@ -227,6 +234,13 @@ export const env = {
   CSV_MAX_UPLOAD_BYTES: Number(
     process.env.CSV_MAX_UPLOAD_BYTES ?? 10 * 1024 * 1024 * 1024,
   ),
+  // MODEL-IMPORT-003. The largest model file (.joblib / .pkl) one upload may
+  // carry, in MB. A fitted scikit-learn Pipeline is normally a few MB to a few
+  // hundred; a random forest on wide data can reach more. The python connector
+  // keeps its own, larger ceiling (MODEL_IMPORT_MAX_UPLOAD_BYTES, 1 GiB) as a
+  // backstop. Streamed to a temp file, never held in memory.
+  MODEL_IMPORT_MAX_UPLOAD_BYTES:
+    Number(process.env.MODEL_IMPORT_MAX_UPLOAD_MB ?? 256) * 1024 * 1024,
   // Per-model defaults when a schedule doesn't set its own — T04's own
   // ingestion lag is NEVER zero and NEVER derived from the cadence; 15 is a
   // CHOSEN default (PI unreachable from dev to measure worst-case tag

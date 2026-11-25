@@ -54,5 +54,10 @@ import { NotificationCoreModule } from '@/api/v1/notification/core/notification-
     RunTokenGuard,
     ScoreTokenGuard,
   ],
+  // MODEL-IMPORT-004. An imported model is checked by an ordinary run (same
+  // claim, token, container and completion), launched from ModelImportModule
+  // rather than through the public draft-run route, which refuses the
+  // `imported` algorithm.
+  exports: [ModelRunLaunchAuthorizedService],
 })
 export class ModelRunModule {}

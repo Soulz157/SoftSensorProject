@@ -108,6 +108,17 @@ def warm_production_set(
         model_id = entry.get("modelId")
         if not model_id:
             continue
+        # MODEL-IMPORT-004. A model this instance is not built to serve (an
+        # uploaded one on the shared instance, a trained one on the isolated
+        # instance) is skipped without a descriptor fetch or a stack trace:
+        # being refused is its normal state here, not a failure.
+        serves = getattr(loader, "serves", None)
+        if (
+            serves is not None
+            and entry.get("algorithm") is not None
+            and not serves(entry["algorithm"])
+        ):
+            continue
         # A model that fails to warm is logged, not fatal: one broken model
         # must not block every other model from serving.
         try:
