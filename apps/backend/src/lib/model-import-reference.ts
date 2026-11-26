@@ -154,6 +154,9 @@ export function periodProblem(
  * softsensor_scaling.features.feature_column_name exactly (change both).
  */
 export function featureColumnName(f: ReferenceFeature): string | null {
+  // MODEL-IMPORT-015. Same override as softsensor_scaling: the model's own
+  // column name when given.
+  if (f.output && f.output.trim()) return f.output.trim();
   switch (f.kind) {
     case 'lag':
       return f.tag && f.k ? `${f.tag}__lag${f.k}` : null;

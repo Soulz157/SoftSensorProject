@@ -780,6 +780,54 @@
         "Known difference: the external pipeline's locf_hours (forward fill) is not applied; Step 3 metrics will show if it matters.",
         "PI 1h summary vs the external resample may differ slightly."
       ]
+    },
+    {
+      "id": "MODEL-IMPORT-015",
+      "title": "Engineered inputs under the model's own names, recipe read off the names",
+      "priority": 15,
+      "status": "in_progress",
+      "progress": 90,
+      "dependencies": [
+        "MODEL-IMPORT-014"
+      ],
+      "description": "Recipe steps take `output` (the model's column name); Step 1 derives the recipe from names like FIC307.PV_lag24h / _rmean24h / _rstd24h / _diff / A_minus_B, so the model file needs no renaming.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-015-T01",
+          "title": "output naming",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "softsensor_scaling.feature_column_name honours `output` for generated kinds; FeatureConfigRequest.output; backend ReferenceFeatureSchema.output; mirrors in backend/client featureColumnName. Tests: py-scaling test_features, python test_import_features."
+        },
+        {
+          "id": "MODEL-IMPORT-015-T02",
+          "title": "Recipe from names",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "client deriveRecipe / isEngineeredName; parser derives when a period is given and no features; the form too (interval required). PI check uses the base tags."
+        },
+        {
+          "id": "MODEL-IMPORT-015-T03",
+          "title": "Browser end-to-end with the 86-input e701desity file",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "The 86-input file (external names) uploads with only its 6 base tags checked on PI",
+        "Features land under the model's names; live replays them"
+      ],
+      "verification": [
+        "py-scaling 47 pass",
+        "python import-features pass",
+        "client parser 48 pass",
+        "browser: NOT DONE"
+      ],
+      "open_items": [
+        "_diff is taken as x - previous row (delta); confirm with the training code.",
+        "locf_hours not applied (see MODEL-IMPORT-014)."
+      ]
     }
   ],
   "deferred": [

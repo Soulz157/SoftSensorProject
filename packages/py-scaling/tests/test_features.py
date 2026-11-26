@@ -96,3 +96,14 @@ def test_feature_column_name_matches_each_kind() -> None:
 def test_unknown_feature_kind_raises_rather_than_guessing_a_name() -> None:
     with pytest.raises(FeatureError, match="Unknown feature kind"):
         feature_column_name({"kind": "not-a-real-kind", "tag": "A"})
+
+
+def test_output_overrides_a_generated_name_only_when_given():
+    """MODEL-IMPORT-015."""
+    from softsensor_scaling.features import feature_column_name
+
+    assert feature_column_name({"kind": "lag", "tag": "A", "k": 6}) == "A__lag6"
+    assert feature_column_name({"kind": "lag", "tag": "A", "k": 6, "output": "A_lag6h"}) == "A_lag6h"
+    assert feature_column_name({"kind": "lag", "tag": "A", "k": 6, "output": "  "}) == "A__lag6"
+    # A user-named kind keeps its own `name`; `output` does not apply to it.
+    assert feature_column_name({"kind": "group", "name": "G", "output": "X"}) == "G"

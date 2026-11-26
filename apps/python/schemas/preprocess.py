@@ -1571,6 +1571,9 @@ class FeatureConfigRequest(BaseModel):
     expr: Optional[str] = None
     vars: Optional[dict[str, str]] = None
     display: Optional[str] = None
+    #: MODEL-IMPORT-015. The produced column's name for a generated kind,
+    #: in place of the platform's own (an uploaded model's column name).
+    output: Optional[str] = None
 
     def to_step(self) -> dict[str, Any]:
         """Plain dict for `feature_service.apply_features`/`build_feature_spec`.
@@ -1593,6 +1596,7 @@ class FeatureConfigRequest(BaseModel):
             "expr",
             "vars",
             "display",
+            "output",
         ):
             value = getattr(self, name)
             if value is not None:

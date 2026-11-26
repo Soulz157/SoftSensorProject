@@ -74,3 +74,24 @@ def test_refuses_kinds_outside_the_generated_set() -> None:
             _store(),
             _req(features=[{"id": "x", "kind": "formula", "expr": "A*2", "name": "A2"}], inputs=["A"]),
         )
+
+
+def test_output_names_the_column_as_the_uploaded_model_expects() -> None:
+    """MODEL-IMPORT-015. The model was trained on its own names."""
+    store = _store()
+    write_import_features(
+        store,
+        _req(
+            features=[
+                {"id": "f1", "kind": "lag", "tag": "A", "k": 2, "output": "A_lag2h"},
+                {"id": "f2", "kind": "delta", "tag": "A", "output": "A_diff"},
+                {"id": "f3", "kind": "arith", "tags": ["A", "B"], "op": "sub", "output": "A_minus_B"},
+            ],
+            inputs=["A", "A_lag2h", "A_diff", "A_minus_B"],
+        ),
+    )
+    written = store.objects[TARGET]
+    assert written["A_lag2h"].iloc[5] == 3.0
+    assert written["A_diff"].iloc[5] == 1.0
+    assert written["A_minus_B"].iloc[5] == 3.0
+    assert "A__lag2" not in written.columns

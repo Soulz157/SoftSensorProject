@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  deriveRecipe,
   parseReferenceText,
   referenceFromForm,
   referenceInputsProblem,
@@ -329,5 +330,84 @@ describe('a recipe of platform features (MODEL-IMPORT-014)', () => {
     expect(out.ok).toBe(false)
     if (out.ok) return
     expect(out.error).toContain(expected)
+  })
+})
+
+describe('a recipe read off the model’s own names (MODEL-IMPORT-015)', () => {
+  const NAMES = [
+    'FIC307.PV',
+    'FIC318.PV',
+    'FIC307.PV_diff',
+    'FIC307.PV_lag6h',
+    'FIC307.PV_rmean24h',
+    'FIC307.PV_rstd12h',
+    'FIC307.PV_minus_FIC318.PV',
+  ]
+
+  it('derives each step with the model’s name as its output, hours as rows', () => {
+    const out = deriveRecipe(NAMES, '1h')
+    expect(out && 'features' in out && out.features).toEqual([
+      { kind: 'delta', tag: 'FIC307.PV', output: 'FIC307.PV_diff' },
+      { kind: 'lag', tag: 'FIC307.PV', k: 6, output: 'FIC307.PV_lag6h' },
+      {
+        kind: 'rolling',
+        tag: 'FIC307.PV',
+        window: 24,
+        agg: 'mean',
+        output: 'FIC307.PV_rmean24h',
+      },
+      {
+        kind: 'rolling',
+        tag: 'FIC307.PV',
+        window: 12,
+        agg: 'std',
+        output: 'FIC307.PV_rstd12h',
+      },
+      {
+        kind: 'arith',
+        tags: ['FIC307.PV', 'FIC318.PV'],
+        op: 'sub',
+        output: 'FIC307.PV_minus_FIC318.PV',
+      },
+    ])
+    // 15-minute steps: 6 hours = 24 rows.
+    const quarter = deriveRecipe(['A_lag6h'], '15m')
+    expect(quarter && 'features' in quarter && quarter.features[0]?.k).toBe(24)
+  })
+
+  it('needs the interval, and nothing when no name is engineered', () => {
+    expect(deriveRecipe(NAMES, null)).toMatchObject({
+      error: expect.stringContaining('interval'),
+    })
+    expect(deriveRecipe(['A', 'B'], '1h')).toBeNull()
+  })
+
+  it('a JSON listing engineered inputs needs no "features": base tags are read from PI', () => {
+    const out = parse({
+      schemaVersion: 1,
+      target: 'LAB_X',
+      inputs: NAMES,
+      evaluationPeriod: {
+        start: '2026-09-01T00:00:00+07:00',
+        end: '2026-10-01T00:00:00+07:00',
+      },
+      interval: '1h',
+    })
+    expect(out.ok).toBe(true)
+    if (!out.ok) return
+    expect(out.summary.rawTags).toEqual(['FIC307.PV', 'FIC318.PV'])
+    expect(out.summary.featureCount).toBe(5)
+    expect(out.reference.features?.[1]?.output).toBe('FIC307.PV_lag6h')
+  })
+
+  it('the on-page form does the same with the model file’s names', () => {
+    const out = referenceFromForm({
+      inputs: NAMES,
+      target: 'LAB_X',
+      start: '2026-09-01T00:00',
+      end: '2026-10-01T00:00',
+      interval: '1h',
+    })
+    expect(out.ok && out.summary.rawTags).toEqual(['FIC307.PV', 'FIC318.PV'])
   })
 })

@@ -138,7 +138,10 @@ export function parseReferenceText(
       'Give either "rows" (the reference readings) or "evaluationPeriod" (start and end, read from PI), not both and not neither.',
     )
   }
-  if (!hasPeriod && doc.features !== undefined) {
+  if (
+    !hasPeriod &&
+    (doc.features !== undefined || inputs.some(isEngineeredName))
+  ) {
     return bad(
       '"features" needs "evaluationPeriod": the raw tags are read from PI and the features computed from them.',
     )
@@ -155,10 +158,26 @@ export function parseReferenceText(
       return bad('"interval" is a number and s, m, h or d, e.g. "5m".')
     }
     const p = period as { start: string; end: string }
-    const featureProblem = featuresProblem(doc.features, inputs, target)
+    // MODEL-IMPORT-015. No recipe given but the inputs are engineered names:
+    // read the recipe off the names.
+    let given = doc.features
+    if (given === undefined) {
+      const derived = deriveRecipe(
+        inputs,
+        typeof interval === 'string' ? interval : null,
+      )
+      if (derived && 'error' in derived) return bad(derived.error)
+      if (derived) given = derived.features
+    }
+    const featureProblem = featuresProblem(given, inputs, target)
     if (featureProblem) return bad(featureProblem)
-    const features = (doc.features as ReferenceFeature[] | undefined) ?? []
-    const reference = { ...doc, target, inputs } as unknown as ReferenceFile
+    const features = (given as ReferenceFeature[] | undefined) ?? []
+    const reference = {
+      ...doc,
+      target,
+      inputs,
+      ...(features.length ? { features } : {}),
+    } as unknown as ReferenceFile
     return {
       ok: true,
       reference,
@@ -368,6 +387,7 @@ const FEATURE_KINDS = ['lag', 'rolling', 'delta', 'arith', 'ratio', 'log']
 
 /** MODEL-IMPORT-014. Mirrors softsensor_scaling feature_column_name. */
 export function featureColumnName(f: ReferenceFeature): string | null {
+  if (f.output && f.output.trim()) return f.output.trim()
   switch (f.kind) {
     case 'lag':
       return f.tag && f.k ? `${f.tag}__lag${f.k}` : null
@@ -438,4 +458,98 @@ function featuresProblem(
     return 'None of the features is listed in "inputs". "inputs" are the model\'s columns, named as the features produce them (e.g. "FIC505.PV__lag24").'
   }
   return null
+}
+
+/** Minutes in an interval like "5m" / "1h"; null when unreadable. */
+function intervalMinutes(interval: string): number | null {
+  const m = /^(\d+)([smhd])$/.exec(interval.trim())
+  if (!m) return null
+  const n = Number(m[1])
+  return { s: n / 60, m: n, h: n * 60, d: n * 1440 }[
+    m[2] as 's' | 'm' | 'h' | 'd'
+  ]
+}
+
+const NAMED: {
+  rx: RegExp
+  make: (tag: string, rows: number) => ReferenceFeature
+}[] = [
+  { rx: /^(.+)_lag(\d+)h$/, make: (tag, k) => ({ kind: 'lag', tag, k }) },
+  {
+    rx: /^(.+)_rmean(\d+)h$/,
+    make: (tag, window) => ({ kind: 'rolling', tag, window, agg: 'mean' }),
+  },
+  {
+    rx: /^(.+)_rstd(\d+)h$/,
+    make: (tag, window) => ({ kind: 'rolling', tag, window, agg: 'std' }),
+  },
+  {
+    rx: /^(.+)_rmin(\d+)h$/,
+    make: (tag, window) => ({ kind: 'rolling', tag, window, agg: 'min' }),
+  },
+  {
+    rx: /^(.+)_rmax(\d+)h$/,
+    make: (tag, window) => ({ kind: 'rolling', tag, window, agg: 'max' }),
+  },
+]
+
+/** True when a column name looks like an engineered feature of a base tag. */
+export function isEngineeredName(name: string): boolean {
+  return (
+    NAMED.some(p => p.rx.test(name)) ||
+    /^.+_diff$/.test(name) ||
+    /^.+?_minus_.+$/.test(name)
+  )
+}
+
+/**
+ * MODEL-IMPORT-015. A recipe read off the model's own column names, so a
+ * model trained on "FIC307.PV_lag24h" style features needs no conversion:
+ * `_lag{N}h` → lag, `_rmean/_rstd/_rmin/_rmax{N}h` → rolling, `_diff` → delta,
+ * `A_minus_B` → A − B. Hours become rows of `interval`. Each step keeps the
+ * model's name as its `output`; names that match nothing are taken as base
+ * PI tags. Returns null when nothing is engineered.
+ */
+export function deriveRecipe(
+  names: readonly string[],
+  interval: string | null,
+): { features: ReferenceFeature[] } | { error: string } | null {
+  if (!names.some(isEngineeredName)) return null
+  const minutes = interval ? intervalMinutes(interval) : null
+  if (!minutes) {
+    return {
+      error:
+        'The model takes engineered features (e.g. "_lag24h"). Set "interval" to the step it was trained on, e.g. "1h", so hours can be turned into rows.',
+    }
+  }
+  const features: ReferenceFeature[] = []
+  for (const name of names) {
+    const hit = NAMED.find(p => p.rx.test(name))
+    if (hit) {
+      const [, tag, hours] = hit.rx.exec(name) as RegExpExecArray
+      const rows = (Number(hours) * 60) / minutes
+      if (!Number.isInteger(rows) || rows < 1) {
+        return {
+          error: `"${name}": ${hours}h is not a whole number of ${interval} steps.`,
+        }
+      }
+      features.push({ ...hit.make(tag ?? '', rows), output: name })
+      continue
+    }
+    const diff = /^(.+)_diff$/.exec(name)
+    if (diff) {
+      features.push({ kind: 'delta', tag: diff[1], output: name })
+      continue
+    }
+    const minus = /^(.+?)_minus_(.+)$/.exec(name)
+    if (minus) {
+      features.push({
+        kind: 'arith',
+        tags: [minus[1] ?? '', minus[2] ?? ''],
+        op: 'sub',
+        output: name,
+      })
+    }
+  }
+  return { features }
 }

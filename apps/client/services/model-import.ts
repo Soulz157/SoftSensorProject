@@ -77,6 +77,8 @@ export interface ReferenceFeature {
   window?: number
   agg?: 'mean' | 'min' | 'max' | 'std'
   op?: 'add' | 'sub' | 'mul' | 'div'
+  /** MODEL-IMPORT-015. The produced column's name (the model's own). */
+  output?: string
 }
 
 /** MODEL-IMPORT-007. The reference file that comes with an uploaded model

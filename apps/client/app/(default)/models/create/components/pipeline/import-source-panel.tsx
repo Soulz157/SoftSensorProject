@@ -28,6 +28,7 @@ import {
   type ReferenceForm,
   formatMetric,
   formatPeriod,
+  isEngineeredName,
   referenceInputsProblem,
   referenceTemplate,
 } from '@/lib/model-import-reference'
@@ -529,6 +530,8 @@ function ReferenceFormSection({
             {fromModel.join(', ')}
             <span className="block font-sans text-[11px] text-muted-foreground">
               Read from the model file.
+              {fromModel.some(isEngineeredName) &&
+                ' Engineered features (lag, rolling, diff, minus) are computed by the platform from their base tags; pick the interval the model was trained on.'}
             </span>
           </p>
         ) : (

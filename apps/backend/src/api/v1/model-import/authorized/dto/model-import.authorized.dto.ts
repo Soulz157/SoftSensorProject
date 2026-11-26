@@ -86,6 +86,9 @@ export const ReferenceFeatureSchema = z
     window: z.number().int().min(1).max(10_000).optional(),
     agg: z.enum(['mean', 'min', 'max', 'std']).optional(),
     op: z.enum(['add', 'sub', 'mul', 'div']).optional(),
+    /** MODEL-IMPORT-015. The produced column's name: the uploaded model's
+     *  own (e.g. "FIC307.PV_lag24h") instead of the platform's. */
+    output: tagName.optional(),
   })
   .strict();
 

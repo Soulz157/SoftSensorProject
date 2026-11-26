@@ -407,6 +407,14 @@ Step 6  Save Model ─▶ version 1 (STAGING)
   could not be scheduled. `scripts/model-import/convert_bundle_to_platform.py`
   turns an external bundle (dict + PerBaseSensorFilter + `_lag24h` style
   names) into a plain model + reference JSON with the recipe.
+- **Model's own feature names (MODEL-IMPORT-015).** A recipe step may carry
+  `output`: `softsensor_scaling.feature_column_name` then names the column
+  exactly as the uploaded model was trained (`FIC307.PV_lag24h`), at check
+  time, live and in comparisons alike (no saved recipe has the field, so
+  their names are unchanged). Step 1 reads the recipe off the model's input
+  names when none is given (`_lag{N}h`, `_rmean/_rstd/_rmin/_rmax{N}h`,
+  `_diff`, `A_minus_B`; hours → rows of `interval`), so such a model needs
+  no renaming; only its base tags are read from PI.
 - **Input order.** A model that recorded its column names is fed in its own
   order, whatever order the reference file lists them in. One fitted on a plain
   array records only a count, so the file's `inputs` order is the model's order
