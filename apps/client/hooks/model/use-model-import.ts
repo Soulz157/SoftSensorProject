@@ -11,9 +11,11 @@ import {
 import {
   EMPTY_IMPORT_SETUP,
   mpImportFileAtom,
+  mpImportReferenceAtom,
   mpImportRunIdAtom,
   mpImportSetupAtom,
   mpPathAtom,
+  type ImportReference,
   type ImportSetup,
   type ModelPath,
 } from '@/store/model-import'
@@ -22,7 +24,11 @@ import {
   mpTargetVariableAtom,
 } from '@/store/model-pipeline'
 import type { SavedDataset } from '@/store/datasets'
-import { setupProblem, toDatasetInput } from '@/lib/model-import-setup'
+import {
+  parseReferenceText,
+  REFERENCE_MAX_BYTES,
+} from '@/lib/model-import-reference'
+import { formatBytes } from '@/lib/model-import-setup'
 import { useModelDraftSync } from './use-model-draft-sync'
 
 export type ImportBusy = 'upload' | 'dataset' | null
@@ -31,16 +37,30 @@ export interface UseModelImportResult {
   path: ModelPath
   setup: ImportSetup
   file: ModelImportInfo | null
-  /** Why the picked source/tags/range cannot be used yet, or null. */
+  /** The parsed reference file, or null before one is picked. */
+  reference: ImportReference | null
+  /** Why the picked source/reference cannot be used yet, or null. */
   problem: string | null
   busy: ImportBusy
   error: string | null
-  /** The raw dataset for the picked source/tags is built and selected. */
+  /** The import dataset for the picked reference is built and selected. */
   datasetReady: boolean
   choosePath: (path: ModelPath) => void
   updateSetup: (patch: Partial<ImportSetup>) => void
   uploadFile: (file: File) => Promise<void>
+  /** Read a reference JSON file. Nothing is sent until `prepareDataset`. */
+  loadReference: (file: File) => Promise<void>
   prepareDataset: () => Promise<void>
+}
+
+/** MODEL-IMPORT-007. Why Step 1 cannot build the import dataset yet. */
+export function importSetupProblem(
+  setup: ImportSetup,
+  reference: ImportReference | null,
+): string | null {
+  if (!setup.sourceId) return 'Pick a data source.'
+  if (!reference) return "Choose the model's reference file (.json)."
+  return null
 }
 
 function message(err: unknown, fallback: string): string {
@@ -48,8 +68,10 @@ function message(err: unknown, fallback: string): string {
 }
 
 /**
- * MODEL-IMPORT-005. Step 1 of the "Upload a model" path: the file, and the
- * source + tags the model is scored on.
+ * MODEL-IMPORT-005/007. Step 1 of the "Upload a model" path: the file, the
+ * source its live inputs come from, and its reference file — the tags, the
+ * readings it is scored on and the metrics its trainer reported. Nothing is
+ * fetched: the import dataset is built from the reference file's rows.
  *
  * Both server calls hang off the ModelDraft, which this creates on first need
  * (the same `ensureDraftId` Start Training uses) — and neither creates a Model
@@ -65,6 +87,7 @@ export function useModelImport(
   const [path, setPath] = useAtom(mpPathAtom)
   const [setup, setSetup] = useAtom(mpImportSetupAtom)
   const [file, setFile] = useAtom(mpImportFileAtom)
+  const [reference, setReference] = useAtom(mpImportReferenceAtom)
   const setRunId = useSetAtom(mpImportRunIdAtom)
   const selectedDataset = useAtomValue(mpSelectedDatasetAtom)
   const setTargets = useSetAtom(mpTargetVariableAtom)
@@ -73,7 +96,7 @@ export function useModelImport(
   const [busy, setBusy] = useState<ImportBusy>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const problem = setupProblem(setup)
+  const problem = importSetupProblem(setup, reference)
 
   const choosePath = useCallback(
     (next: ModelPath) => {
@@ -85,10 +108,20 @@ export function useModelImport(
       onDatasetChosen(null)
       setTargets([])
       setSetup(EMPTY_IMPORT_SETUP)
+      setReference(null)
       setFile(null)
       setRunId(null)
     },
-    [path, setPath, onDatasetChosen, setTargets, setSetup, setFile, setRunId],
+    [
+      path,
+      setPath,
+      onDatasetChosen,
+      setTargets,
+      setSetup,
+      setReference,
+      setFile,
+      setRunId,
+    ],
   )
 
   const updateSetup = useCallback(
@@ -129,9 +162,38 @@ export function useModelImport(
     [ensureDraftId, setFile, setRunId],
   )
 
+  const loadReference = useCallback(
+    async (picked: File) => {
+      setError(null)
+      if (!picked.name.toLowerCase().endsWith('.json')) {
+        setError('Choose a .json reference file.')
+        return
+      }
+      if (picked.size > REFERENCE_MAX_BYTES) {
+        setError(
+          `The reference file is ${formatBytes(picked.size)}; the limit is ${formatBytes(REFERENCE_MAX_BYTES)}. Keep fewer rows (the evaluation set is enough).`,
+        )
+        return
+      }
+      const parsed = parseReferenceText(await picked.text(), picked.name)
+      if (!parsed.ok) {
+        setError(parsed.error)
+        return
+      }
+      setReference({ reference: parsed.reference, summary: parsed.summary })
+      // The tags are the file's; a dataset built from another file no longer
+      // matches.
+      updateSetup({
+        featureTags: parsed.summary.inputs,
+        targetTag: parsed.summary.target,
+      })
+    },
+    [setReference, updateSetup],
+  )
+
   const prepareDataset = useCallback(async () => {
-    const blocked = setupProblem(setup)
-    if (blocked) {
+    const blocked = importSetupProblem(setup, reference)
+    if (blocked || !reference) {
       setError(blocked)
       return
     }
@@ -143,24 +205,25 @@ export function useModelImport(
         setError('Choose the workspace first.')
         return
       }
-      const built = await modelImportService.createDataset(
-        draftId,
-        toDatasetInput(setup),
-      )
+      const built = await modelImportService.createFromReference(draftId, {
+        sourceId: setup.sourceId,
+        reference: reference.reference,
+      })
       const saved = await datasetService.get(built.data.datasetId)
       onDatasetChosen(saved.data)
-      setTargets([setup.targetTag])
+      setTargets([reference.summary.target])
     } catch (err) {
-      setError(message(err, 'Could not fetch the data for these tags.'))
+      setError(message(err, 'Could not use this reference file.'))
     } finally {
       setBusy(null)
     }
-  }, [setup, ensureDraftId, onDatasetChosen, setTargets])
+  }, [setup, reference, ensureDraftId, onDatasetChosen, setTargets])
 
   return {
     path,
     setup,
     file,
+    reference,
     problem,
     busy,
     error,
@@ -168,6 +231,7 @@ export function useModelImport(
     choosePath,
     updateSetup,
     uploadFile,
+    loadReference,
     prepareDataset,
   }
 }

@@ -947,6 +947,27 @@ class CsvMaterializeSpec(BaseModel):
     end_time: Optional[str] = None
 
 
+#: MODEL-IMPORT-007. Upper bound on inline reference rows. The backend caps the
+#: same number before forwarding; this is the connector's own guard.
+INLINE_ROWS_MAX = 200_000
+
+
+class InlineRowsMaterializeSpec(BaseModel):
+    """MODEL-IMPORT-007. Rows the caller already holds (an uploaded model's
+    reference JSON), written as a raw artifact with no fetch.
+
+    Row-major like a SQL result, so it goes through the same
+    `frame_service.from_sql_response`: anything that parses as a number is
+    Good, anything else (null included) is a Bad hole. No credentials, no
+    source system: the rows are data, parsed, never executed.
+    """
+
+    timestamp_column: str = Field("timestamp", examples=["timestamp"])
+    #: Columns to keep as tags, in this order.
+    tags: list[str] = Field(..., min_length=1)
+    rows: list[dict[str, Any]] = Field(..., min_length=1, max_length=INLINE_ROWS_MAX)
+
+
 class HoldoutSplitRequest(BaseModel):
     """DS-LAKE-018-T03: the raw validation holdout window, selected at Step 2
     (`describeHoldoutSelection`, apps/client/lib/holdout.ts). Same string
@@ -979,6 +1000,8 @@ class MaterializeRequest(BaseModel):
     sql: Optional[SqlMaterializeSpec] = None
     #: CSV-B3. A stored CSV source file, averaged into time buckets.
     csv: Optional[CsvMaterializeSpec] = None
+    #: MODEL-IMPORT-007. Rows supplied inline (an uploaded model's reference).
+    rows: Optional[InlineRowsMaterializeSpec] = None
     #: Committed keys are immutable; only a retry writing a tmp key sets this.
     overwrite: bool = False
     #: DS-LAKE-018-T03. Absent means no holdout — behaves exactly as today.
@@ -986,10 +1009,12 @@ class MaterializeRequest(BaseModel):
 
     @model_validator(mode="after")
     def exactly_one_source(self) -> "MaterializeRequest":
-        given = [s for s in (self.pi, self.sql, self.csv) if s is not None]
+        given = [
+            s for s in (self.pi, self.sql, self.csv, self.rows) if s is not None
+        ]
         if len(given) != 1:
             raise ValueError(
-                "Provide exactly one of 'pi', 'sql' or 'csv'. A materialize "
+                "Provide exactly one of 'pi', 'sql', 'csv' or 'rows'. A materialize "
                 "with several is ambiguous, and one with none has nothing to read."
             )
         return self

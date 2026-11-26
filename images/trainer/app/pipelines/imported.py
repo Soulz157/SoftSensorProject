@@ -43,6 +43,11 @@ from storage import download_verified
 #: (`RAW_INPUT_ALGORITHMS`) and the backend; change them together.
 IMPORTED_ALGORITHM = "imported"
 
+#: Hyperparameter flag (MODEL-IMPORT-007): the run's rows are the model's own
+#: reference set, so all of them are scored. Mirrored in the backend's
+#: model-import service; change them together.
+SCORE_ALL_ROWS = "scoreAllRows"
+
 #: Generous for a message that ends up in a failure reason and a log line.
 _MAX_ERROR_CHARS = 300
 
@@ -212,9 +217,24 @@ def run(prepared: PreparedRun, api: RunApi) -> TrainingResult:
 
     labelled = labelled_frame(prepared, log_fn=api.log)
     ratio = float(spec["splitSpec"].get("ratio", 0.5))
-    # Only to carve the evaluation window. The model was not fitted here, so the
-    # rows before the cut are not "training data" and are never scored.
-    earlier, window, cut_timestamp = chronological_split(labelled, ratio)
+    if prepared.hyperparameters.get(SCORE_ALL_ROWS):
+        # MODEL-IMPORT-007. The rows came from the model's own reference file,
+        # which is already its evaluation set: every labelled row is scored and
+        # none is skipped.
+        window = labelled.sort_values(TIMESTAMP_COLUMN).reset_index(drop=True)
+        earlier = window.iloc[:0]
+        if window.empty:
+            raise ImportedModelRefused(
+                "The reference file has no row with a lab value, so the model "
+                "could not be scored. Add the lab readings to its rows."
+            )
+        cut_timestamp = str(window.loc[0, TIMESTAMP_COLUMN])
+        ratio = 0.0
+        api.log(f"Scoring every reference row ({len(window)} with a lab value)")
+    else:
+        # Only to carve the evaluation window. The model was not fitted here, so
+        # the rows before the cut are not "training data" and are never scored.
+        earlier, window, cut_timestamp = chronological_split(labelled, ratio)
 
     usable = _scorable(window, columns)
     dropped = int((~usable).sum())

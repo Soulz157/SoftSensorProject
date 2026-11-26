@@ -92,8 +92,15 @@ export class TrainningContainerAuthorizedService implements OnModuleInit {
   // every trained algorithm. An older image fails an imported run and an
   // inspection, so both need this one. Built locally (2026-11-25, image
   // 34c902cd1c7f); trainer suite 163/163 inside it. Not pushed.
+  //
+  // 1.0.30 — MODEL-IMPORT-007. An imported run whose hyperparameters carry
+  // `scoreAllRows` (the import dataset came from the model's reference file)
+  // scores every labelled row instead of skipping the earlier part. ADDITIVE:
+  // an older image ignores the flag and scores only the later share. Built
+  // locally (2026-11-26, image e72526215db2); trainer suite 165/165 inside it.
+  // Not pushed.
   private readonly imageRef =
-    process.env.TRAINING_IMAGE ?? 'scgc/soft-sensor-trainer:1.0.29';
+    process.env.TRAINING_IMAGE ?? 'scgc/soft-sensor-trainer:1.0.30';
   // private readonly network = process.env.TRAINING_NETWORK ?? 'dslake_default';
   private readonly network = 'monorepo_network';
 

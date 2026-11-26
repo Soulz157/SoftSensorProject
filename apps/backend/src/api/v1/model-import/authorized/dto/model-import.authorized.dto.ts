@@ -36,6 +36,68 @@ export const ImportDatasetSchema = z.object({
 export class ImportDatasetDto extends createZodDto(ImportDatasetSchema) {}
 
 /**
+ * MODEL-IMPORT-007. The reference file that comes with an uploaded model, in
+ * place of fetching data. Written once by whoever trained the model, from the
+ * data they evaluated it on (see docs/model-import-reference.schema.json and
+ * docs/model-import-reference.example.json — keep the three in step).
+ *
+ * - `inputs` / `target` are PI tag names. The deployed model reads live values
+ *   for exactly these tags, so they must exist on the picked source.
+ * - `metrics` are the figures the trainer reported. Shown next to the ones the
+ *   platform measures when it scores the file on `rows`; never used in their
+ *   place.
+ * - `rows` are the reference readings, one object per timestamp: every input
+ *   and the target. They are the drift and residual baseline once the model is
+ *   deployed. A missing reading is `null`; a row whose target is `null` is kept
+ *   for drift but not scored.
+ *
+ * This is data, parsed and bounded here. Cross-field rules (each tag once, the
+ * target not an input, every row timestamped) live in the service, so the
+ * generated DTO stays a plain object schema.
+ */
+export const REFERENCE_SCHEMA_VERSION = 1;
+export const REFERENCE_MAX_ROWS = 200_000;
+/** Same bound as the inputs an inspected model may report. */
+export const REFERENCE_MAX_INPUTS = 2000;
+
+const tagName = z.string().trim().min(1).max(256);
+const finite = z.number().finite();
+
+export const ReferenceMetricsSchema = z
+  .object({
+    r2: finite,
+    rmse: finite.nonnegative(),
+    mae: finite.nonnegative(),
+  })
+  .catchall(finite);
+
+export const ReferenceFileSchema = z.object({
+  schemaVersion: z.literal(REFERENCE_SCHEMA_VERSION),
+  target: tagName,
+  inputs: z.array(tagName).min(1).max(REFERENCE_MAX_INPUTS),
+  metrics: ReferenceMetricsSchema,
+  rows: z
+    .array(
+      z.record(z.string(), z.union([z.number(), z.string().max(64), z.null()])),
+    )
+    .min(1)
+    .max(REFERENCE_MAX_ROWS),
+  /** Optional, for the reader: library versions the model was saved with. */
+  trainedWith: z.record(z.string().max(64), z.string().max(64)).optional(),
+  description: z.string().max(2000).optional(),
+});
+
+export type ReferenceFile = z.infer<typeof ReferenceFileSchema>;
+
+export const ImportReferenceSchema = z.object({
+  /** The PI source the deployed model reads its live inputs from. */
+  sourceId: z.string().uuid(),
+  reference: ReferenceFileSchema,
+});
+
+export class ImportReferenceDto extends createZodDto(ImportReferenceSchema) {}
+
+/**
  * MODEL-IMPORT-004. Start the sandbox check of the uploaded file.
  *
  * `trainTestSplit` is the share of the picked time range that is SKIPPED before

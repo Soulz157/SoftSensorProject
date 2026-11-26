@@ -197,3 +197,23 @@ describe('ModelImportAuthorizedService.startImportRunService', () => {
     expect(runs.launchDraftRun).not.toHaveBeenCalled();
   });
 });
+
+describe('a check on a reference-file dataset (MODEL-IMPORT-007)', () => {
+  it('scores every reference row', async () => {
+    const { svc, runs } = build({
+      ownsWorkspace: true,
+      dataset: {
+        ...DATASET,
+        pipelineConfig: {
+          ...DATASET.pipelineConfig,
+          inputOrigin: 'reference-file',
+        },
+      },
+    });
+    await svc.startImportRunService(USER, DRAFT_ID, {});
+    expect(runs.launchDraftRun.mock.calls[0][1].hyperparameters).toEqual({
+      importId: 'import-1',
+      scoreAllRows: true,
+    });
+  });
+});

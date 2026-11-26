@@ -856,6 +856,81 @@ export class DatasetDraftAuthorizedService {
       ),
     );
 
+    return this.recordDraftBronze(user, draftId, {
+      artifactId,
+      runId,
+      startedAt,
+      stats,
+    });
+  }
+
+  /**
+   * MODEL-IMPORT-007. Materialize the draft's BRONZE artifact from rows the
+   * caller already holds (an uploaded model's reference file) instead of a
+   * fetch. The source still has to be one of the draft's own — it is where the
+   * deployed model's live inputs are read from — but nothing is read from it
+   * here. The rows are parsed by the connector as data, the same row-major
+   * path a SQL result takes.
+   */
+  async materializeDraftRowsArtifactService(
+    user: Auth.UserPayload,
+    draftId: string,
+    dto: { sourceId: string; tags: string[]; rows: Record<string, unknown>[] },
+  ) {
+    const draft = await this.assertDraftAccess(draftId, user);
+    if (!draft.sourceIds.includes(dto.sourceId)) {
+      throw new AppException({
+        statusCode: 404,
+        message: 'Data source not found',
+        type: 'ERROR',
+      });
+    }
+
+    const artifactId = randomUUID();
+    const runId = randomUUID();
+    const startedAt = Date.now();
+    const scope = `drafts/${draftId}`;
+
+    const stats = ArtifactStatsSchema.parse(
+      await postToPython(
+        '/v1/preprocess/materialize',
+        {
+          target_key: artifactKey(scope, artifactId, 'BRONZE'),
+          rows: {
+            timestamp_column: 'timestamp',
+            tags: dto.tags,
+            rows: dto.rows,
+          },
+        },
+        PYTHON_TIMEOUT.preprocess,
+      ),
+    );
+
+    return this.recordDraftBronze(user, draftId, {
+      artifactId,
+      runId,
+      startedAt,
+      stats,
+    });
+  }
+
+  /** The BRONZE row a materialize just committed bytes for, plus the draft's
+   *  pointer to it. Shared by the fetch and the inline-rows paths. */
+  private async recordDraftBronze(
+    user: Auth.UserPayload,
+    draftId: string,
+    {
+      artifactId,
+      runId,
+      startedAt,
+      stats,
+    }: {
+      artifactId: string;
+      runId: string;
+      startedAt: number;
+      stats: ReturnType<typeof ArtifactStatsSchema.parse>;
+    },
+  ) {
     // Same shape as the saved-dataset path: artifact row + owner's pointer,
     // together, so a committed artifact the draft does not point at is never
     // invisible to a read. `datasetId` stays null — adoption at Save sets it

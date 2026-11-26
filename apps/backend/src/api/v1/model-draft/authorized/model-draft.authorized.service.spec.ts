@@ -1009,6 +1009,34 @@ describe('ModelDraftAuthorizedService — saveDraftService (MODEL-FLOW-007)', ()
       });
     });
 
+    it('saves a reference-file run (ratio 0, nothing held for training) with no split recorded', async () => {
+      const prisma = importedPrisma({
+        modelTrainingRun: {
+          findUnique: jest.fn().mockResolvedValue({
+            ...IMPORTED_RUN,
+            hyperparameters: { importId: 'import-1', scoreAllRows: true },
+            splitSpec: {
+              method: 'chronological',
+              ratio: 0,
+              cut_timestamp: '2026-10-01 08:00:00',
+              train_rows: 0,
+              test_rows: 120,
+              source_rows: 130,
+              labelled_rows: 120,
+            },
+          }),
+          update: jest.fn(),
+        },
+      });
+      const service = makeService(prisma);
+
+      await expect(
+        service.saveDraftService(USER, 'draft-1', { name: 'Uploaded pH' }),
+      ).resolves.toMatchObject({ statusCode: 201 });
+      const config = prisma.tx.model.create.mock.calls[0][0].data.data.config;
+      expect(config).not.toHaveProperty('trainTestSplit');
+    });
+
     it('needs no approval to SAVE: approval gates running it, not keeping it', async () => {
       const prisma = importedPrisma();
       const service = makeService(prisma);

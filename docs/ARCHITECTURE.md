@@ -352,8 +352,9 @@ only step that creates a `Model`.** Everything before it works on the draft.
 
 ```
 Step 1  upload bytes ─▶ inspect container reads the input names (a hint)
-        pick source, tags, range ─▶ raw dataset (no cleaning, no scaling)
+        pick the PI source + the reference JSON ─▶ raw dataset from its rows
 Step 3  check container loads the file, refuses it with a reason or scores it
+        on every reference row; reported metrics shown beside measured ones
 Step 5  Evaluation, unchanged (reads the same run state a training run writes)
 Step 6  Save Model ─▶ version 1 (STAGING)
         admin approves the file ─▶ promote ─▶ schedule ─▶ served
@@ -372,10 +373,24 @@ Step 6  Save Model ─▶ version 1 (STAGING)
   refuses a `MODE` it does not know instead of training. `inspect` writes only
   the `ModelImport.inspect*` columns, never `status`, `validation` or approval:
   it is a hint, and the Step 3 check stays the authority.
+- **Reference file, no fetch (MODEL-IMPORT-007).** The upload comes with a JSON
+  reference file (`docs/model-import-reference.schema.json`, example beside it):
+  `schemaVersion`, `target`, `inputs`, `metrics` (`r2`/`rmse`/`mae` required),
+  `rows` (`timestamp` + every input and the target, `null` when missing). Step 1
+  no longer picks tags or a time range: `POST /model-drafts/:id/import/reference`
+  saves the rows through `/v1/preprocess/materialize` (`rows` source, same
+  converter as a SQL result) as the import dataset, so the identity spec, PSI
+  reference, residual baseline and Save are unchanged. The PI source is still
+  picked: the deployed model reads these tags live, and Step 1 checks they exist
+  on it. The run is launched with `scoreAllRows` (trainer ≥ 1.0.30), so every
+  labelled row is scored. The file's own metrics are kept in the dataset's
+  `pipelineConfig.referenceMetrics` and shown in Step 3; the model is saved and
+  monitored with the measured ones, never the reported ones. The fetch route
+  (`/import/dataset`) still exists but the UI no longer calls it.
 - **Input order.** A model that recorded its column names is fed in its own
-  order, whatever order the tags were picked in. One fitted on a plain array
-  records only a count, so the picked order is the model's order and cannot be
-  checked: Step 1 lets the user reorder or paste a list and says so.
+  order, whatever order the reference file lists them in. One fitted on a plain
+  array records only a count, so the file's `inputs` order is the model's order
+  and cannot be checked.
 - **New versions.** An uploaded model is improved by uploading a new file, not by
   retraining (the platform has no pipeline to refit; `triggerRetrainService`
   refuses it). "Upload a new version" opens the same flow with
@@ -393,7 +408,8 @@ Step 6  Save Model ─▶ version 1 (STAGING)
 | `SERVING_MODE` (apps/serving)                | `shared` (default) or `imported`                                 |
 
 Trainer image 1.0.29 carries the `imported` and `inspect` modes. An older image
-fails both.
+fails both. 1.0.30 adds `scoreAllRows` for reference-file runs; 1.0.29 ignores
+it and scores only the later half of the reference rows.
 
 The trust model, the approval gate and the two serving instances are in
 `docs/SECURITY.md` §5. Azure runs the isolated instance as

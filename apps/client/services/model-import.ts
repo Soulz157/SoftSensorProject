@@ -60,6 +60,30 @@ export interface ImportDatasetInput {
   endTime: string
 }
 
+/** MODEL-IMPORT-007. Metrics the model's trainer reported. `r2`, `rmse` and
+ *  `mae` are required; any other numeric metric is kept as given. */
+export type ReferenceMetrics = {
+  r2: number
+  rmse: number
+  mae: number
+} & Record<string, number>
+
+/** MODEL-IMPORT-007. The reference file that comes with an uploaded model
+ *  (docs/model-import-reference.schema.json). */
+export interface ReferenceFile {
+  schemaVersion: 1
+  /** The lab tag the model predicts. */
+  target: string
+  /** The model's input tags. */
+  inputs: string[]
+  metrics: ReferenceMetrics
+  /** One object per time: `timestamp` (ISO 8601), every input and the target;
+   *  `null` for a missing reading. */
+  rows: Record<string, number | string | null>[]
+  trainedWith?: Record<string, string>
+  description?: string
+}
+
 export interface ImportDatasetResult {
   datasetId: string
   datasetName: string
@@ -94,6 +118,16 @@ export const modelImportService = {
     body: ImportDatasetInput,
   ): Promise<ApiResponse<ImportDatasetResult>> =>
     fetchClient(`${one(draftId)}/dataset`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  /** MODEL-IMPORT-007. The import dataset from the reference file, no fetch. */
+  createFromReference: (
+    draftId: string,
+    body: { sourceId: string; reference: ReferenceFile },
+  ): Promise<ApiResponse<ImportDatasetResult>> =>
+    fetchClient(`${one(draftId)}/reference`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),

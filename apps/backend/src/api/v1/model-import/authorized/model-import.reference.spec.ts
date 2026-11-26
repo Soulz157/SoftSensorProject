@@ -1,0 +1,243 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- jest mocks are `any` by design */
+import { ModelImportAuthorizedService } from './model-import.authorized.service';
+import {
+  ImportReferenceSchema,
+  type ReferenceFile,
+} from './dto/model-import.authorized.dto';
+import { writeIdentityFeatureSpec } from '@/lib/python-preprocess-client';
+import { referenceProblem, referenceRows } from '@/lib/model-import-reference';
+
+jest.mock('@/lib/python-client', () => ({
+  postToPython: jest.fn(),
+  PYTHON_TIMEOUT: { metadata: 1000 },
+}));
+jest.mock('@/lib/python-preprocess-client', () => ({
+  writeIdentityFeatureSpec: jest.fn(),
+}));
+
+/**
+ * MODEL-IMPORT-007. The import dataset can come from the uploaded model's own
+ * reference JSON instead of a fetch. Same dataset sequence, no Model row.
+ */
+
+const OWNER = { id: 'user-1', role: 'MEMBER' } as Auth.UserPayload;
+const DRAFT = {
+  id: 'abcdef12-0000-4000-8000-000000000000',
+  name: 'Boiler efficiency',
+  workspaceId: 'ws-1',
+  status: 'ACTIVE',
+  datasetId: null,
+};
+const SOURCE_ID = '00000000-0000-4000-8000-0000000000aa';
+
+const LABELLED = Array.from({ length: 30 }, (_, i) => ({
+  timestamp: new Date(Date.UTC(2026, 9, 1, i)).toISOString(),
+  'FI101.PV': 12 + i,
+  'TI205.PV': 300 + i,
+  'U101FBP.lab': 4 + i / 10,
+}));
+
+function reference(over: Partial<ReferenceFile> = {}): ReferenceFile {
+  return {
+    schemaVersion: 1,
+    target: 'U101FBP.lab',
+    inputs: ['FI101.PV', 'TI205.PV'],
+    metrics: { r2: 0.91, rmse: 0.42, mae: 0.31 },
+    rows: [
+      { ...LABELLED[0], ignored: 'x' },
+      ...LABELLED.slice(1),
+      {
+        timestamp: '2026-10-03T09:00:00+07:00',
+        'FI101.PV': 12.7,
+        'TI205.PV': null,
+        'U101FBP.lab': null,
+      },
+    ],
+    ...over,
+  };
+}
+
+function build() {
+  (writeIdentityFeatureSpec as jest.Mock).mockResolvedValue({
+    feature_spec_key: 'k',
+    feature_hash: 'h',
+  });
+  const prisma: any = {
+    modelDraft: {
+      findFirst: jest.fn().mockResolvedValue(DRAFT),
+      update: jest.fn().mockResolvedValue({}),
+    },
+    dataSource: { findFirst: jest.fn().mockResolvedValue({ id: SOURCE_ID }) },
+    workspace: { findFirst: jest.fn().mockResolvedValue({ id: 'ws-1' }) },
+    workspaceMember: { findFirst: jest.fn().mockResolvedValue(null) },
+    datasetArtifact: {
+      findUniqueOrThrow: jest.fn().mockResolvedValue({ objectKey: 'b' }),
+      update: jest.fn().mockResolvedValue({}),
+    },
+    model: { create: jest.fn() },
+  };
+  const datasetDrafts: Record<string, jest.Mock> = {
+    createDraftService: jest
+      .fn()
+      .mockResolvedValue({ data: { id: 'dsdraft-1' } }),
+    materializeDraftArtifactService: jest.fn(),
+    materializeDraftRowsArtifactService: jest
+      .fn()
+      .mockResolvedValue({ data: { id: 'bronze-1' } }),
+    promoteDraftArtifactToFinalService: jest.fn().mockResolvedValue({
+      data: { id: 'final-1', rowCount: 2, columnCount: 7, missingPct: 10 },
+    }),
+    saveDraftAsDatasetService: jest.fn().mockResolvedValue({
+      data: { id: 'dataset-1', versionId: 'version-1' },
+    }),
+    abandonDraftService: jest.fn().mockResolvedValue({}),
+  };
+  const svc = new ModelImportAuthorizedService(
+    prisma as never,
+    datasetDrafts as never,
+    {} as never,
+    { start: jest.fn() } as never,
+  );
+  return { svc, prisma, datasetDrafts };
+}
+
+describe('ModelImportAuthorizedService.createImportReferenceService', () => {
+  it('builds the import dataset from the file’s rows, never fetching', async () => {
+    const { svc, prisma, datasetDrafts } = build();
+
+    const res = await svc.createImportReferenceService(OWNER, DRAFT.id, {
+      sourceId: SOURCE_ID,
+      reference: reference(),
+    });
+
+    expect(
+      datasetDrafts.materializeDraftArtifactService,
+    ).not.toHaveBeenCalled();
+    const [, dsDraft, body] =
+      datasetDrafts.materializeDraftRowsArtifactService.mock.calls[0];
+    expect(dsDraft).toBe('dsdraft-1');
+    expect(body.sourceId).toBe(SOURCE_ID);
+    expect(body.tags).toEqual(['FI101.PV', 'TI205.PV', 'U101FBP.lab']);
+    // Only the keys the artifact is built from are forwarded.
+    expect(body.rows[0]).not.toHaveProperty('ignored');
+
+    const save = datasetDrafts.saveDraftAsDatasetService.mock.calls[0][2];
+    expect(save.pipelineConfig).toMatchObject({
+      origin: 'model-import',
+      rawInput: true,
+      featureTags: ['FI101.PV', 'TI205.PV'],
+      targetTag: 'U101FBP.lab',
+      inputOrigin: 'reference-file',
+      referenceMetrics: { r2: 0.91, rmse: 0.42, mae: 0.31 },
+      referenceRowCount: 31,
+    });
+    expect(prisma.modelDraft.update).toHaveBeenCalledWith({
+      where: { id: DRAFT.id },
+      data: { datasetId: 'dataset-1', targetY: 'U101FBP.lab' },
+    });
+    expect(res.data).toMatchObject({ datasetId: 'dataset-1', rowCount: 2 });
+    expect(prisma.model.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unusable file with a 422 before creating anything', async () => {
+    const { svc, datasetDrafts } = build();
+    await expect(
+      svc.createImportReferenceService(OWNER, DRAFT.id, {
+        sourceId: SOURCE_ID,
+        reference: reference({ inputs: ['FI101.PV', 'U101FBP.lab'] }),
+      }),
+    ).rejects.toMatchObject({ statusCode: 422 });
+    expect(datasetDrafts.createDraftService).not.toHaveBeenCalled();
+  });
+});
+
+describe('referenceProblem', () => {
+  it('accepts a complete file', () => {
+    expect(referenceProblem(reference())).toBeNull();
+  });
+
+  it.each([
+    [{ inputs: ['A', 'A'] }, 'more than once'],
+    [{ inputs: ['A', 'U101FBP.lab'] }, 'also listed'],
+    [{ inputs: ['timestamp'] }, 'time of each row'],
+    [
+      { rows: [{ 'FI101.PV': 1, 'TI205.PV': 1, 'U101FBP.lab': 1 }] },
+      'ISO 8601',
+    ],
+    [
+      {
+        rows: [
+          {
+            timestamp: '2026-10-01T08:00:00Z',
+            'FI101.PV': 1,
+            'U101FBP.lab': 1,
+          },
+        ],
+      },
+      'TI205.PV',
+    ],
+    [
+      {
+        rows: [
+          {
+            timestamp: '2026-10-01T08:00:00Z',
+            'FI101.PV': 1,
+            'TI205.PV': 1,
+            'U101FBP.lab': null,
+          },
+        ],
+      },
+      'at least 30',
+    ],
+  ])('names the problem %#', (over, expected) => {
+    expect(
+      referenceProblem(reference(over as Partial<ReferenceFile>)),
+    ).toContain(expected);
+  });
+
+  it('refuses a time used twice', () => {
+    expect(
+      referenceProblem(reference({ rows: [...LABELLED, { ...LABELLED[0] }] })),
+    ).toContain('repeat');
+  });
+
+  it('keeps only the timestamp, inputs and target of each row', () => {
+    expect(referenceRows(reference())[30]).toEqual({
+      timestamp: '2026-10-03T09:00:00+07:00',
+      'FI101.PV': 12.7,
+      'TI205.PV': null,
+      'U101FBP.lab': null,
+    });
+  });
+});
+
+describe('ImportReferenceSchema', () => {
+  it('requires schemaVersion 1 and the three core metrics', () => {
+    const ok = ImportReferenceSchema.safeParse({
+      sourceId: SOURCE_ID,
+      reference: reference(),
+    });
+    expect(ok.success).toBe(true);
+    const noMae = ImportReferenceSchema.safeParse({
+      sourceId: SOURCE_ID,
+      reference: { ...reference(), metrics: { r2: 1, rmse: 0 } },
+    });
+    expect(noMae.success).toBe(false);
+    const v2 = ImportReferenceSchema.safeParse({
+      sourceId: SOURCE_ID,
+      reference: { ...reference(), schemaVersion: 2 },
+    });
+    expect(v2.success).toBe(false);
+  });
+
+  it('keeps extra numeric metrics the trainer reported', () => {
+    const parsed = ImportReferenceSchema.parse({
+      sourceId: SOURCE_ID,
+      reference: {
+        ...reference(),
+        metrics: { r2: 0.9, rmse: 1, mae: 1, mape: 3.2 },
+      },
+    });
+    expect(parsed.reference.metrics.mape).toBe(3.2);
+  });
+});

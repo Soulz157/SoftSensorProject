@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "target": "LAB_TAG.lab",
+  "inputs": ["INPUT_TAG_1.PV", "INPUT_TAG_2.PV"],
+  "metrics": { "r2": 0.91, "rmse": 0.42, "mae": 0.31 },
+  "rows": [
+    {
+      "timestamp": "2026-10-01T08:00:00+07:00",
+      "INPUT_TAG_1.PV": 12.5,
+      "INPUT_TAG_2.PV": 301.2,
+      "LAB_TAG.lab": 4.1
+    },
+    {
+      "timestamp": "2026-10-01T09:00:00+07:00",
+      "INPUT_TAG_1.PV": 12.7,
+      "INPUT_TAG_2.PV": 300.8,
+      "LAB_TAG.lab": null
+    }
+  ],
+  "trainedWith": { "scikit-learn": "1.5.2" },
+  "description": "Optional note about how and on what the model was trained."
+}

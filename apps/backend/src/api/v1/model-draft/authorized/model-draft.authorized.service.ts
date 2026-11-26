@@ -685,7 +685,11 @@ export class ModelDraftAuthorizedService {
     }
 
     const ratio = this.extractSplitRatio(run.splitSpec);
-    const trainTestSplit = ratio != null ? Math.round(ratio * 100) : undefined;
+    // MODEL-IMPORT-007. An uploaded model scored on its reference rows has
+    // ratio 0: nothing was held for training, so there is no split to record
+    // (and 0 is outside the schema's 50-95 percentage).
+    const trainTestSplit =
+      ratio != null && ratio > 0 ? Math.round(ratio * 100) : undefined;
     // T12. `null` for every non-CV run, which is what makes this an additive
     // field rather than a behaviour change for the rows that already exist.
     const crossValidation = this.extractCvConfig(

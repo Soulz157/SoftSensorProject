@@ -1,5 +1,6 @@
 import { atom } from 'jotai'
-import type { ModelImportInfo } from '@/services/model-import'
+import type { ModelImportInfo, ReferenceFile } from '@/services/model-import'
+import type { ReferenceSummary } from '@/lib/model-import-reference'
 
 /**
  * MODEL-IMPORT-005. Client state of the "Upload a model" path in Create Model.
@@ -14,25 +15,32 @@ export type ModelPath = 'train' | 'upload'
 
 export const mpPathAtom = atom<ModelPath>('train')
 
-/** What the user picked for the uploaded model: where its inputs come from. */
+/** What the user picked for the uploaded model: where its live inputs come
+ *  from, and the tags its reference file names. */
 export interface ImportSetup {
   sourceId: string
-  /** Model inputs, in the order the user listed them. */
+  /** Model inputs, as the reference file lists them. */
   featureTags: string[]
   /** The lab measurement the model predicts. */
   targetTag: string
-  /** `datetime-local` values (local time, no zone). */
-  start: string
-  end: string
 }
 
 export const EMPTY_IMPORT_SETUP: ImportSetup = {
   sourceId: '',
   featureTags: [],
   targetTag: '',
-  start: '',
-  end: '',
 }
+
+/**
+ * MODEL-IMPORT-007. The reference file picked in Step 1, parsed. Held until
+ * the import dataset is built from it; only the summary is read after that.
+ */
+export interface ImportReference {
+  reference: ReferenceFile
+  summary: ReferenceSummary
+}
+
+export const mpImportReferenceAtom = atom<ImportReference | null>(null)
 
 export const mpImportSetupAtom = atom<ImportSetup>(EMPTY_IMPORT_SETUP)
 
@@ -57,6 +65,7 @@ export const mpTargetModelAtom = atom<TargetModel | null>(null)
 export const resetModelImportAtom = atom(null, (_get, set) => {
   set(mpPathAtom, 'train')
   set(mpImportSetupAtom, EMPTY_IMPORT_SETUP)
+  set(mpImportReferenceAtom, null)
   set(mpImportFileAtom, null)
   set(mpImportRunIdAtom, null)
   set(mpTargetModelAtom, null)

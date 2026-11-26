@@ -1,39 +1,34 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import {
-  CalendarRange,
   Database,
   Download,
+  FileJson,
   FileUp,
   Loader2,
   RotateCw,
-  Tags,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { CalendarDateTimePicker } from '@/components/calendar-date-time-picker'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { SourceCard } from '@/app/(default)/data-studio/create/components/data-source-picker'
 import { useDataSources } from '@/hooks/use-data-sources'
-import { useImportTagSearch } from '@/hooks/model/use-import-tag-search'
 import { useImportInspection } from '@/hooks/model/use-import-inspection'
-import { ImportInputsSection } from './import-inputs-section'
-import { ImportPresetPicker } from './import-preset-picker'
+import { useTagResolution } from '@/hooks/dataset/use-tag-resolution'
 import type { UseModelImportResult } from '@/hooks/model/use-model-import'
 import {
   formatBytes,
   inputKnowledge,
-  pickableWindow,
-  toggleTag,
+  type InputKnowledge,
 } from '@/lib/model-import-setup'
+import {
+  formatMetric,
+  referenceInputsProblem,
+  referenceTemplate,
+} from '@/lib/model-import-reference'
 import { MODEL_FILE_EXTENSIONS } from '@/services/model-import'
-import { cn } from '@/lib/utils'
 
 interface Props {
   imp: UseModelImportResult
-  /** For the workspace's feature presets. */
-  workspaceId: string
 }
 
 /** One card's heading: icon, title, and what the card is for. Same shape as
@@ -58,58 +53,22 @@ function CardHeading({
 
 const CARD = 'space-y-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10'
 
-/** The pressed/unpressed small toggle the Data Studio fetch settings use. */
-function RoleToggle({
-  pressed,
-  disabled,
-  onClick,
-  children,
-}: {
-  pressed: boolean
-  disabled?: boolean
-  onClick: () => void
-  children: React.ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        'h-7 rounded-md px-2.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-40',
-        pressed
-          ? 'bg-primary text-primary-foreground'
-          : 'bg-transparent text-foreground ring-1 ring-border hover:bg-muted',
-      )}
-    >
-      {children}
-    </button>
-  )
-}
-
 /**
- * MODEL-IMPORT-005. Step 1 of the "Upload a model" path, in place of the dataset
- * picker: the model file, then where its inputs come from and over which period.
+ * MODEL-IMPORT-005/007. Step 1 of the "Upload a model" path, in place of the
+ * dataset picker: the model file, the PI source its live inputs are read from
+ * once deployed, and its reference file.
  *
- * Laid out like the Data Studio fetch step (source cards, then the tags, then
- * the time range with Fetch Data under it), so the same job looks the same in
- * both places. Only PI sources are listed — the ones the tag search can browse.
- * The file is stored as bytes and is not opened until the check in Step 3.
+ * Nothing is fetched here. The reference file names the input and lab tags,
+ * carries the readings the model is scored on and the metrics its trainer
+ * reported; "Use reference file" saves those rows as the import dataset. Only
+ * PI sources are listed — the ones a deployed model can read live. The model
+ * file is stored as bytes and is not opened until the check in Step 3.
  */
-export function ImportSourcePanel({ imp, workspaceId }: Props) {
-  const { setup, file, busy, error, problem, datasetReady } = imp
+export function ImportSourcePanel({ imp }: Props) {
+  const { setup, file, busy, error } = imp
   const { sources, loading: sourcesLoading } = useDataSources()
   const piSources = sources.filter(s => s.type === 'aveva')
-  const [query, setQuery] = useState('')
-  const search = useImportTagSearch(setup.sourceId, query)
   const fileInput = useRef<HTMLInputElement>(null)
-  // Fixed when the panel opens, so the pickable span does not shift under a
-  // user who is mid-selection.
-  const [pickable] = useState(() => pickableWindow(new Date()))
-
-  const isInput = (tag: string) => setup.featureTags.includes(tag)
-  const fetching = busy === 'dataset'
 
   // What the isolated container read from the file: names, a count, or
   // nothing yet. It decides whether the user has an order to get right.
@@ -184,7 +143,7 @@ export function ImportSourcePanel({ imp, workspaceId }: Props) {
         <CardHeading
           icon={Database}
           title="Data source"
-          hint="Where the model's input tags are read from"
+          hint="Where the deployed model reads its input tags live"
         />
         {sourcesLoading ? (
           <p className="text-xs text-muted-foreground">Loading sources…</p>
@@ -205,12 +164,9 @@ export function ImportSourcePanel({ imp, workspaceId }: Props) {
                 selected={setup.sourceId === s.id}
                 onSelect={() => {
                   if (setup.sourceId === s.id) return
-                  // A different source has different tags: start them over.
-                  imp.updateSetup({
-                    sourceId: s.id,
-                    featureTags: [],
-                    targetTag: '',
-                  })
+                  // The reference file's tags stay; they are checked against
+                  // the newly picked source below.
+                  imp.updateSetup({ sourceId: s.id })
                 }}
               />
             ))}
@@ -219,225 +175,224 @@ export function ImportSourcePanel({ imp, workspaceId }: Props) {
       </div>
 
       {setup.sourceId && (
-        <>
-          {/* ── Tags ───────────────────────────────────────────────────── */}
-          <div className={CARD}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardHeading
-                icon={Tags}
-                title="Tags"
-                hint="Mark each model input, and the lab tag it predicts"
-              />
-              <ImportPresetPicker workspaceId={workspaceId} imp={imp} />
-            </div>
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <div className="grid gap-1.5">
-                <Label htmlFor="import-tag-search" className="text-xs">
-                  Find tags
-                </Label>
-                <Input
-                  id="import-tag-search"
-                  type="search"
-                  className="h-9 text-sm"
-                  value={query}
-                  onChange={e => setQuery(e.target.value)}
-                  placeholder="Part of a tag name…"
-                />
-                <div
-                  className="max-h-72 overflow-auto rounded-lg ring-1 ring-foreground/10"
-                  role="group"
-                  aria-label="Matching tags"
-                >
-                  {search.loading ? (
-                    <p className="px-3 py-3 text-xs text-muted-foreground">
-                      Searching…
-                    </p>
-                  ) : search.error ? (
-                    <p className="px-3 py-3 text-xs text-destructive">
-                      {search.error}
-                    </p>
-                  ) : search.tags.length === 0 ? (
-                    <p className="px-3 py-3 text-xs text-muted-foreground">
-                      No tags match.
-                    </p>
-                  ) : (
-                    <ul className="divide-y divide-border/50">
-                      {search.tags.map(tag => {
-                        const name = tag.tag_name
-                        const lab = setup.targetTag === name
-                        const input = isInput(name)
-                        return (
-                          <li
-                            key={name}
-                            className={cn(
-                              'flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/20',
-                              (input || lab) && 'bg-primary/5',
-                            )}
-                          >
-                            <span className="min-w-0 flex-1">
-                              <span
-                                className="block truncate font-mono text-xs text-foreground"
-                                title={name}
-                              >
-                                {name}
-                              </span>
-                              {(tag.description || tag.unit) && (
-                                <span className="block truncate text-[11px] text-muted-foreground">
-                                  {[tag.description, tag.unit]
-                                    .filter(Boolean)
-                                    .join(' · ')}
-                                </span>
-                              )}
-                            </span>
-                            <RoleToggle
-                              pressed={input}
-                              disabled={lab}
-                              onClick={() =>
-                                imp.updateSetup({
-                                  featureTags: toggleTag(
-                                    setup.featureTags,
-                                    name,
-                                  ),
-                                })
-                              }
-                            >
-                              Input
-                            </RoleToggle>
-                            <RoleToggle
-                              pressed={lab}
-                              disabled={input}
-                              onClick={() =>
-                                imp.updateSetup({ targetTag: lab ? '' : name })
-                              }
-                            >
-                              Lab
-                            </RoleToggle>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  )}
-                </div>
-                {search.hasMore && (
-                  <p className="text-[11px] text-muted-foreground">
-                    More tags match than are shown. Type more of the name to
-                    narrow the list.
-                  </p>
-                )}
-              </div>
-
-              <ImportInputsSection
-                imp={imp}
-                knowledge={knowledge}
-                inspecting={inspection.inspecting}
-                inspectionError={inspectionError}
-              />
-            </div>
-          </div>
-
-          {/* ── Time range + Fetch Data ────────────────────────────────── */}
-          <div className={CARD}>
-            <CardHeading
-              icon={CalendarRange}
-              title="Time range"
-              hint="The readings the model is scored on"
-            />
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
-                <Label htmlFor="import-start" className="text-xs">
-                  Start
-                </Label>
-                <CalendarDateTimePicker
-                  id="import-start"
-                  label="Fetch window start"
-                  value={setup.start}
-                  onChange={start => imp.updateSetup({ start })}
-                  dataBounds={pickable}
-                  allowed={{
-                    min: pickable.min,
-                    max: setup.end || pickable.max,
-                  }}
-                  defaultTime="00:00"
-                  resetTimeOnDayPick
-                  disabled={fetching}
-                  className="w-full"
-                />
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="import-end" className="text-xs">
-                  End
-                </Label>
-                <CalendarDateTimePicker
-                  id="import-end"
-                  label="Fetch window end"
-                  value={setup.end}
-                  onChange={end => imp.updateSetup({ end })}
-                  dataBounds={pickable}
-                  allowed={{
-                    min: setup.start || pickable.min,
-                    max: pickable.max,
-                  }}
-                  defaultTime="23:59"
-                  resetTimeOnDayPick
-                  disabled={fetching}
-                  className="w-full"
-                />
-              </div>
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              Readings for the tags above are fetched raw, with no cleaning or
-              scaling. Only rows that have a lab value are scored, so pick a
-              period that covers your lab results.
-            </p>
-
-            <Button
-              className="w-full"
-              variant={datasetReady ? 'outline' : 'default'}
-              disabled={problem !== null || busy !== null}
-              onClick={() => void imp.prepareDataset()}
-            >
-              {fetching ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Fetching…
-                </>
-              ) : (
-                <>
-                  {datasetReady ? (
-                    <RotateCw className="mr-2 h-4 w-4" />
-                  ) : (
-                    <Download className="mr-2 h-4 w-4" />
-                  )}
-                  {datasetReady ? 'Re-fetch' : 'Fetch Data'}
-                </>
-              )}
-            </Button>
-
-            {error ? (
-              <p role="alert" className="text-[11px] text-destructive">
-                {error}
-              </p>
-            ) : datasetReady ? (
-              <p
-                role="status"
-                className="text-[11px] text-emerald-600 dark:text-emerald-400"
-              >
-                Data fetched. Continue to review it.
-              </p>
-            ) : problem ? (
-              <p className="text-[11px] text-muted-foreground">{problem}</p>
-            ) : null}
-          </div>
-        </>
+        <ReferenceCard
+          imp={imp}
+          knowledge={knowledge}
+          inspecting={inspection.inspecting}
+          inspectionError={inspectionError}
+        />
       )}
 
-      {/* Before a source is picked the time-range card is not shown, so an
+      {/* Before a source is picked the reference card is not shown, so an
           upload error has to surface here. */}
       {!setup.sourceId && error && (
         <p role="alert" className="text-[11px] text-destructive">
           {error}
         </p>
       )}
+    </div>
+  )
+}
+
+/**
+ * MODEL-IMPORT-007. The reference file: picked, read in the browser, its tags
+ * checked against the model file and the source, then sent as the import
+ * dataset.
+ */
+function ReferenceCard({
+  imp,
+  knowledge,
+  inspecting,
+  inspectionError,
+}: {
+  imp: UseModelImportResult
+  knowledge: InputKnowledge
+  inspecting: boolean
+  inspectionError: string | null
+}) {
+  const { setup, reference, busy, error, problem, datasetReady } = imp
+  const jsonInput = useRef<HTMLInputElement>(null)
+  const summary = reference?.summary ?? null
+  const building = busy === 'dataset'
+
+  const tags = summary ? [...summary.inputs, summary.target] : []
+  const resolution = useTagResolution(tags, [setup.sourceId])
+  const notOnSource = resolution.error ? [] : resolution.notFound
+  // Found only under another letter case: the live fetch names the column the
+  // way PI spells it, so the model would not find its input.
+  const caseOnly = tags.flatMap(name => {
+    const actual = resolution.resolved.get(name)?.actualName
+    return actual && actual !== name ? [`${name} (PI: ${actual})`] : []
+  })
+  const inputsProblem = summary
+    ? referenceInputsProblem(summary.inputs, knowledge)
+    : null
+  const blocked =
+    problem ??
+    inputsProblem ??
+    (notOnSource.length || caseOnly.length ? 'tags' : null)
+
+  const downloadTemplate = () => {
+    const url = URL.createObjectURL(
+      new Blob([referenceTemplate()], { type: 'application/json' }),
+    )
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'model-reference.template.json'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return (
+    <div className={CARD}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <CardHeading
+          icon={FileJson}
+          title="Reference file"
+          hint="The tags, the readings the model is scored on, and its metrics"
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="h-7 text-xs"
+          onClick={downloadTemplate}
+        >
+          <Download className="mr-1.5 h-3.5 w-3.5" />
+          Download template
+        </Button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        {summary ? (
+          <p className="min-w-0 flex-1 truncate text-sm text-foreground">
+            {summary.fileName}
+          </p>
+        ) : (
+          <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+            A JSON file from whoever trained the model: its input and lab tags,
+            the reference readings, and the metrics they measured.
+          </p>
+        )}
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy !== null}
+          onClick={() => jsonInput.current?.click()}
+        >
+          <FileJson className="mr-2 h-3.5 w-3.5" />
+          {summary ? 'Replace file' : 'Choose file'}
+        </Button>
+        <input
+          ref={jsonInput}
+          type="file"
+          accept=".json,application/json"
+          className="sr-only"
+          aria-label="Reference file"
+          onChange={e => {
+            const picked = e.target.files?.[0]
+            e.target.value = ''
+            if (picked) void imp.loadReference(picked)
+          }}
+        />
+      </div>
+
+      {summary && (
+        <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
+          <dt className="text-xs text-muted-foreground">Input tags</dt>
+          <dd className="break-words font-mono text-xs">
+            {summary.inputs.join(', ')}
+          </dd>
+          <dt className="text-xs text-muted-foreground">Lab tag</dt>
+          <dd className="font-mono text-xs">{summary.target}</dd>
+          <dt className="text-xs text-muted-foreground">Rows</dt>
+          <dd className="text-xs tabular-nums">
+            {summary.rowCount.toLocaleString()} (
+            {summary.labelledCount.toLocaleString()} with a lab value)
+          </dd>
+          <dt className="text-xs text-muted-foreground">Reported metrics</dt>
+          <dd className="text-xs tabular-nums">
+            {Object.entries(summary.metrics)
+              .map(([k, v]) => `${k.toUpperCase()} ${formatMetric(v)}`)
+              .join(' · ')}
+          </dd>
+        </dl>
+      )}
+
+      {summary && inspecting && (
+        <p className="text-[11px] text-muted-foreground" role="status">
+          Reading which inputs the model file expects…
+        </p>
+      )}
+      {summary && inspectionError && (
+        <p className="text-[11px] text-muted-foreground">
+          The model file could not be read yet ({inspectionError}). The check in
+          Step 3 compares the inputs again.
+        </p>
+      )}
+      {inputsProblem && (
+        <p role="alert" className="text-[11px] text-destructive">
+          {inputsProblem}
+        </p>
+      )}
+      {notOnSource.length > 0 && (
+        <p role="alert" className="text-[11px] text-destructive">
+          Not found on this data source: {notOnSource.slice(0, 8).join(', ')}
+          {notOnSource.length > 8 ? ' and more' : ''}. The deployed model reads
+          these tags live, so they must exist with exactly this name.
+        </p>
+      )}
+      {caseOnly.length > 0 && (
+        <p role="alert" className="text-[11px] text-destructive">
+          Spelled differently on this data source:{' '}
+          {caseOnly.slice(0, 8).join(', ')}. Use exactly the PI name, letter
+          case included.
+        </p>
+      )}
+      {resolution.error && summary && (
+        <p className="text-[11px] text-muted-foreground">
+          Could not confirm the tags on this source ({resolution.error}).
+        </p>
+      )}
+
+      <Button
+        className="w-full"
+        variant={datasetReady ? 'outline' : 'default'}
+        disabled={blocked !== null || busy !== null || resolution.loading}
+        onClick={() => void imp.prepareDataset()}
+      >
+        {building ? (
+          <>
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            Saving reference data…
+          </>
+        ) : (
+          <>
+            {datasetReady ? (
+              <RotateCw className="mr-2 h-4 w-4" />
+            ) : (
+              <FileUp className="mr-2 h-4 w-4" />
+            )}
+            {datasetReady ? 'Use again' : 'Use reference file'}
+          </>
+        )}
+      </Button>
+
+      {error ? (
+        <p role="alert" className="text-[11px] text-destructive">
+          {error}
+        </p>
+      ) : datasetReady ? (
+        <p
+          role="status"
+          className="text-[11px] text-emerald-600 dark:text-emerald-400"
+        >
+          Reference data saved. Continue to review it.
+        </p>
+      ) : problem ? (
+        <p className="text-[11px] text-muted-foreground">{problem}</p>
+      ) : null}
     </div>
   )
 }

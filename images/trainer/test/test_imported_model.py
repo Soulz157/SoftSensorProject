@@ -357,3 +357,32 @@ def test_trained_algorithms_do_not_take_this_road() -> None:
     )
     strategy = pipelines._select_strategy(prepared, None)  # type: ignore[arg-type]
     assert strategy is not pipelines.imported.run
+
+
+def test_a_reference_run_scores_every_labelled_row(harness) -> None:
+    """MODEL-IMPORT-007. Rows from the model's own reference file are its
+    evaluation set: none is skipped, whatever ratio the run carries."""
+    api, uploaded, _ = harness(
+        _fitted_pipeline(PICKED),
+        hyperparameters={"importId": "import-1", "scoreAllRows": True},
+    )
+    done = api.completed
+    assert done is not None and done["status"] == "SUCCEEDED"
+    assert done["metrics"]["test_rows"] == ROWS
+    assert done["splitSpec"]["train_rows"] == 0
+    assert done["splitSpec"]["test_rows"] == ROWS
+    assert done["splitSpec"]["ratio"] == 0.0
+    assert done["splitSpec"]["cut_timestamp"] == str(pd.Timestamp("2026-01-01"))
+    assert "predictions.parquet" in uploaded
+
+
+def test_a_reference_run_with_no_lab_value_is_refused(harness) -> None:
+    frame = _frame()
+    frame[f"{TARGET}__status"] = 1
+    # The shared preamble refuses it before the strategy runs, by name.
+    with pytest.raises(Exception, match="Good target"):
+        harness(
+            _fitted_pipeline(PICKED),
+            frame=frame,
+            hyperparameters={"importId": "import-1", "scoreAllRows": True},
+        )

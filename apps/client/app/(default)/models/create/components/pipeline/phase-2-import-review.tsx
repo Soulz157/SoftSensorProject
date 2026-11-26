@@ -15,10 +15,11 @@ interface Props {
  *
  * The usual Dataset Review is about data that has been through cleaning and
  * feature engineering and is about to be split for training. The data here is
- * the raw fetch the uploaded model will be scored on: nothing was cleaned or
- * scaled (the model's own Pipeline does that), nothing is split for training,
- * and it belongs to this draft alone, so there is no Data Studio dataset to
- * open or edit. This shows what was fetched and the roles each tag will play.
+ * the uploaded model's own reference rows (MODEL-IMPORT-007), which it will be
+ * scored on: nothing was cleaned or scaled (the model's own Pipeline does
+ * that), nothing is split for training, and it belongs to this draft alone, so
+ * there is no Data Studio dataset to open or edit. This shows what the
+ * reference file held and the roles each tag will play.
  */
 export function Phase2ImportReview({ nav }: Props) {
   const dataset = nav.selectedDataset
@@ -27,7 +28,7 @@ export function Phase2ImportReview({ nav }: Props) {
   if (!dataset) {
     return (
       <p className="text-sm text-muted-foreground">
-        Fetch the data in Step 1 first.
+        Use the reference file in Step 1 first.
       </p>
     )
   }
@@ -47,8 +48,9 @@ export function Phase2ImportReview({ nav }: Props) {
           Review the data
         </h2>
         <p className="text-xs text-muted-foreground">
-          This is the raw data the model will be scored on. Nothing has been
-          cleaned or scaled; the uploaded model handles its own preprocessing.
+          The readings from the reference file, which the model will be scored
+          on. Nothing has been cleaned or scaled; the uploaded model handles its
+          own preprocessing.
         </p>
       </div>
 
@@ -82,8 +84,8 @@ export function Phase2ImportReview({ nav }: Props) {
           </li>
         </ul>
         <p className="text-xs text-muted-foreground">
-          {setup.start.replace('T', ' ')} to {setup.end.replace('T', ' ')}. Rows
-          with a missing or bad value are not scored.
+          Every row with a lab value is scored, except where an input is
+          missing.
         </p>
       </div>
     </div>

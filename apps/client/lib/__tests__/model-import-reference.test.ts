@@ -1,0 +1,147 @@
+import { describe, expect, it } from 'vitest'
+import {
+  parseReferenceText,
+  referenceInputsProblem,
+  referenceTemplate,
+} from '../model-import-reference'
+
+/** MODEL-IMPORT-007. The reference file is read in the browser first, with
+ *  the same rules the server applies again. */
+
+const labelledRows = Array.from({ length: 30 }, (_, i) => ({
+  timestamp: new Date(Date.UTC(2026, 9, 1, i)).toISOString(),
+  TAG_A: i,
+  TAG_B: 2 * i,
+  LAB_X: 3 * i,
+}))
+
+const GOOD = {
+  schemaVersion: 1,
+  target: 'LAB_X',
+  inputs: ['TAG_A', 'TAG_B'],
+  metrics: { r2: 0.9, rmse: 1.2, mae: 0.8, mape: 3.1 },
+  rows: [
+    ...labelledRows,
+    {
+      timestamp: '2026-10-03T09:00:00+07:00',
+      TAG_A: 1,
+      TAG_B: null,
+      LAB_X: null,
+    },
+  ],
+}
+
+const parse = (doc: unknown) =>
+  parseReferenceText(JSON.stringify(doc), 'r.json')
+
+describe('parseReferenceText', () => {
+  it('summarises a good file', () => {
+    const out = parse(GOOD)
+    expect(out.ok).toBe(true)
+    if (!out.ok) return
+    expect(out.summary).toEqual({
+      fileName: 'r.json',
+      inputs: ['TAG_A', 'TAG_B'],
+      target: 'LAB_X',
+      rowCount: 31,
+      labelledCount: 30,
+      metrics: GOOD.metrics,
+    })
+  })
+
+  it('the downloadable template has the right shape; only its two rows are too few', () => {
+    const out = parseReferenceText(referenceTemplate(), 't.json')
+    expect(out.ok).toBe(false)
+    if (out.ok) return
+    expect(out.error).toContain('at least 30')
+  })
+
+  it.each([
+    ['not json', null, 'not valid JSON'],
+    ['wrong version', { ...GOOD, schemaVersion: 2 }, 'schemaVersion'],
+    ['no target', { ...GOOD, target: '' }, '"target"'],
+    ['no inputs', { ...GOOD, inputs: [] }, '"inputs"'],
+    [
+      'repeated input',
+      { ...GOOD, inputs: ['TAG_A', 'TAG_A'] },
+      'more than once',
+    ],
+    ['target as input', { ...GOOD, inputs: ['TAG_A', 'LAB_X'] }, 'also listed'],
+    ['missing mae', { ...GOOD, metrics: { r2: 1, rmse: 1 } }, 'mae'],
+    [
+      'text metric',
+      { ...GOOD, metrics: { ...GOOD.metrics, note: 'x' } },
+      'note',
+    ],
+    ['no rows', { ...GOOD, rows: [] }, '"rows"'],
+    [
+      'untimed row',
+      { ...GOOD, rows: [{ TAG_A: 1, TAG_B: 1, LAB_X: 1 }] },
+      'Row 1',
+    ],
+    [
+      'row without a key',
+      {
+        ...GOOD,
+        rows: [{ timestamp: '2026-10-01T08:00:00Z', TAG_A: 1, LAB_X: 1 }],
+      },
+      'TAG_B',
+    ],
+    [
+      'no lab value',
+      {
+        ...GOOD,
+        rows: [
+          {
+            timestamp: '2026-10-01T08:00:00Z',
+            TAG_A: 1,
+            TAG_B: 1,
+            LAB_X: null,
+          },
+        ],
+      },
+      'at least 30',
+    ],
+    [
+      'repeated time',
+      {
+        ...GOOD,
+        rows: [...labelledRows, { ...labelledRows[0] }],
+      },
+      'repeats',
+    ],
+  ])('refuses %s', (_name, doc, expected) => {
+    const out =
+      doc === null ? parseReferenceText('{nope', 'r.json') : parse(doc)
+    expect(out.ok).toBe(false)
+    if (out.ok) return
+    expect(out.error).toContain(expected)
+  })
+})
+
+describe('referenceInputsProblem', () => {
+  it('ignores order when the model recorded its input names', () => {
+    expect(
+      referenceInputsProblem(['TAG_A', 'TAG_B'], {
+        kind: 'names',
+        names: ['TAG_B', 'TAG_A'],
+      }),
+    ).toBeNull()
+  })
+
+  it('names what is missing and what is extra', () => {
+    expect(
+      referenceInputsProblem(['TAG_A', 'TAG_B'], {
+        kind: 'names',
+        names: ['TAG_A', 'TAG_C'],
+      }),
+    ).toContain('the model needs TAG_C; the model does not use TAG_B')
+  })
+
+  it('checks the count when only that is known, and nothing when unknown', () => {
+    expect(
+      referenceInputsProblem(['TAG_A'], { kind: 'count', count: 2 }),
+    ).toContain('expects 2')
+    expect(referenceInputsProblem(['TAG_A'], { kind: 'unknown' })).toBeNull()
+  })
+})

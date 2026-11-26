@@ -20,6 +20,7 @@ import { Users } from '@/common/decorators/user.decorator';
 import { ModelImportAuthorizedService } from './model-import.authorized.service';
 import {
   ImportDatasetDto,
+  ImportReferenceDto,
   StartImportRunDto,
 } from './dto/model-import.authorized.dto';
 
@@ -53,6 +54,24 @@ export class ModelImportAuthorizedController {
     @Body() body: ImportDatasetDto,
   ) {
     return this.service.createImportDatasetService(user, id, body);
+  }
+
+  @Post('/:id/import/reference')
+  @HttpCode(201)
+  @ApiOperation({
+    summary: "Build the import dataset from the model's reference file",
+    description:
+      'Instead of fetching: the reference JSON names the input and lab tags, ' +
+      'carries the readings the model was evaluated on and the metrics its ' +
+      'trainer reported. Saved raw as a Dataset linked to the draft, like a ' +
+      'fetch. Creates NO Model row.',
+  })
+  async createImportReferenceController(
+    @Users() user: Auth.UserPayload,
+    @Param('id') id: string,
+    @Body() body: ImportReferenceDto,
+  ) {
+    return this.service.createImportReferenceService(user, id, body);
   }
 
   @Post('/:id/import/model')

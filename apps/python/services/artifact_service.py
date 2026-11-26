@@ -481,6 +481,18 @@ def materialize(store: ObjectStore, request: MaterializeRequest) -> dict[str, An
                 interval=request.csv.interval,
             ),
         )
+    elif request.rows is not None:
+        # MODEL-IMPORT-007. Rows the caller already holds — row-major and
+        # aligned exactly like a SQL result, so the same converter applies.
+        inline = request.rows
+        frame = from_sql_response(
+            {
+                "columns": [inline.timestamp_column, *inline.tags],
+                "rows": inline.rows,
+            },
+            timestamp_column=inline.timestamp_column,
+            tags=inline.tags,
+        )
     else:
         spec = request.sql
         assert spec is not None  # guaranteed by MaterializeRequest's validator

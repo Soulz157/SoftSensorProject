@@ -1,18 +1,21 @@
 'use client'
 
-import { useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
 import { useImportCheck } from '@/hooks/model/use-import-check'
 import { formatBytes } from '@/lib/model-import-setup'
-import { mpImportFileAtom, mpImportSetupAtom } from '@/store/model-import'
+import { formatMetric, REQUIRED_METRICS } from '@/lib/model-import-reference'
+import {
+  mpImportFileAtom,
+  mpImportReferenceAtom,
+  mpImportSetupAtom,
+} from '@/store/model-import'
+import { mpTrainingResultAtom } from '@/store/model-pipeline'
 
-/** Share of the picked range skipped before scoring starts. */
-const SKIP_MIN = 50
-const SKIP_MAX = 95
-const SKIP_DEFAULT = 50
+/** The server ignores the split for reference rows (every one is scored); it
+ *  is sent only because the run contract carries one. */
+const REFERENCE_SPLIT = 0.5
 
 /**
  * MODEL-IMPORT-005. Step 3 of the "Upload a model" path, in place of the
@@ -20,24 +23,33 @@ const SKIP_DEFAULT = 50
  * model will be scored against and runs the check.
  *
  * The check loads the file in an isolated container, refuses it with a reason
- * if it cannot be used, and otherwise scores it on the later part of the range.
- * Nothing is saved here: Save Model (Step 6) is still the only place a Model is
- * created.
+ * if it cannot be used, and otherwise scores it on every reference row
+ * (MODEL-IMPORT-007). The metrics the reference file reported are shown next to
+ * the measured ones; the measured ones are what the model is saved and
+ * monitored with. Nothing is saved here: Save Model (Step 6) is still the only
+ * place a Model is created.
  */
 export function Phase3ImportCheck() {
   const file = useAtomValue(mpImportFileAtom)
   const setup = useAtomValue(mpImportSetupAtom)
+  const reference = useAtomValue(mpImportReferenceAtom)
+  const result = useAtomValue(mpTrainingResultAtom)
   const check = useImportCheck()
-  const [skipPct, setSkipPct] = useState(SKIP_DEFAULT)
   const running = check.status === 'training'
+  const reported = reference?.summary.metrics ?? null
+  const measured =
+    check.status === 'done' && result?.metrics
+      ? (result.metrics as Record<string, unknown>)
+      : null
 
   return (
     <div className="space-y-5">
       <div>
         <h2 className="text-sm font-medium text-foreground">Check the model</h2>
         <p className="text-xs text-muted-foreground">
-          The model is opened in an isolated container, checked against the tags
-          you picked, and scored on your lab values.
+          The model is opened in an isolated container, checked against the
+          reference file&apos;s tags, and scored on every reference row with a
+          lab value.
         </p>
       </div>
 
@@ -52,36 +64,16 @@ export function Phase3ImportCheck() {
         <dd>{setup.targetTag || '—'}</dd>
       </dl>
 
-      <div className="max-w-sm space-y-1.5">
-        <Label
-          htmlFor="import-skip"
-          className="text-xs font-medium text-foreground"
-        >
-          Skip the first {skipPct}% of the range, score the rest
-        </Label>
-        <input
-          id="import-skip"
-          type="range"
-          min={SKIP_MIN}
-          max={SKIP_MAX}
-          step={5}
-          value={skipPct}
-          disabled={running}
-          onChange={e => setSkipPct(Number(e.target.value))}
-          className="w-full"
-        />
-        <p className="text-xs text-muted-foreground">
-          The model was not trained here, so no rows are held back for training;
-          the skipped part only keeps the scored window recent.
-        </p>
-      </div>
+      {reported && (
+        <MetricsComparison reported={reported} measured={measured} />
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <Button
           type="button"
           size="sm"
           disabled={running}
-          onClick={() => void check.start(skipPct / 100)}
+          onClick={() => void check.start(REFERENCE_SPLIT)}
         >
           {running && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {check.status === 'idle' || running ? 'Check model' : 'Check again'}
@@ -108,6 +100,63 @@ export function Phase3ImportCheck() {
           <span>{check.error}</span>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Reported (from the reference file) beside measured (by the check). */
+function MetricsComparison({
+  reported,
+  measured,
+}: {
+  reported: Record<string, number>
+  measured: Record<string, unknown> | null
+}) {
+  const keys = [
+    ...REQUIRED_METRICS,
+    ...Object.keys(reported).filter(
+      k => !(REQUIRED_METRICS as readonly string[]).includes(k),
+    ),
+  ]
+  const measuredValue = (key: string): number | undefined => {
+    const v = measured?.[key]
+    return typeof v === 'number' ? v : undefined
+  }
+  return (
+    <div className="max-w-md space-y-1.5">
+      <table className="w-full text-sm">
+        <caption className="sr-only">Reported and measured metrics</caption>
+        <thead>
+          <tr className="text-left text-xs text-muted-foreground">
+            <th scope="col" className="py-1 font-normal">
+              Metric
+            </th>
+            <th scope="col" className="py-1 text-right font-normal">
+              Reference file
+            </th>
+            <th scope="col" className="py-1 text-right font-normal">
+              Measured here
+            </th>
+          </tr>
+        </thead>
+        <tbody className="tabular-nums">
+          {keys.map(key => (
+            <tr key={key} className="border-t border-border/60">
+              <th scope="row" className="py-1 text-left font-medium">
+                {key.toUpperCase()}
+              </th>
+              <td className="py-1 text-right">{formatMetric(reported[key])}</td>
+              <td className="py-1 text-right">
+                {measured ? formatMetric(measuredValue(key)) : '—'}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-xs text-muted-foreground">
+        The model is saved and monitored with the measured figures. A large gap
+        usually means the reference rows are not the data it was evaluated on.
+      </p>
     </div>
   )
 }

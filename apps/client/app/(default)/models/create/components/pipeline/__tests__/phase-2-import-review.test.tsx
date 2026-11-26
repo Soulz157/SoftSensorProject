@@ -7,7 +7,7 @@ import type { UsePipelineNavResult } from '@/hooks/model/use-model-pipeline-nav'
 import type { SavedDataset } from '@/store/datasets'
 
 /**
- * MODEL-IMPORT-005. Step 2 of the upload path shows what was fetched and the
+ * MODEL-IMPORT-005. Step 2 of the upload path shows what the reference file held and the
  * role of each tag. It must not offer what the usual review does and an import
  * cannot honour: editing the dataset in Data Studio (it is hidden there and
  * belongs to this draft) or a training/validation split (nothing is trained).
@@ -27,8 +27,6 @@ function renderReview(dataset: SavedDataset | null) {
     sourceId: 'src-1',
     featureTags: ['TAG_A', 'TAG_B'],
     targetTag: 'LAB_X',
-    start: '2026-11-01T08:00',
-    end: '2026-11-02T08:00',
   })
   const nav = { selectedDataset: dataset } as UsePipelineNavResult
   return render(
@@ -74,7 +72,7 @@ describe('Phase2ImportReview', () => {
     renderReview(null)
 
     expect(
-      screen.getByText(/Fetch the data in Step 1 first/),
+      screen.getByText(/Use the reference file in Step 1 first/),
     ).toBeInTheDocument()
   })
 })

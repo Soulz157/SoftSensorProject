@@ -27,8 +27,15 @@ import { writeIdentityFeatureSpec } from '@/lib/python-preprocess-client';
 import { ModelRunLaunchAuthorizedService } from '@/api/v1/model-run/authorized/model-run-launch.authorized.service';
 import {
   ImportDatasetDto,
+  ImportReferenceDto,
   StartImportRunDto,
 } from './dto/model-import.authorized.dto';
+import {
+  REFERENCE_INPUT_ORIGIN,
+  SCORE_ALL_ROWS_FLAG,
+  referenceProblem,
+  referenceRows,
+} from '@/lib/model-import-reference';
 import { ModelImportInspectService } from './model-import-inspect.service';
 
 const fail = (statusCode: number, message: string) =>
@@ -251,24 +258,15 @@ export class ModelImportAuthorizedService {
     const draft = await this.writableDraft(modelDraftId, user);
     await this.assertSourceUsable(dto.sourceId, draft.workspaceId, user);
     const tags = this.tagsOf(dto);
-    const targetTag = dto.targetTag.trim();
-
-    const label = draft.name?.trim() || 'Untitled model';
-    const datasetName = `Model import · ${label} · ${modelDraftId.slice(0, 8)}-${Date.now().toString(36)}`;
-
-    const dsDraft = (
-      await this.datasetDrafts.createDraftService(user, {
-        workspaceId: draft.workspaceId,
-        sourceIds: [dto.sourceId],
-        name: datasetName,
-      })
-    ).data;
-
-    try {
-      const bronze = (
-        await this.datasetDrafts.materializeDraftArtifactService(
+    return this.buildImportDataset(user, draft, {
+      sourceId: dto.sourceId,
+      featureTags: dto.featureTags,
+      targetTag: dto.targetTag.trim(),
+      tags,
+      materialize: (datasetDraftId) =>
+        this.datasetDrafts.materializeDraftArtifactService(
           user,
-          dsDraft.id,
+          datasetDraftId,
           {
             sourceId: dto.sourceId,
             tags,
@@ -281,8 +279,96 @@ export class ModelImportAuthorizedService {
             timestampColumn: dto.timestampColumn,
             table: dto.table,
           },
-        )
-      ).data;
+        ),
+      description:
+        'Raw data for an imported model: no cleaning, feature engineering or scaling.',
+      extraConfig: {},
+    });
+  }
+
+  /**
+   * MODEL-IMPORT-007. The import dataset built from the model's own reference
+   * file instead of a fetch: the file names the input and lab tags and carries
+   * the readings the model was evaluated on. Same dataset, same identity spec
+   * and PSI reference, same Step 3 check — only where the rows come from
+   * differs. The file's own metrics are kept beside the dataset, to be shown
+   * next to the ones the check measures. Creates NO Model row.
+   */
+  async createImportReferenceService(
+    user: Auth.UserPayload,
+    modelDraftId: string,
+    dto: ImportReferenceDto,
+  ) {
+    const draft = await this.writableDraft(modelDraftId, user);
+    await this.assertSourceUsable(dto.sourceId, draft.workspaceId, user);
+    const ref = dto.reference;
+    const problem = referenceProblem(ref);
+    if (problem) throw fail(422, problem);
+
+    const featureTags = ref.inputs.map((t) => t.trim());
+    const targetTag = ref.target.trim();
+    const tags = [...featureTags, targetTag];
+    const rows = referenceRows(ref);
+    return this.buildImportDataset(user, draft, {
+      sourceId: dto.sourceId,
+      featureTags,
+      targetTag,
+      tags,
+      materialize: (datasetDraftId) =>
+        this.datasetDrafts.materializeDraftRowsArtifactService(
+          user,
+          datasetDraftId,
+          { sourceId: dto.sourceId, tags, rows },
+        ),
+      description:
+        "Reference data from an imported model's reference file: no cleaning, feature engineering or scaling.",
+      extraConfig: {
+        inputOrigin: REFERENCE_INPUT_ORIGIN,
+        referenceMetrics: ref.metrics,
+        referenceRowCount: rows.length,
+        ...(ref.trainedWith ? { trainedWith: ref.trainedWith } : {}),
+      },
+    });
+  }
+
+  /** Draft, BRONZE, identity spec, FINAL, save, link — the one sequence both
+   *  ways into an import dataset share. */
+  private async buildImportDataset(
+    user: Auth.UserPayload,
+    draft: {
+      id: string;
+      workspaceId: string;
+      name: string | null;
+      datasetId: string | null;
+    },
+    plan: {
+      sourceId: string;
+      featureTags: string[];
+      targetTag: string;
+      tags: string[];
+      materialize: (
+        datasetDraftId: string,
+      ) => Promise<{ data: { id: string } }>;
+      description: string;
+      extraConfig: Record<string, unknown>;
+    },
+  ) {
+    const modelDraftId = draft.id;
+    const { tags, targetTag } = plan;
+
+    const label = draft.name?.trim() || 'Untitled model';
+    const datasetName = `Model import · ${label} · ${modelDraftId.slice(0, 8)}-${Date.now().toString(36)}`;
+
+    const dsDraft = (
+      await this.datasetDrafts.createDraftService(user, {
+        workspaceId: draft.workspaceId,
+        sourceIds: [plan.sourceId],
+        name: datasetName,
+      })
+    ).data;
+
+    try {
+      const bronze = (await plan.materialize(dsDraft.id)).data;
 
       // The raw frame needs a feature spec to be scored like any other
       // artifact (`model-run-score` refuses a run without one). Written before
@@ -312,15 +398,15 @@ export class ModelImportAuthorizedService {
       const saved = (
         await this.datasetDrafts.saveDraftAsDatasetService(user, dsDraft.id, {
           name: datasetName,
-          description:
-            'Raw data for an imported model: no cleaning, feature engineering or scaling.',
+          description: plan.description,
           tags,
           pipelineConfig: {
             origin: 'model-import',
             rawInput: true,
             modelDraftId,
-            featureTags: dto.featureTags,
+            featureTags: plan.featureTags,
             targetTag,
+            ...plan.extraConfig,
           },
         })
       ).data;
@@ -351,7 +437,7 @@ export class ModelImportAuthorizedService {
           rowCount: final.rowCount,
           columnCount: final.columnCount,
           missingPct: final.missingPct,
-          featureTags: dto.featureTags,
+          featureTags: plan.featureTags,
           targetTag,
         },
       };
@@ -657,6 +743,9 @@ export class ModelImportAuthorizedService {
       select: { id: true },
     });
     if (!final) throw fail(409, 'The import dataset has no saved data yet.');
+    const fromReference =
+      (config as Record<string, unknown>).inputOrigin ===
+      REFERENCE_INPUT_ORIGIN;
 
     await this.prisma.modelImport.update({
       where: { id: upload.id },
@@ -667,7 +756,12 @@ export class ModelImportAuthorizedService {
         goldArtifactId: final.id,
         targetY: draft.targetY,
         algorithm: 'imported',
-        hyperparameters: { importId: upload.id },
+        hyperparameters: {
+          importId: upload.id,
+          // MODEL-IMPORT-007. Reference rows are the model's own evaluation
+          // set: score them all instead of skipping the earlier part.
+          ...(fromReference ? { [SCORE_ALL_ROWS_FLAG]: true } : {}),
+        },
         trainTestSplit: dto.trainTestSplit ?? 0.5,
         featureColumns: featureTags,
       });
