@@ -10,6 +10,7 @@ import {
   nextModelVersionNumber,
 } from '@/lib/model-version-from-run';
 import { IMPORTED_ALGORITHM } from '@/lib/model-import-approval';
+import { newVersionContext, newVersionRefusal } from '@/lib/model-new-version';
 import { ModelConfigSchema } from '@/api/v1/model/authorized/dto/model.authorized.dto';
 import {
   type CreateModelDraftDto,
@@ -49,40 +50,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * module-cycle constraint that blocks importing it directly.
  */
 
-/** A stored JSON value as a list of strings, or null when it is not one. */
-function stringList(value: unknown): string[] | null {
-  return Array.isArray(value) && value.every((v) => typeof v === 'string')
-    ? value
-    : null;
-}
-
-/**
- * MODEL-IMPORT-006-T04. Why a new uploaded version does not take the same
- * inputs as the current one, or null when it does. Inputs compare as a SET:
- * the trainer feeds a model in its own recorded order, so the order the tags
- * were picked in does not make two files different.
- */
-export function inputMismatch(
-  current: { featureColumns: unknown; targetY: string } | null,
-  next: { featureColumns: unknown; targetY: string },
-): string | null {
-  if (!current) return null;
-  if (current.targetY !== next.targetY) {
-    return `it predicts ${next.targetY}, not ${current.targetY}.`;
-  }
-  const was = stringList(current.featureColumns);
-  const now = stringList(next.featureColumns);
-  // A version that recorded no inputs cannot be compared; only a recorded
-  // difference refuses.
-  if (!was || !now) return null;
-  const missing = was.filter((t) => !now.includes(t));
-  const added = now.filter((t) => !was.includes(t));
-  if (missing.length === 0 && added.length === 0) return null;
-  const parts: string[] = [];
-  if (missing.length) parts.push(`missing ${missing.join(', ')}`);
-  if (added.length) parts.push(`adds ${added.join(', ')}`);
-  return parts.join('; ') + '.';
-}
+export { inputMismatch } from '@/lib/model-new-version';
 
 @Injectable()
 export class ModelDraftAuthorizedService {
@@ -172,9 +140,9 @@ export class ModelDraftAuthorizedService {
   }
 
   /**
-   * MODEL-IMPORT-006-T04. The model a "new version" draft adds to: in the same
-   * workspace, and itself uploaded from outside the platform (a trained model
-   * gets new versions by retraining, never by an upload).
+   * MODEL-IMPORT-006-T04 / 008. The model a "new version" draft adds to: in the
+   * same workspace, with at least one version to follow. Uploaded or trained
+   * here — a trained model can also take an uploaded file as its next version.
    */
   private async assertNewVersionTarget(modelId: string, workspaceId: string) {
     const model = await this.prisma.model.findFirst({
@@ -190,15 +158,14 @@ export class ModelDraftAuthorizedService {
     }
     const latest = await this.prisma.modelVersion.findFirst({
       where: { modelId },
-      orderBy: { version: 'desc' },
-      select: { algorithm: true },
+      select: { id: true },
     });
-    if (latest?.algorithm !== IMPORTED_ALGORITHM) {
+    if (!latest) {
       throw new AppException({
         statusCode: 422,
         message:
-          'Only a model uploaded from outside the platform takes a new ' +
-          'version by upload. Retrain this model instead.',
+          'This model has no version yet, so there is nothing for a new ' +
+          'version to follow. Save it first.',
         type: 'ERROR',
       });
     }
@@ -859,35 +826,26 @@ export class ModelDraftAuthorizedService {
     if (!model)
       throw refuse(404, 'The model this version is for no longer exists.');
 
-    const incumbent =
-      (await this.prisma.modelVersion.findFirst({
-        where: { modelId: model.id, stage: 'PRODUCTION' },
-        select: {
-          version: true,
-          sourceRun: { select: { featureColumns: true, targetY: true } },
-        },
-      })) ??
-      (await this.prisma.modelVersion.findFirst({
-        where: { modelId: model.id },
-        orderBy: { version: 'desc' },
-        select: {
-          version: true,
-          sourceRun: { select: { featureColumns: true, targetY: true } },
-        },
-      }));
-    if (incumbent) {
-      const mismatch = inputMismatch(incumbent.sourceRun, {
+    // Same rule as the Step 1 check (model-import), applied again here: the
+    // live version or schedule may have changed since the reference was used.
+    const { incumbent, scheduleSourceId } = await newVersionContext(
+      this.prisma,
+      model.id,
+    );
+    const dataset = await this.prisma.dataset.findFirst({
+      where: { id: run.datasetId },
+      select: { sourceIds: true },
+    });
+    const refusal = newVersionRefusal(
+      incumbent,
+      {
         featureColumns: run.featureColumns,
         targetY: run.targetY,
-      });
-      if (mismatch) {
-        throw refuse(
-          422,
-          `This file does not take the same inputs as version ${incumbent.version}: ${mismatch} ` +
-            'Upload it as a new model instead, or pick the same tags.',
-        );
-      }
-    }
+        sourceIds: dataset?.sourceIds ?? [],
+      },
+      scheduleSourceId,
+    );
+    if (refusal) throw refuse(422, refusal);
 
     let frameworkVersions: Record<string, string> | null = null;
     let modelChecksum: string | null = null;

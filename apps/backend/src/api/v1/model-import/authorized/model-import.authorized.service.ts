@@ -36,6 +36,7 @@ import {
   referenceProblem,
   referenceRows,
 } from '@/lib/model-import-reference';
+import { newVersionContext, newVersionRefusal } from '@/lib/model-new-version';
 import { ModelImportInspectService } from './model-import-inspect.service';
 
 const fail = (statusCode: number, message: string) =>
@@ -307,6 +308,25 @@ export class ModelImportAuthorizedService {
 
     const featureTags = ref.inputs.map((t) => t.trim());
     const targetTag = ref.target.trim();
+    // MODEL-IMPORT-006/008. A new version of an existing model is checked now,
+    // not first at Save: same lab tag, the model's live source, and the same
+    // inputs when the current version is itself an upload.
+    if (draft.targetModelId) {
+      const { incumbent, scheduleSourceId } = await newVersionContext(
+        this.prisma,
+        draft.targetModelId,
+      );
+      const refusal = newVersionRefusal(
+        incumbent,
+        {
+          featureColumns: featureTags,
+          targetY: targetTag,
+          sourceIds: [dto.sourceId],
+        },
+        scheduleSourceId,
+      );
+      if (refusal) throw fail(422, refusal);
+    }
     const tags = [...featureTags, targetTag];
     const rows = referenceRows(ref);
     return this.buildImportDataset(user, draft, {

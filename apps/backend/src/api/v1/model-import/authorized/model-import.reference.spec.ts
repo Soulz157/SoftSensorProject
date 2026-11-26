@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- jest mocks are `any` by design */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call -- jest mocks are `any` by design */
 import { ModelImportAuthorizedService } from './model-import.authorized.service';
 import {
   ImportReferenceSchema,
@@ -239,5 +239,64 @@ describe('ImportReferenceSchema', () => {
       },
     });
     expect(parsed.reference.metrics.mape).toBe(3.2);
+  });
+});
+
+describe('a reference file for a new version (MODEL-IMPORT-008)', () => {
+  function forModel(incumbent: object | null, scheduleSourceId: string | null) {
+    const built = build();
+    built.prisma.modelDraft.findFirst.mockResolvedValue({
+      ...DRAFT,
+      targetModelId: 'model-9',
+    });
+    built.prisma.modelVersion = {
+      findFirst: jest.fn().mockResolvedValue(incumbent),
+    };
+    built.prisma.inferenceSchedule = {
+      findUnique: jest
+        .fn()
+        .mockResolvedValue(
+          scheduleSourceId ? { sourceId: scheduleSourceId } : null,
+        ),
+    };
+    return built;
+  }
+  const TRAINED = {
+    version: 2,
+    algorithm: 'ridge',
+    sourceRun: { featureColumns: ['FI101.PV_lag1'], targetY: 'U101FBP.lab' },
+  };
+
+  it('accepts raw tags for a model trained here, from its live source', async () => {
+    const { svc, datasetDrafts } = forModel(TRAINED, SOURCE_ID);
+    await svc.createImportReferenceService(OWNER, DRAFT.id, {
+      sourceId: SOURCE_ID,
+      reference: reference(),
+    });
+    expect(datasetDrafts.createDraftService).toHaveBeenCalled();
+  });
+
+  it('refuses at Step 1, before saving anything, when the lab tag differs', async () => {
+    const { svc, datasetDrafts } = forModel(
+      { ...TRAINED, sourceRun: { featureColumns: null, targetY: 'COD.lab' } },
+      null,
+    );
+    await expect(
+      svc.createImportReferenceService(OWNER, DRAFT.id, {
+        sourceId: SOURCE_ID,
+        reference: reference(),
+      }),
+    ).rejects.toMatchObject({ statusCode: 422 });
+    expect(datasetDrafts.createDraftService).not.toHaveBeenCalled();
+  });
+
+  it("refuses a source other than the model's live schedule source", async () => {
+    const { svc } = forModel(TRAINED, '00000000-0000-4000-8000-0000000000bb');
+    await expect(
+      svc.createImportReferenceService(OWNER, DRAFT.id, {
+        sourceId: SOURCE_ID,
+        reference: reference(),
+      }),
+    ).rejects.toThrow(/live schedule reads a different data source/);
   });
 });

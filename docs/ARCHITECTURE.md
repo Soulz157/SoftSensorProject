@@ -394,9 +394,20 @@ Step 6  Save Model ─▶ version 1 (STAGING)
 - **New versions.** An uploaded model is improved by uploading a new file, not by
   retraining (the platform has no pipeline to refit; `triggerRetrainService`
   refuses it). "Upload a new version" opens the same flow with
-  `ModelDraft.targetModelId`; Save adds version N+1 (STAGING) in one transaction,
-  only if the file takes the same input set and lab tag. It goes live through
-  approval and promote like any version.
+  `ModelDraft.targetModelId`; Save adds version N+1 (STAGING) in one transaction.
+  It goes live through approval and promote like any version.
+- **Uploaded versions of a trained model (MODEL-IMPORT-008).** A model trained
+  here offers "Upload a new version" in its Retrain tab too. One rule
+  (`lib/model-new-version.ts` `newVersionRefusal`), applied when the reference
+  file is used in Step 1 and again at Save: same lab tag always; same input set
+  only when the current version is itself an upload (a trained version's inputs
+  are engineered/scaled features, not comparable to raw tags); and the tags come
+  from the model's live schedule source (the schedule is per model, while the
+  live feed follows each version's own feature columns). Serving instance,
+  approval and the retrain refusal are all decided per VERSION
+  (`version.algorithm`), so a model mixing trained and uploaded versions routes
+  correctly on promote and rollback; the Retrain tab is replaced by the notice
+  only while an uploaded version is live.
 - **Abandoned drafts.** The draft sweeper (`MODEL-FLOW-011`) also deletes the
   upload's objects and the draft's raw import dataset bytes (rows kept, never for
   a saved model). Import datasets are hidden from every dataset list.

@@ -510,19 +510,57 @@
       "id": "MODEL-IMPORT-008",
       "title": "Retrain tab: upload a model file as a new version of a platform-trained model",
       "priority": 8,
-      "status": "blocked",
-      "progress": 0,
+      "status": "in_progress",
+      "progress": 85,
       "dependencies": [
         "MODEL-IMPORT-007"
       ],
       "description": "Uploaded models already get 'Upload a new version' in Retrain (MODEL-IMPORT-006-T02, now with the reference file). Asked (2026-11-26): the same for models trained here.",
-      "blocked_reason": "Needs a decision. A platform-trained version takes scaled/engineered features; an uploaded file takes raw tags, and Save's 'same input tags + lab tag' check would compare different things. Serving routes imported vs shared by algorithm: a model mixing trained and uploaded versions must route per VERSION, or a promote/rollback could send a pickle to the shared serving instance (SECURITY.md §5).",
-      "tasks": [],
-      "acceptance_criteria": [],
-      "verification": [],
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-008-T01",
+          "title": "Backend: any model with a version takes an uploaded next version",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "assertNewVersionTarget requires a version, not an uploaded one. lib/model-new-version.ts newVersionRefusal + newVersionContext (inputMismatch moved there, re-exported). Applied in createImportReferenceService (Step 1, before anything is saved) and saveAsNewVersion (backstop). Specs: model-new-version.spec.ts, model-draft spec (trained incumbent, lab tag, schedule source, draft creation), model-import.reference.spec.ts."
+        },
+        {
+          "id": "MODEL-IMPORT-008-T02",
+          "title": "Routing per version",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "No change needed: model-serving descriptor carries the PRODUCTION version's algorithm, serving-client routes on it; approval (model-import-approval.ts) and the retrain refusal (model-retrain incumbent.algorithm) are per version."
+        },
+        {
+          "id": "MODEL-IMPORT-008-T03",
+          "title": "Client: Retrain tab offers Upload a new version for trained models",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "components/upload-new-version.tsx (UploadNewVersionOffer, UploadedModelRetrainNotice, newVersionHref) moved out of page.tsx; page decides notice vs Retrain by the live version's algorithm (retrain.incumbent), falling back to config. Step 1 banner copy names the lab-tag and source rules."
+        },
+        {
+          "id": "MODEL-IMPORT-008-T04",
+          "title": "Browser end-to-end",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "A trained model's Retrain tab shows Upload a new version",
+        "Save adds version N+1 (STAGING) to the trained model; no new Model",
+        "A different lab tag or a source other than the live schedule's is refused at Step 1 and at Save",
+        "After promoting the uploaded version, Retrain shows the notice and predictions go to the isolated serving instance; rolling back restores Retrain and the shared instance"
+      ],
+      "verification": [
+        "backend jest model-draft/model-import/model-run/lib: 514 pass (1 pre-existing controller failure)",
+        "client vitest models/[id] + hooks/model: 401 pass",
+        "browser end-to-end: NOT DONE"
+      ],
       "open_items": [
-        "Confirm the user wants this for platform-trained models, and whether the new version must take the same raw input tags as the trained version's base tags."
-      ]
+        "T04: browser end-to-end incl. promote and rollback between a trained and an uploaded version."
+      ],
+      "decisions": "User (2026-11-26): do it for platform models. Defaults chosen here: the new file must predict the same lab tag and read from the model's live schedule source; its raw inputs are NOT compared with a trained version's engineered features (only with an uploaded version's inputs)."
     }
   ],
   "deferred": [

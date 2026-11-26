@@ -119,8 +119,9 @@ export function Phase1Details({
             </p>
             <p className="text-xs text-muted-foreground">
               The file you upload is checked the same way, then saved as the
-              next version of this model. It goes live only after an
-              administrator approves it and it is promoted.
+              next version of this model. Its reference file must predict the
+              same lab tag, from the data source the model reads live. It goes
+              live only after an administrator approves it and it is promoted.
             </p>
           </div>
         </div>

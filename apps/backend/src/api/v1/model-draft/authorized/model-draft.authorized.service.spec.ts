@@ -1212,6 +1212,7 @@ describe('ModelDraftAuthorizedService — a new version of an uploaded model', (
   };
   const INCUMBENT = {
     version: 3,
+    algorithm: 'imported',
     sourceRun: { featureColumns: ['C', 'A', 'B'], targetY: 'PH.lab' },
   };
 
@@ -1225,9 +1226,23 @@ describe('ModelDraftAuthorizedService — a new version of an uploaded model', (
       run?: Record<string, unknown>;
       incumbent?: Record<string, unknown> | null;
       model?: Record<string, unknown> | null;
+      scheduleSourceId?: string | null;
+      datasetSourceIds?: string[];
     } = {},
   ) {
     const prisma = buildPrisma({
+      dataset: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({ sourceIds: over.datasetSourceIds ?? ['src-1'] }),
+      },
+      inferenceSchedule: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue(
+            over.scheduleSourceId ? { sourceId: over.scheduleSourceId } : null,
+          ),
+      },
       modelDraft: {
         findMany: jest.fn(),
         findFirst: jest.fn().mockResolvedValue(VERSION_DRAFT),
@@ -1326,7 +1341,58 @@ describe('ModelDraftAuthorizedService — a new version of an uploaded model', (
 
     await expect(
       service.saveDraftService(USER, 'draft-1', { name: 'x' }),
-    ).rejects.toThrow(/predicts COD\.lab, not PH\.lab/);
+    ).rejects.toThrow(/predicts COD\.lab, but version 3 predicts PH\.lab/);
+  });
+
+  // MODEL-IMPORT-008. A model trained here can take an uploaded file as its
+  // next version. Its inputs are engineered/scaled features, not comparable
+  // to an upload's raw tags, so only the lab tag and live source are checked.
+  it('adds an uploaded version to a model trained here, whatever its inputs', async () => {
+    const prisma = versionPrisma({
+      incumbent: {
+        version: 2,
+        algorithm: 'ridge',
+        sourceRun: {
+          featureColumns: ['A_lag1', 'B_scaled'],
+          targetY: 'PH.lab',
+        },
+      },
+    });
+    const service = makeService(prisma);
+
+    await expect(
+      service.saveDraftService(USER, 'draft-1', { name: 'x' }),
+    ).resolves.toMatchObject({ statusCode: 201 });
+    expect(prisma.tx.modelVersion.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('still refuses a different lab tag for a model trained here', async () => {
+    const service = makeService(
+      versionPrisma({
+        incumbent: {
+          version: 2,
+          algorithm: 'ridge',
+          sourceRun: { featureColumns: ['A'], targetY: 'COD.lab' },
+        },
+      }),
+    );
+
+    await expect(
+      service.saveDraftService(USER, 'draft-1', { name: 'x' }),
+    ).rejects.toMatchObject({ statusCode: 422 });
+  });
+
+  it("refuses a file whose tags are not from the model's live schedule source", async () => {
+    const prisma = versionPrisma({
+      scheduleSourceId: 'src-live',
+      datasetSourceIds: ['src-other'],
+    });
+    const service = makeService(prisma);
+
+    await expect(
+      service.saveDraftService(USER, 'draft-1', { name: 'x' }),
+    ).rejects.toThrow(/live schedule reads a different data source/);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('refuses a run that is not an uploaded model', async () => {
@@ -1397,9 +1463,22 @@ describe('ModelDraftAuthorizedService — a new version of an uploaded model', (
       expect(res.data.targetModelId).toBe('model-9');
     });
 
-    it('refuses a model that was trained on the platform', async () => {
+    it('accepts a model trained on the platform (MODEL-IMPORT-008)', async () => {
       const service = makeService(
         createPrisma('ridge', { id: 'model-9', name: 'm', nodesId: null }),
+      );
+
+      await expect(
+        service.createDraftService(USER, {
+          workspaceId: 'ws-1',
+          targetModelId: 'model-9',
+        }),
+      ).resolves.toMatchObject({ statusCode: 201 });
+    });
+
+    it('refuses a model with no version yet', async () => {
+      const service = makeService(
+        createPrisma(null, { id: 'model-9', name: 'm', nodesId: null }),
       );
 
       await expect(

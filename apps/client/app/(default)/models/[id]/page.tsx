@@ -46,7 +46,6 @@ import {
   Snowflake,
   StopCircle,
   Terminal,
-  Upload,
   User,
   WifiOff,
   XCircle,
@@ -78,6 +77,10 @@ import { InputDataTab } from './components/input-data-tab'
 import { ModelMonitoringTab } from './components/monitoring/model-monitoring-tab'
 import { WindowLogsTab } from './components/window-logs-tab'
 import { VersionsTab } from './components/versions-tab'
+import {
+  UploadNewVersionOffer,
+  UploadedModelRetrainNotice,
+} from './components/upload-new-version'
 import { useModelRetrain } from '@/hooks/model/use-model-retrain'
 import { useModelPromote } from '@/hooks/model/use-model-promote'
 import { useModelInputSchema } from '@/hooks/model/use-model-input-schema'
@@ -466,10 +469,13 @@ export default function ModelDetailPage({
    * retrain lands a different algorithm than the one configured. Rendered as
    * "configured" rather than "running" for that reason.
    */
-  // MODEL-IMPORT-006-T02. Uploaded from outside the platform: there is no
-  // training basis here to refit, so Retrain is replaced by a notice (the
-  // server refuses a retrain of it too).
-  const isUploaded = isImportedAlgorithm(model.data?.config?.algorithm)
+  // MODEL-IMPORT-006-T02 / 008. The version that is LIVE decides: an uploaded
+  // one has no training basis here to refit, so Retrain is replaced by a notice
+  // (the server refuses a retrain of it too). A model trained here can take an
+  // uploaded file as its next version, so its live version may be either.
+  const isUploaded = isImportedAlgorithm(
+    retrain.incumbent?.algorithm ?? model.data?.config?.algorithm,
+  )
 
   const algorithmLabel = model.data?.config?.algorithm
     ? (ALGORITHM_LABELS[model.data.config.algorithm] ??
@@ -1054,35 +1060,41 @@ export default function ModelDetailPage({
                 workspaceId={model.workspaceId}
               />
             ) : (
-              <RetrainTab
-                modelId={model.id}
-                currentSettings={
-                  retrain.incumbent
-                    ? {
-                        algorithm: retrain.incumbent.algorithm,
-                        hyperparameters: retrain.incumbent.hyperparameters,
-                      }
-                    : null
-                }
-                // Not the per-viewer `dismissed` pair the old panel used: that was
-                // a way to close a panel sitting above the whole page. Here the
-                // finished result IS the tab's content — hiding it would leave an
-                // empty tab with no way to bring it back.
-                job={retrain.job}
-                phase={retrain.phase}
-                logs={retrain.logs}
-                isRetraining={retrain.isRetraining}
-                onStartRetrain={() => setRetrainOpen(true)}
-                onCancelRetrain={() => void retrain.cancel()}
-                canceling={retrain.canceling}
-                cancelError={retrain.cancelError}
-                applying={promote.busy}
-                onApplyToProduction={version => {
-                  // The SAME promote flow the header's own Promote button uses
-                  // — including its 422 override dialog, already mounted below.
-                  void promote.promote(model.id, version)
-                }}
-              />
+              <div className="space-y-4">
+                <UploadNewVersionOffer
+                  modelId={model.id}
+                  workspaceId={model.workspaceId}
+                />
+                <RetrainTab
+                  modelId={model.id}
+                  currentSettings={
+                    retrain.incumbent
+                      ? {
+                          algorithm: retrain.incumbent.algorithm,
+                          hyperparameters: retrain.incumbent.hyperparameters,
+                        }
+                      : null
+                  }
+                  // Not the per-viewer `dismissed` pair the old panel used: that was
+                  // a way to close a panel sitting above the whole page. Here the
+                  // finished result IS the tab's content — hiding it would leave an
+                  // empty tab with no way to bring it back.
+                  job={retrain.job}
+                  phase={retrain.phase}
+                  logs={retrain.logs}
+                  isRetraining={retrain.isRetraining}
+                  onStartRetrain={() => setRetrainOpen(true)}
+                  onCancelRetrain={() => void retrain.cancel()}
+                  canceling={retrain.canceling}
+                  cancelError={retrain.cancelError}
+                  applying={promote.busy}
+                  onApplyToProduction={version => {
+                    // The SAME promote flow the header's own Promote button uses
+                    // — including its 422 override dialog, already mounted below.
+                    void promote.promote(model.id, version)
+                  }}
+                />
+              </div>
             )}
           </TabsContent>
 
@@ -1202,42 +1214,6 @@ export default function ModelDetailPage({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
-  )
-}
-
-/**
- * MODEL-IMPORT-006-T02. An uploaded model was fitted somewhere else, by a
- * pipeline the platform does not have, so it cannot be retrained here. A new
- * model file is how it is improved, as a new version of this same model.
- */
-function UploadedModelRetrainNotice({
-  modelId,
-  workspaceId,
-}: {
-  modelId: string
-  workspaceId: string
-}) {
-  const newVersionHref =
-    `/models/create?newVersionOf=${encodeURIComponent(modelId)}` +
-    `&workspaceId=${encodeURIComponent(workspaceId)}`
-  return (
-    <div className="flex flex-col items-center gap-3 py-16 text-center text-muted-foreground">
-      <RefreshCw className="h-10 w-10 opacity-30" aria-hidden />
-      <p className="text-base font-medium">
-        Uploaded models are not retrained here
-      </p>
-      <p className="max-w-md text-sm">
-        This model was trained outside the platform, so there is nothing here to
-        refit it with. To improve it, upload a new model file as a new version
-        of this model.
-      </p>
-      <Button asChild size="sm" className="mt-2 gap-1.5">
-        <Link href={newVersionHref}>
-          <Upload className="h-4 w-4" aria-hidden />
-          Upload a new version
-        </Link>
-      </Button>
     </div>
   )
 }
