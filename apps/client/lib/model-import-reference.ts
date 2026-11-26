@@ -1,5 +1,9 @@
 import type { InputKnowledge } from '@/lib/model-import-setup'
-import type { ReferenceFile, ReferenceMetrics } from '@/services/model-import'
+import type {
+  ReferenceFeature,
+  ReferenceFile,
+  ReferenceMetrics,
+} from '@/services/model-import'
 
 /**
  * MODEL-IMPORT-007. The reference file that comes with an uploaded model, read
@@ -34,6 +38,10 @@ export interface ReferenceSummary {
   /** MODEL-IMPORT-011. Read from PI over this period instead of `rows`. */
   period: { start: string; end: string } | null
   interval: string | null
+  /** MODEL-IMPORT-014. Steps in the recipe; 0 when the inputs are raw tags. */
+  featureCount: number
+  /** The PI tags actually read (raw tags behind the inputs). */
+  rawTags: string[]
   /** What the trainer reported; null when the file (or the form) gave none. */
   metrics: ReferenceMetrics | null
 }
@@ -130,6 +138,11 @@ export function parseReferenceText(
       'Give either "rows" (the reference readings) or "evaluationPeriod" (start and end, read from PI), not both and not neither.',
     )
   }
+  if (!hasPeriod && doc.features !== undefined) {
+    return bad(
+      '"features" needs "evaluationPeriod": the raw tags are read from PI and the features computed from them.',
+    )
+  }
   if (hasPeriod) {
     const period = doc.evaluationPeriod
     const problem = periodProblem(period, Date.now())
@@ -142,6 +155,9 @@ export function parseReferenceText(
       return bad('"interval" is a number and s, m, h or d, e.g. "5m".')
     }
     const p = period as { start: string; end: string }
+    const featureProblem = featuresProblem(doc.features, inputs, target)
+    if (featureProblem) return bad(featureProblem)
+    const features = (doc.features as ReferenceFeature[] | undefined) ?? []
     const reference = { ...doc, target, inputs } as unknown as ReferenceFile
     return {
       ok: true,
@@ -154,6 +170,8 @@ export function parseReferenceText(
         labelledCount: null,
         period: { start: p.start, end: p.end },
         interval: typeof interval === 'string' ? interval : null,
+        featureCount: features.length,
+        rawTags: rawTagsOf(features, inputs, target),
         metrics: reportedMetrics,
       },
     }
@@ -213,6 +231,8 @@ export function parseReferenceText(
       labelledCount,
       period: null,
       interval: null,
+      featureCount: 0,
+      rawTags: inputs,
       metrics: reportedMetrics,
     },
   }
@@ -342,4 +362,80 @@ export function referenceFromForm(form: ReferenceForm): ParsedReference {
     ...(form.interval ? { interval: form.interval } : {}),
   }
   return parseReferenceText(JSON.stringify(doc), 'Entered on this page')
+}
+
+const FEATURE_KINDS = ['lag', 'rolling', 'delta', 'arith', 'ratio', 'log']
+
+/** MODEL-IMPORT-014. Mirrors softsensor_scaling feature_column_name. */
+export function featureColumnName(f: ReferenceFeature): string | null {
+  switch (f.kind) {
+    case 'lag':
+      return f.tag && f.k ? `${f.tag}__lag${f.k}` : null
+    case 'rolling':
+      return f.tag && f.window && f.agg
+        ? `${f.tag}__roll${f.window}_${f.agg}`
+        : null
+    case 'delta':
+      return f.tag ? `${f.tag}__delta` : null
+    case 'log':
+      return f.tag ? `${f.tag}__log` : null
+    case 'arith':
+      return f.tags && f.op ? f.tags.join(`__${f.op}__`) : null
+    case 'ratio':
+      return f.tags ? f.tags.join('__over__') : null
+    default:
+      return null
+  }
+}
+
+/** The PI tags behind the inputs: same rule as the server's referenceRawTags. */
+export function rawTagsOf(
+  features: readonly ReferenceFeature[],
+  inputs: readonly string[],
+  target: string,
+): string[] {
+  const produced = new Set<string>()
+  const raw: string[] = []
+  const add = (t: string) => {
+    if (t !== target && !produced.has(t) && !raw.includes(t)) raw.push(t)
+  }
+  for (const f of features) {
+    for (const t of f.tag ? [f.tag] : (f.tags ?? [])) add(t)
+    const name = featureColumnName(f)
+    if (name) produced.add(name)
+  }
+  for (const t of inputs) add(t)
+  return raw
+}
+
+function featuresProblem(
+  value: unknown,
+  inputs: readonly string[],
+  target: string,
+): string | null {
+  if (value === undefined) return null
+  if (!Array.isArray(value) || value.length === 0) {
+    return '"features" must be a list of recipe steps.'
+  }
+  const names: string[] = []
+  for (let i = 0; i < value.length; i += 1) {
+    const f: unknown = value[i]
+    if (!isRecord(f) || !FEATURE_KINDS.includes(String(f.kind))) {
+      return `Feature ${i + 1} must have a kind of ${FEATURE_KINDS.join(', ')}.`
+    }
+    const name = featureColumnName(f as unknown as ReferenceFeature)
+    if (!name) {
+      return `Feature ${i + 1} (${String(f.kind)}) is missing a field: lag needs tag and k, rolling needs tag, window and agg, arith needs two tags and op.`
+    }
+    const reads =
+      typeof f.tag === 'string' ? [f.tag] : Array.isArray(f.tags) ? f.tags : []
+    if (reads.includes(target)) {
+      return `A feature reads the target "${target}". A model cannot be given the value it predicts.`
+    }
+    names.push(name)
+  }
+  if (!names.some(n => inputs.includes(n))) {
+    return 'None of the features is listed in "inputs". "inputs" are the model\'s columns, named as the features produce them (e.g. "FIC505.PV__lag24").'
+  }
+  return null
 }

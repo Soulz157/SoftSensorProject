@@ -48,6 +48,8 @@ describe('parseReferenceText', () => {
       labelledCount: 30,
       period: null,
       interval: null,
+      featureCount: 0,
+      rawTags: ['TAG_A', 'TAG_B'],
       metrics: GOOD.metrics,
     })
   })
@@ -273,5 +275,59 @@ describe('referenceFromForm (MODEL-IMPORT-012)', () => {
     void _m
     const out = parse(rest)
     expect(out.ok && out.summary.metrics).toBeNull()
+  })
+})
+
+describe('a recipe of platform features (MODEL-IMPORT-014)', () => {
+  const doc = {
+    schemaVersion: 1,
+    target: 'LAB_X',
+    inputs: ['TAG_A__lag24', 'TAG_B__roll24_std', 'TAG_A__sub__TAG_B'],
+    features: [
+      { kind: 'lag', tag: 'TAG_A', k: 24 },
+      { kind: 'rolling', tag: 'TAG_B', window: 24, agg: 'std' },
+      { kind: 'arith', tags: ['TAG_A', 'TAG_B'], op: 'sub' },
+    ],
+    evaluationPeriod: {
+      start: '2026-09-01T00:00:00+07:00',
+      end: '2026-10-01T00:00:00+07:00',
+    },
+    interval: '1h',
+  }
+
+  it('reads the raw tags from PI and names the features the platform way', () => {
+    const out = parse(doc)
+    expect(out.ok).toBe(true)
+    if (!out.ok) return
+    expect(out.summary.featureCount).toBe(3)
+    expect(out.summary.rawTags).toEqual(['TAG_A', 'TAG_B'])
+  })
+
+  it.each([
+    [
+      'without a period',
+      { evaluationPeriod: undefined, rows: GOOD.rows },
+      'needs "evaluationPeriod"',
+    ],
+    [
+      'a step missing a field',
+      { features: [{ kind: 'lag', tag: 'TAG_A' }] },
+      'missing a field',
+    ],
+    [
+      'a step reading the target',
+      { features: [{ kind: 'lag', tag: 'LAB_X', k: 1 }] },
+      'reads the target',
+    ],
+    [
+      'inputs that use none of the features',
+      { inputs: ['TAG_A'] },
+      'None of the features',
+    ],
+  ])('refuses %s', (_n, over, expected) => {
+    const out = parse({ ...doc, ...over })
+    expect(out.ok).toBe(false)
+    if (out.ok) return
+    expect(out.error).toContain(expected)
   })
 })

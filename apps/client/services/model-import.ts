@@ -68,6 +68,17 @@ export type ReferenceMetrics = {
   mae: number
 } & Record<string, number>
 
+/** MODEL-IMPORT-014. One step of the platform's feature recipe. */
+export interface ReferenceFeature {
+  kind: 'lag' | 'rolling' | 'delta' | 'arith' | 'ratio' | 'log'
+  tag?: string
+  tags?: string[]
+  k?: number
+  window?: number
+  agg?: 'mean' | 'min' | 'max' | 'std'
+  op?: 'add' | 'sub' | 'mul' | 'div'
+}
+
 /** MODEL-IMPORT-007. The reference file that comes with an uploaded model
  *  (docs/model-import-reference.schema.json). */
 export interface ReferenceFile {
@@ -85,6 +96,8 @@ export interface ReferenceFile {
   evaluationPeriod?: { start: string; end: string }
   /** PI summary step for `evaluationPeriod`, e.g. "5m". */
   interval?: string
+  /** MODEL-IMPORT-014. Recipe turning raw PI tags into `inputs`. */
+  features?: ReferenceFeature[]
   trainedWith?: Record<string, string>
   description?: string
 }

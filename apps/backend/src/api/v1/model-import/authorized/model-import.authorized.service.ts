@@ -28,12 +28,14 @@ import { ModelRunLaunchAuthorizedService } from '@/api/v1/model-run/authorized/m
 import {
   ImportDatasetDto,
   ImportReferenceDto,
+  type ReferenceFeature,
   StartImportRunDto,
 } from './dto/model-import.authorized.dto';
 import {
   REFERENCE_INPUT_ORIGIN,
   SCORE_ALL_ROWS_FLAG,
   referenceProblem,
+  referenceRawTags,
   referenceRows,
 } from '@/lib/model-import-reference';
 import { newVersionContext, newVersionRefusal } from '@/lib/model-new-version';
@@ -333,8 +335,10 @@ export class ModelImportAuthorizedService {
       );
       if (refusal) throw fail(422, refusal);
     }
-    const tags = [...featureTags, targetTag];
     const period = ref.evaluationPeriod;
+    // MODEL-IMPORT-014. With a recipe the PI read is the raw tags behind the
+    // inputs; without one the inputs ARE the raw tags.
+    const tags = [...referenceRawTags(ref), targetTag];
     // MODEL-IMPORT-011. A period instead of rows: read the same tags from the
     // picked PI source over it (the original fetch path), so the dataset, the
     // identity spec + PSI reference and the check are exactly those of rows.
@@ -356,13 +360,17 @@ export class ModelImportAuthorizedService {
               ...(ref.interval ? { summaryDuration: ref.interval } : {}),
             },
           ),
-        description:
-          "Reference data read from PI over an imported model's evaluation period: no cleaning, feature engineering or scaling.",
+        description: ref.features
+          ? "Reference data read from PI over an imported model's evaluation period, with the model's features computed by the platform recipe; no cleaning or scaling."
+          : "Reference data read from PI over an imported model's evaluation period: no cleaning, feature engineering or scaling.",
+        features: ref.features,
+        liveInterval: ref.interval,
         extraConfig: {
           inputOrigin: REFERENCE_INPUT_ORIGIN,
           ...(ref.metrics ? { referenceMetrics: ref.metrics } : {}),
           referencePeriod: period,
           ...(ref.interval ? { referenceInterval: ref.interval } : {}),
+          ...(ref.features ? { referenceFeatures: ref.features } : {}),
           ...(ref.trainedWith ? { trainedWith: ref.trainedWith } : {}),
         },
       });
@@ -410,6 +418,10 @@ export class ModelImportAuthorizedService {
       ) => Promise<{ data: { id: string } }>;
       description: string;
       extraConfig: Record<string, unknown>;
+      /** MODEL-IMPORT-014. Recipe computing `featureTags` from `tags`. */
+      features?: ReferenceFeature[];
+      /** The live fetch step (`sourceFetchConfigs`); default 1m. */
+      liveInterval?: string;
     },
   ) {
     const modelDraftId = draft.id;
@@ -429,27 +441,50 @@ export class ModelImportAuthorizedService {
     try {
       const bronze = (await plan.materialize(dsDraft.id)).data;
 
-      // The raw frame needs a feature spec to be scored like any other
-      // artifact (`model-run-score` refuses a run without one). Written before
-      // promote so the FINAL inherits it and Save's adopt copies it along.
-      const bronzeRow = await this.prisma.datasetArtifact.findUniqueOrThrow({
-        where: { id: bronze.id },
-        select: { objectKey: true },
-      });
-      const spec = await writeIdentityFeatureSpec({
-        source_key: bronzeRow.objectKey,
-        target_y: targetTag,
-      });
-      await this.prisma.datasetArtifact.update({
-        where: { id: bronze.id },
-        data: { featureSpecKey: spec.feature_spec_key },
-      });
+      let promoteId = bronze.id;
+      if (plan.features && plan.features.length > 0) {
+        // MODEL-IMPORT-014. The model's inputs are engineered features: the
+        // platform's recipe computes them from the raw readings into a SILVER
+        // child, whose spec records the recipe so live inference replays it.
+        const derived = (
+          await this.datasetDrafts.deriveDraftImportFeaturesService(
+            user,
+            dsDraft.id,
+            {
+              bronzeId: bronze.id,
+              features: plan.features.map((f, i) => ({
+                id: `f${i + 1}`,
+                ...f,
+              })),
+              inputs: plan.featureTags,
+              targetY: targetTag,
+            },
+          )
+        ).data;
+        promoteId = derived.id;
+      } else {
+        // The raw frame needs a feature spec to be scored like any other
+        // artifact (`model-run-score` refuses a run without one). Written
+        // before promote so the FINAL inherits it and Save's adopt copies it.
+        const bronzeRow = await this.prisma.datasetArtifact.findUniqueOrThrow({
+          where: { id: bronze.id },
+          select: { objectKey: true },
+        });
+        const spec = await writeIdentityFeatureSpec({
+          source_key: bronzeRow.objectKey,
+          target_y: targetTag,
+        });
+        await this.prisma.datasetArtifact.update({
+          where: { id: bronze.id },
+          data: { featureSpecKey: spec.feature_spec_key },
+        });
+      }
 
       const final = (
         await this.datasetDrafts.promoteDraftArtifactToFinalService(
           user,
           dsDraft.id,
-          bronze.id,
+          promoteId,
           {},
         )
       ).data;
@@ -465,6 +500,13 @@ export class ModelImportAuthorizedService {
             modelDraftId,
             featureTags: plan.featureTags,
             targetTag,
+            // What a live schedule reads (inference-window resolveSourceBinding):
+            // the raw PI tags and the fetch step. Without them a deployed
+            // uploaded model could not be scheduled.
+            baseTags: plan.tags.filter((t) => t !== targetTag),
+            sourceFetchConfigs: {
+              [plan.sourceId]: { intervalTime: plan.liveInterval ?? '1m' },
+            },
             ...plan.extraConfig,
           },
         })

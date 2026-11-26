@@ -5,7 +5,11 @@ import {
   type ReferenceFile,
 } from './dto/model-import.authorized.dto';
 import { writeIdentityFeatureSpec } from '@/lib/python-preprocess-client';
-import { referenceProblem, referenceRows } from '@/lib/model-import-reference';
+import {
+  featureColumnName,
+  referenceProblem,
+  referenceRows,
+} from '@/lib/model-import-reference';
 
 jest.mock('@/lib/python-client', () => ({
   postToPython: jest.fn(),
@@ -388,5 +392,118 @@ describe('an evaluation period instead of rows (MODEL-IMPORT-011)', () => {
       reference: periodRef({ interval: 'five minutes' }),
     });
     expect(bad.success).toBe(false);
+  });
+});
+
+describe('a model whose inputs are engineered features (MODEL-IMPORT-014)', () => {
+  const FEATURES = [
+    { kind: 'lag' as const, tag: 'FI101.PV', k: 24 },
+    {
+      kind: 'rolling' as const,
+      tag: 'TI205.PV',
+      window: 24,
+      agg: 'mean' as const,
+    },
+    {
+      kind: 'arith' as const,
+      tags: ['FI101.PV', 'TI205.PV'],
+      op: 'sub' as const,
+    },
+  ];
+  const INPUTS = [
+    'FI101.PV__lag24',
+    'TI205.PV__roll24_mean',
+    'FI101.PV__sub__TI205.PV',
+  ];
+  const featured = (over: Partial<ReferenceFile> = {}): ReferenceFile => {
+    const { rows: _rows, ...rest } = reference();
+    void _rows;
+    return {
+      ...rest,
+      inputs: INPUTS,
+      features: FEATURES,
+      evaluationPeriod: {
+        start: '2026-09-01T00:00:00+07:00',
+        end: '2026-10-01T00:00:00+07:00',
+      },
+      interval: '1h',
+      ...over,
+    };
+  };
+
+  it('reads only the raw tags from PI, derives the features, and promotes that child', async () => {
+    const { svc, datasetDrafts } = build();
+    datasetDrafts.materializeDraftArtifactService.mockResolvedValue({
+      data: { id: 'bronze-1' },
+    });
+    datasetDrafts.deriveDraftImportFeaturesService = jest
+      .fn()
+      .mockResolvedValue({ data: { id: 'silver-1' } });
+
+    await svc.createImportReferenceService(OWNER, DRAFT.id, {
+      sourceId: SOURCE_ID,
+      reference: featured(),
+    });
+
+    const fetch =
+      datasetDrafts.materializeDraftArtifactService.mock.calls[0][2];
+    expect(fetch.tags).toEqual(['FI101.PV', 'TI205.PV', 'U101FBP.lab']);
+    expect(fetch.summaryDuration).toBe('1h');
+    const derive =
+      datasetDrafts.deriveDraftImportFeaturesService.mock.calls[0][2];
+    expect(derive).toMatchObject({
+      bronzeId: 'bronze-1',
+      inputs: INPUTS,
+      targetY: 'U101FBP.lab',
+    });
+    expect(derive.features[0]).toEqual({ id: 'f1', ...FEATURES[0] });
+    // The derived child is what becomes the FINAL, never the raw BRONZE.
+    expect(
+      datasetDrafts.promoteDraftArtifactToFinalService.mock.calls[0][2],
+    ).toBe('silver-1');
+    const save = datasetDrafts.saveDraftAsDatasetService.mock.calls[0][2];
+    expect(save.pipelineConfig).toMatchObject({
+      featureTags: INPUTS,
+      baseTags: ['FI101.PV', 'TI205.PV'],
+      sourceFetchConfigs: { [SOURCE_ID]: { intervalTime: '1h' } },
+      referenceFeatures: FEATURES,
+    });
+  });
+
+  it('records the live fetch config on a plain import too', async () => {
+    const { svc, datasetDrafts } = build();
+    await svc.createImportReferenceService(OWNER, DRAFT.id, {
+      sourceId: SOURCE_ID,
+      reference: reference(),
+    });
+    const save = datasetDrafts.saveDraftAsDatasetService.mock.calls[0][2];
+    expect(save.pipelineConfig).toMatchObject({
+      baseTags: ['FI101.PV', 'TI205.PV'],
+      sourceFetchConfigs: { [SOURCE_ID]: { intervalTime: '1m' } },
+    });
+  });
+
+  it.each([
+    [
+      { evaluationPeriod: undefined, rows: reference().rows },
+      'needs "evaluationPeriod"',
+    ],
+    [
+      { features: [{ kind: 'lag' as const, tag: 'FI101.PV' }] },
+      'missing a field',
+    ],
+    [
+      { features: [{ kind: 'lag' as const, tag: 'U101FBP.lab', k: 1 }] },
+      'reads the target',
+    ],
+    [{ inputs: ['FI101.PV'] }, 'None of the features'],
+  ])('refuses %#', (over, expected) => {
+    expect(
+      referenceProblem(featured(over as Partial<ReferenceFile>)),
+    ).toContain(expected);
+  });
+
+  it('names columns the platform way', () => {
+    expect(FEATURES.map((f) => featureColumnName(f))).toEqual(INPUTS);
   });
 });

@@ -71,6 +71,26 @@ export const ReferenceMetricsSchema = z
   })
   .catchall(finite);
 
+/**
+ * MODEL-IMPORT-014. One step of the platform's feature recipe, for a model
+ * whose inputs are engineered features. Only the generated kinds; the
+ * column each produces is named the platform's way
+ * (lib/model-import-reference.ts `featureColumnName`).
+ */
+export const ReferenceFeatureSchema = z
+  .object({
+    kind: z.enum(['lag', 'rolling', 'delta', 'arith', 'ratio', 'log']),
+    tag: tagName.optional(),
+    tags: z.array(tagName).min(2).max(2).optional(),
+    k: z.number().int().min(1).max(10_000).optional(),
+    window: z.number().int().min(1).max(10_000).optional(),
+    agg: z.enum(['mean', 'min', 'max', 'std']).optional(),
+    op: z.enum(['add', 'sub', 'mul', 'div']).optional(),
+  })
+  .strict();
+
+export type ReferenceFeature = z.infer<typeof ReferenceFeatureSchema>;
+
 export const ReferenceFileSchema = z.object({
   schemaVersion: z.literal(REFERENCE_SCHEMA_VERSION),
   target: tagName,
@@ -106,6 +126,9 @@ export const ReferenceFileSchema = z.object({
     .string()
     .regex(/^\d+[smhd]$/, 'interval is a number and s, m, h or d, e.g. "5m"')
     .optional(),
+  /** MODEL-IMPORT-014. The recipe that turns raw PI tags into `inputs`.
+   *  Needs `evaluationPeriod` (the raw tags are read from PI). */
+  features: z.array(ReferenceFeatureSchema).min(1).max(500).optional(),
   /** Optional, for the reader: library versions the model was saved with. */
   trainedWith: z.record(z.string().max(64), z.string().max(64)).optional(),
   description: z.string().max(2000).optional(),

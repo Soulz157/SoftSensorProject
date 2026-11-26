@@ -1,4 +1,7 @@
-import type { ReferenceFile } from '@/api/v1/model-import/authorized/dto/model-import.authorized.dto';
+import type {
+  ReferenceFeature,
+  ReferenceFile,
+} from '@/api/v1/model-import/authorized/dto/model-import.authorized.dto';
 
 /**
  * MODEL-IMPORT-007. The cross-field rules of an uploaded model's reference
@@ -69,7 +72,8 @@ export function referenceProblem(ref: ReferenceFile): string | null {
   if (hasRows === (period !== undefined)) {
     return 'Give either "rows" (the reference readings) or "evaluationPeriod" (start and end, read from PI), not both and not neither.';
   }
-  if (period) return periodProblem(period, Date.now());
+  if (period) return periodProblem(period, Date.now()) ?? featuresProblem(ref);
+  if (ref.features) return featuresProblem(ref);
   const rows = ref.rows ?? [];
 
   const columns = [...inputs, target];
@@ -141,6 +145,77 @@ export function periodProblem(
   const days = (end - start) / 864e5;
   if (days > REFERENCE_MAX_PERIOD_DAYS) {
     return `"evaluationPeriod" spans ${Math.ceil(days)} days; the limit is ${REFERENCE_MAX_PERIOD_DAYS}. Use the period the model was evaluated on.`;
+  }
+  return null;
+}
+
+/**
+ * MODEL-IMPORT-014. The column a recipe step produces — mirrors
+ * softsensor_scaling.features.feature_column_name exactly (change both).
+ */
+export function featureColumnName(f: ReferenceFeature): string | null {
+  switch (f.kind) {
+    case 'lag':
+      return f.tag && f.k ? `${f.tag}__lag${f.k}` : null;
+    case 'rolling':
+      return f.tag && f.window && f.agg
+        ? `${f.tag}__roll${f.window}_${f.agg}`
+        : null;
+    case 'delta':
+      return f.tag ? `${f.tag}__delta` : null;
+    case 'log':
+      return f.tag ? `${f.tag}__log` : null;
+    case 'arith':
+      return f.tags && f.op ? f.tags.join(`__${f.op}__`) : null;
+    case 'ratio':
+      return f.tags ? f.tags.join('__over__') : null;
+  }
+}
+
+/** The PI tags to read: inputs the recipe does not produce, plus every tag a
+ *  step reads that no earlier step produced. Never the target. */
+export function referenceRawTags(ref: ReferenceFile): string[] {
+  const inputs = ref.inputs.map((t) => t.trim());
+  const target = ref.target.trim();
+  const produced = new Set<string>();
+  const raw: string[] = [];
+  const add = (t: string) => {
+    if (t !== target && !produced.has(t) && !raw.includes(t)) raw.push(t);
+  };
+  for (const f of ref.features ?? []) {
+    for (const t of f.tag ? [f.tag] : (f.tags ?? [])) add(t);
+    const name = featureColumnName(f);
+    if (name) produced.add(name);
+  }
+  for (const t of inputs) add(t);
+  return raw;
+}
+
+/** Why a recipe cannot be used, or null. */
+export function featuresProblem(ref: ReferenceFile): string | null {
+  if (!ref.features) return null;
+  if (!ref.evaluationPeriod) {
+    return '"features" needs "evaluationPeriod": the raw tags are read from PI and the features computed from them.';
+  }
+  const names: string[] = [];
+  for (const [i, f] of ref.features.entries()) {
+    const name = featureColumnName(f);
+    if (!name) {
+      return `Feature ${i + 1} (${f.kind}) is missing a field: lag needs tag and k, rolling needs tag, window and agg, arith needs two tags and op.`;
+    }
+    names.push(name);
+  }
+  const target = ref.target.trim();
+  if (
+    ref.features.some((f) =>
+      (f.tag ? [f.tag] : (f.tags ?? [])).includes(target),
+    )
+  ) {
+    return `A feature reads the target "${target}". A model cannot be given the value it predicts.`;
+  }
+  const unused = names.filter((n) => !ref.inputs.includes(n));
+  if (unused.length === names.length) {
+    return 'None of the features is listed in "inputs". "inputs" are the model\'s columns, named as the features produce them (e.g. "FIC505.PV__lag24").';
   }
   return null;
 }

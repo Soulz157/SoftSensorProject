@@ -80,6 +80,7 @@ from schemas.preprocess import (
     PredictionJobObjectPresignResponse,
     InferenceEvalFrameRequest,
     ReferenceCompareRequest,
+    ImportFeaturesRequest,
     InferenceEvalFrameResponse,
     InferenceWindowMaterializeRequest,
     InferenceWindowMaterializeResponse,
@@ -864,6 +865,17 @@ async def presign_artifact(
     store: ObjectStore = Depends(get_object_store),
 ):
     return await _run(artifact_service.presign_artifact, store, body)
+
+
+@router.post(
+    "/artifacts/import-features",
+    summary="MODEL-IMPORT-014: an uploaded model's engineered inputs, computed by the platform recipe",
+)
+async def write_import_features(
+    body: ImportFeaturesRequest,
+    store: ObjectStore = Depends(get_object_store),
+):
+    return await _run(artifact_service.write_import_features, store, body)
 
 
 @router.post(

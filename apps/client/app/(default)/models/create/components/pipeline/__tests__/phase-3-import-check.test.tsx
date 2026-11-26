@@ -40,6 +40,8 @@ function renderStep() {
       labelledCount: 5,
       period: null,
       interval: null,
+      featureCount: 0,
+      rawTags: ['TAG_A'],
       metrics: { r2: 0.91, rmse: 0.42, mae: 0.31, mape: 3.2 },
     },
   })

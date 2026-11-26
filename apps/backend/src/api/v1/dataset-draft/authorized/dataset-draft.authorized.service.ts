@@ -914,6 +914,62 @@ export class DatasetDraftAuthorizedService {
     });
   }
 
+  /**
+   * MODEL-IMPORT-014. An uploaded model whose inputs are engineered features:
+   * the connector computes them from this draft's BRONZE with the platform's
+   * recipe engine and commits a SILVER child (raw readings + derived columns,
+   * unscaled) with the raw-input spec beside it; this records that child as
+   * the draft's current artifact.
+   */
+  async deriveDraftImportFeaturesService(
+    user: Auth.UserPayload,
+    draftId: string,
+    dto: {
+      bronzeId: string;
+      features: Record<string, unknown>[];
+      inputs: string[];
+      targetY: string;
+    },
+  ) {
+    await this.assertDraftAccess(draftId, user);
+    const bronze = await this.prisma.datasetArtifact.findFirst({
+      where: { id: dto.bronzeId, draftId, type: 'BRONZE' },
+      select: { id: true, runId: true, objectKey: true },
+    });
+    if (!bronze) {
+      throw new AppException({
+        statusCode: 404,
+        message: 'Raw import artifact not found.',
+        type: 'ERROR',
+      });
+    }
+    const artifactId = randomUUID();
+    const startedAt = Date.now();
+    const raw = await postToPython<Record<string, unknown>>(
+      '/v1/preprocess/artifacts/import-features',
+      {
+        source_key: bronze.objectKey,
+        target_key: artifactKey(`drafts/${draftId}`, artifactId, 'SILVER'),
+        features: dto.features,
+        inputs: dto.inputs,
+        target_y: dto.targetY,
+      },
+      PYTHON_TIMEOUT.preprocess,
+    );
+    const stats = ArtifactStatsSchema.parse(raw);
+    const featureSpecKey =
+      typeof raw.feature_spec_key === 'string' ? raw.feature_spec_key : null;
+    return this.recordDraftBronze(user, draftId, {
+      artifactId,
+      runId: bronze.runId,
+      startedAt,
+      stats,
+      type: 'SILVER',
+      parentArtifactId: bronze.id,
+      featureSpecKey,
+    });
+  }
+
   /** The BRONZE row a materialize just committed bytes for, plus the draft's
    *  pointer to it. Shared by the fetch and the inline-rows paths. */
   private async recordDraftBronze(
@@ -924,11 +980,18 @@ export class DatasetDraftAuthorizedService {
       runId,
       startedAt,
       stats,
+      type = 'BRONZE',
+      parentArtifactId = null,
+      featureSpecKey = null,
     }: {
       artifactId: string;
       runId: string;
       startedAt: number;
       stats: ReturnType<typeof ArtifactStatsSchema.parse>;
+      /** MODEL-IMPORT-014: a derived (SILVER) child of the BRONZE. */
+      type?: 'BRONZE' | 'SILVER';
+      parentArtifactId?: string | null;
+      featureSpecKey?: string | null;
     },
   ) {
     // Same shape as the saved-dataset path: artifact row + owner's pointer,
@@ -941,8 +1004,8 @@ export class DatasetDraftAuthorizedService {
           id: artifactId,
           draftId,
           runId,
-          parentArtifactId: null,
-          type: 'BRONZE',
+          parentArtifactId,
+          type,
           objectKey: stats.object_key,
           checksum: stats.checksum,
           rowCount: stats.row_count,
@@ -951,6 +1014,7 @@ export class DatasetDraftAuthorizedService {
           sizeBytes: BigInt(stats.size_bytes),
           operations: [],
           columnStatsKey: stats.column_stats_key,
+          ...(featureSpecKey ? { featureSpecKey } : {}),
           // DS-LAKE-018-T03. null when no holdout was requested — matches
           // Python's own None default, never defaulted to 0 (0 would claim
           // an empty holdout was written, which is a different fact).

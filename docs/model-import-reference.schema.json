@@ -117,6 +117,66 @@
       "description": "PI summary step for evaluationPeriod, e.g. \"1m\", \"5m\", \"1h\". Default: the source's 1 minute.",
       "type": "string",
       "pattern": "^\\d+[smhd]$"
+    },
+    "features": {
+      "description": "MODEL-IMPORT-014. Optional recipe for a model whose inputs are engineered features. The platform reads the raw PI tags behind them over evaluationPeriod and computes each step with its own recipe engine (the same code as platform-trained models, at check time and live). Each step produces one column named the platform way: lag -> <tag>__lag<k>, rolling -> <tag>__roll<window>_<agg>, delta -> <tag>__delta, log -> <tag>__log, arith -> <a>__<op>__<b>, ratio -> <a>__over__<b>. 'inputs' then list those names (and any raw tags the model takes directly). k and window are in rows of 'interval'. A window with any missing reading, or the first k/window rows, is not scored. Needs evaluationPeriod.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "lag",
+              "rolling",
+              "delta",
+              "arith",
+              "ratio",
+              "log"
+            ]
+          },
+          "tag": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "k": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "window": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "agg": {
+            "enum": [
+              "mean",
+              "min",
+              "max",
+              "std"
+            ]
+          },
+          "op": {
+            "enum": [
+              "add",
+              "sub",
+              "mul",
+              "div"
+            ]
+          }
+        }
+      }
     }
   },
   "additionalProperties": true,

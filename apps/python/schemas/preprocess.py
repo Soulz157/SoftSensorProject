@@ -1600,6 +1600,28 @@ class FeatureConfigRequest(BaseModel):
         return payload
 
 
+class ImportFeaturesRequest(BaseModel):
+    """MODEL-IMPORT-014. An uploaded model whose inputs are engineered
+    features: compute them from the raw import artifact with the platform's
+    own recipe engine, write the result as a new committed artifact (raw
+    readings + derived columns, NO scaling, no column drop), and write the
+    raw-input feature spec beside it — the recipe recorded, so live inference
+    replays the same features, and PSI references over the model's inputs.
+
+    The recipe is caller-supplied but bounded to the generated kinds
+    (lag/rolling/delta/arith/ratio/log): no formula, no user-named columns.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    source_key: str
+    target_key: str
+    features: list[FeatureConfigRequest] = Field(..., min_length=1, max_length=500)
+    #: The model's input columns (raw tags and/or derived names), in order.
+    inputs: list[str] = Field(..., min_length=1, max_length=2000)
+    target_y: str
+
+
 class FeaturesRequest(BaseModel):
     """DS-LAKE-006-T05. Reads `source_key` (the SILVER artifact), writes
     `target_key` (the GOLD artifact) — applies features, then column

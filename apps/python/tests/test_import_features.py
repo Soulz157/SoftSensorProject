@@ -1,0 +1,76 @@
+"""MODEL-IMPORT-014. An uploaded model's engineered inputs, computed from the
+raw import artifact by the platform's own recipe engine."""
+
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from schemas.preprocess import ImportFeaturesRequest
+from services.artifact_service import write_import_features
+from tests.test_artifact_service import RecordingStore
+
+SOURCE = "drafts/d1/artifacts/a1/data_bronze.parquet"
+TARGET = "drafts/d1/artifacts/a2/data_silver.parquet"
+
+
+def _store() -> RecordingStore:
+    store = RecordingStore()
+    n = 30
+    frame = pd.DataFrame(
+        {
+            "timestamp": pd.date_range("2026-01-01", periods=n, freq="h"),
+            "A": [float(i) for i in range(n)],
+            "A__status": pd.array([0] * n, dtype="int8"),
+            "B": [2.0] * n,
+            "B__status": pd.array([0] * n, dtype="int8"),
+            "LAB": [float(i % 5) for i in range(n)],
+            "LAB__status": pd.array([0] * n, dtype="int8"),
+        }
+    )
+    store.objects[SOURCE] = frame
+    return store
+
+
+def _req(**over):
+    base = dict(
+        source_key=SOURCE,
+        target_key=TARGET,
+        features=[
+            {"id": "f1", "kind": "lag", "tag": "A", "k": 2},
+            {"id": "f2", "kind": "rolling", "tag": "A", "window": 3, "agg": "mean"},
+            {"id": "f3", "kind": "arith", "tags": ["A", "B"], "op": "sub"},
+        ],
+        inputs=["A__lag2", "A__roll3_mean", "A__sub__B"],
+        target_y="LAB",
+    )
+    base.update(over)
+    return ImportFeaturesRequest(**base)
+
+
+def test_writes_raw_plus_derived_columns_and_a_raw_input_spec_with_the_recipe() -> None:
+    store = _store()
+    out = write_import_features(store, _req())
+    written = store.objects[TARGET]
+    for col in ("A", "B", "LAB", "A__lag2", "A__roll3_mean", "A__sub__B"):
+        assert col in written.columns
+    assert written["A__lag2"].iloc[5] == 3.0
+    assert written["A__sub__B"].iloc[5] == 3.0
+    spec = next(v for k, v in store.documents.items() if k.endswith("feature_spec.json"))
+    assert spec["rawInput"] is True
+    assert [f["kind"] for f in spec["features"]] == ["lag", "rolling", "arith"]
+    assert set(spec["psiRefEdges"]) == {"A__lag2", "A__roll3_mean", "A__sub__B"}
+    assert out["feature_spec_key"].endswith("feature_spec.json")
+
+
+def test_refuses_an_input_nothing_produces() -> None:
+    with pytest.raises(ValueError, match="neither read from PI nor produced"):
+        write_import_features(_store(), _req(inputs=["A__lag2", "C__lag2"]))
+
+
+def test_refuses_kinds_outside_the_generated_set() -> None:
+    with pytest.raises(ValueError, match="not available"):
+        write_import_features(
+            _store(),
+            _req(features=[{"id": "x", "kind": "formula", "expr": "A*2", "name": "A2"}], inputs=["A"]),
+        )

@@ -81,6 +81,8 @@ const REFERENCE: ImportReference = {
     labelledCount: 40,
     period: null,
     interval: null,
+    featureCount: 0,
+    rawTags: ['TAG_A', 'TAG_B'],
     metrics: { r2: 0.91, rmse: 0.42, mae: 0.31 },
   },
 }

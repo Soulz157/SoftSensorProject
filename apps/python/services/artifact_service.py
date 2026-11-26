@@ -2101,6 +2101,66 @@ def write_identity_feature_spec(store: ObjectStore, body) -> dict:
     return {"feature_spec_key": key, "feature_hash": spec["featureHash"]}
 
 
+_IMPORT_FEATURE_KINDS = frozenset({"lag", "rolling", "delta", "arith", "ratio", "log"})
+
+
+def write_import_features(store: ObjectStore, body) -> dict[str, Any]:
+    """MODEL-IMPORT-014. See `ImportFeaturesRequest`. The child artifact keeps
+    every raw column (the same rows, so a later same-rows comparison can rebuild
+    another version's inputs from it) and adds the recipe's columns; the model
+    reads only `inputs`. Every input must exist after the recipe ran, or the
+    model would be scored on columns it was never given.
+    """
+    if not is_committed_artifact_key(body.source_key):
+        raise ValueError(f"'{body.source_key}' is not a committed artifact data key.")
+    started = time.perf_counter()
+    steps = [f.to_step() for f in body.features]
+    bad = sorted({s["kind"] for s in steps if s["kind"] not in _IMPORT_FEATURE_KINDS})
+    if bad:
+        raise ValueError(
+            f"Feature kind(s) {bad} are not available for an uploaded model; "
+            f"use {sorted(_IMPORT_FEATURE_KINDS)}."
+        )
+    source = store.get_frame(body.source_key)
+    already = [feature_column_name(s) for s in steps if feature_column_name(s) in source.columns]
+    if already:
+        raise ValueError(
+            f"The raw data already holds {', '.join(already[:5])}; features "
+            "are computed from raw readings only."
+        )
+    skipped: list[str] = []
+    result = apply_features(source, steps, skipped=skipped)
+    if skipped:
+        raise ValueError(f"These features could not be computed: {', '.join(skipped[:8])}.")
+    missing = [c for c in body.inputs if c not in result.columns]
+    if missing:
+        raise ValueError(
+            "The model needs input(s) neither read from PI nor produced by the "
+            f"recipe: {', '.join(missing[:8])}."
+        )
+    assert_frame_is_usable(result)
+    stats = store.put_frame(result, body.target_key)
+    column_stats = build_column_stats(result, operations=[])
+    psi_ref_edges = compute_psi_ref_edges(result, list(body.inputs))
+    spec = build_feature_spec(
+        steps, None, {}, target_y=body.target_y, psi_ref_edges=psi_ref_edges
+    )
+    # Same marker as the identity spec: no platform scaling, live aggregates in
+    # raw units — but here the recipe is NOT empty, so live inference computes
+    # these features before the model sees a row.
+    spec["rawInput"] = True
+    out = _commit(
+        store,
+        stats,
+        started,
+        parent_key=body.source_key,
+        column_stats=column_stats,
+        feature_spec=spec,
+    )
+    out["feature_hash"] = spec["featureHash"]
+    return out
+
+
 def presign_model_run_upload(store: ObjectStore, body) -> dict:
     unknown = sorted(set(body.filenames) - _ALLOWED_RUN_UPLOADS)
     if unknown:

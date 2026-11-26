@@ -221,7 +221,9 @@ function ReferenceCard({
   const summary = reference?.summary ?? null
   const building = busy === 'dataset'
 
-  const tags = summary ? [...summary.inputs, summary.target] : []
+  // MODEL-IMPORT-014. What is read from PI: the raw tags behind the inputs
+  // (equal to the inputs when there is no recipe), never the feature names.
+  const tags = summary ? [...summary.rawTags, summary.target] : []
   const resolution = useTagResolution(tags, [setup.sourceId])
   const notOnSource = resolution.error ? [] : resolution.notFound
   // Found only under another letter case: the live fetch names the column the
@@ -312,6 +314,15 @@ function ReferenceCard({
           <dd className="break-words font-mono text-xs">
             {summary.inputs.join(', ')}
           </dd>
+          {summary.featureCount > 0 && (
+            <>
+              <dt className="text-xs text-muted-foreground">Features</dt>
+              <dd className="text-xs">
+                {summary.featureCount} computed by the platform from{' '}
+                <span className="font-mono">{summary.rawTags.join(', ')}</span>
+              </dd>
+            </>
+          )}
           <dt className="text-xs text-muted-foreground">Lab tag</dt>
           <dd className="font-mono text-xs">{summary.target}</dd>
           {summary.period ? (

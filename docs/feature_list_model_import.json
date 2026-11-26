@@ -21,7 +21,8 @@
     ],
     "reference_file_replaces_fetch": "DECIDED (user, 2026-11-26): an uploaded model comes with a JSON reference file instead of picking tags and fetching PI data. Schema in docs/model-import-reference.schema.json. Its rows (inputs + lab target) are REQUIRED, not only metrics: evaluation_is_required stays true, because residual SD and PSI drift need a baseline in the same units serving sees, and the platform still scores the pickle itself. The file's metrics are shown beside the measured ones and kept in dataset.pipelineConfig.referenceMetrics; the version is saved and monitored with the measured metrics. The PI source is still picked: the deployed model reads the file's tags live.",
     "reference_period_replaces_rows": "DECIDED (user, 2026-11-26): the reference file may give an evaluation period (start/end) instead of rows; the platform reads the tags from PI over it and builds the baseline itself. Rows stay accepted. Exactly one of the two. A metrics-only file (no rows, no period) is still refused: it would leave the model without a baseline.",
-    "reference_file_optional": "DECIDED (user, 2026-11-26): the reference JSON is optional. Without it Step 1 takes the same fields on the page (inputs from the model file's feature_names_in_, lab tag, evaluation period, interval; metrics optional) and runs the same path, so every model still gets an evaluation and a baseline. The planned live-data baseline (phase C) is dropped: no path leaves a model without a baseline. Bundle files are not needed."
+    "reference_file_optional": "DECIDED (user, 2026-11-26): the reference JSON is optional. Without it Step 1 takes the same fields on the page (inputs from the model file's feature_names_in_, lab tag, evaluation period, interval; metrics optional) and runs the same path, so every model still gets an evaluation and a baseline. The planned live-data baseline (phase C) is dropped: no path leaves a model without a baseline. Bundle files are not needed.",
+    "uploaded_model_engineered_inputs": "DECIDED (user, 2026-11-26): an uploaded model whose inputs are engineered features (lag/rolling/difference) gets them computed by the platform's own recipe engine, not by the uploader's code. Exactness against the external training code is not verified up front; the Step 3 measured metrics are the check."
   },
   "existing_flow": {
     "create_steps": "apps/client/app/(default)/models/create/components/pipeline/phase-1-details.tsx .. phase-6-deploy.tsx",
@@ -714,6 +715,70 @@
       "open_items": [
         "T03 browser check.",
         "Lab tag is typed, then checked against the source on 'Use these values'; a tag picker could replace typing later."
+      ]
+    },
+    {
+      "id": "MODEL-IMPORT-014",
+      "title": "Uploaded model with engineered inputs: platform computes the features",
+      "priority": 14,
+      "status": "in_progress",
+      "progress": 85,
+      "dependencies": [
+        "MODEL-IMPORT-011"
+      ],
+      "description": "Reference file `features` recipe; raw tags read from PI; SILVER child with derived columns + raw-input spec carrying the recipe; live replays it. Also records the live fetch config on every import dataset.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-014-T01",
+          "title": "Connector: import-features",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "artifact_service.write_import_features + ImportFeaturesRequest (generated kinds only, every input must exist, rawInput spec with recipe + PSI over inputs). tests/test_import_features.py."
+        },
+        {
+          "id": "MODEL-IMPORT-014-T02",
+          "title": "Backend",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "ReferenceFeatureSchema; lib featureColumnName/referenceRawTags/featuresProblem (mirror of softsensor_scaling naming); DatasetDraftAuthorizedService.deriveDraftImportFeaturesService (SILVER child row, featureSpecKey); buildImportDataset promotes the child; pipelineConfig baseTags + sourceFetchConfigs on every import dataset (live schedule gap)."
+        },
+        {
+          "id": "MODEL-IMPORT-014-T03",
+          "title": "Client",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "Parser accepts features (requires a period), summary featureCount/rawTags; the PI tag check uses raw tags; the card shows 'N computed by the platform from <tags>'."
+        },
+        {
+          "id": "MODEL-IMPORT-014-T04",
+          "title": "Converter for external bundles",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "scripts/model-import/convert_bundle_to_platform.py; run on soft_sensor_e701desity@15c_lab_20260706_093542.joblib in a no-network trainer container: 8 inputs, platform names, identical predictions, no custom class; evaluationPeriod set to 2026-03-01..2026-07-01 as a placeholder."
+        },
+        {
+          "id": "MODEL-IMPORT-014-T05",
+          "title": "Browser end-to-end with e701desity",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "A reference with features reads only raw tags, computes the features, checks the model on them",
+        "Live schedule can be enabled for an uploaded model (fetch config recorded)",
+        "Measured metrics close to the bundle's on the same period"
+      ],
+      "verification": [
+        "python import-features tests",
+        "backend model-import specs",
+        "client parser tests",
+        "browser: NOT DONE"
+      ],
+      "open_items": [
+        "T05.",
+        "Known difference: the external pipeline's locf_hours (forward fill) is not applied; Step 3 metrics will show if it matters.",
+        "PI 1h summary vs the external resample may differ slightly."
       ]
     }
   ],

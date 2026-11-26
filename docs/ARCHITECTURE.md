@@ -395,6 +395,18 @@ Step 6  Save Model ─▶ version 1 (STAGING)
   check-every-row run and same-rows comparison are identical to the rows path.
   `pipelineConfig.referencePeriod` records it. Example:
   `docs/model-import-reference.period.example.json`.
+- **Engineered inputs (MODEL-IMPORT-014).** A reference file may carry a
+  `features` recipe (lag / rolling / delta / arith / ratio / log). The PI read is
+  then the raw tags behind `inputs`; `/v1/preprocess/artifacts/import-features`
+  computes the recipe into a SILVER child (raw + derived columns, unscaled) and
+  writes a `rawInput: true` spec that RECORDS the recipe, and that child is the
+  FINAL. Live inference already replays a version's recipe before serving, and
+  serving/infer skip scaling for `imported`, so nothing else changes. Every
+  import dataset now also records `baseTags` + `sourceFetchConfigs`, which a
+  live schedule needs (`resolveSourceBinding`); before this an uploaded model
+  could not be scheduled. `scripts/model-import/convert_bundle_to_platform.py`
+  turns an external bundle (dict + PerBaseSensorFilter + `_lag24h` style
+  names) into a plain model + reference JSON with the recipe.
 - **Input order.** A model that recorded its column names is fed in its own
   order, whatever order the reference file lists them in. One fitted on a plain
   array records only a count, so the file's `inputs` order is the model's order
