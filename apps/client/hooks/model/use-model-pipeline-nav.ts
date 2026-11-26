@@ -7,7 +7,7 @@ import {
   mpImportFileAtom,
   mpPathAtom,
   mpTargetModelAtom,
-  resetModelImportAtom,
+  clearImportDraftAtom,
 } from '@/store/model-import'
 import {
   MP_TOTAL_STEPS,
@@ -155,7 +155,7 @@ export function useModelPipelineNav(): UsePipelineNavResult {
   // MODEL-IMPORT-006-T04. A new version keeps its model's name and takes no new
   // model slot, so neither the name clash nor the model limit applies.
   const newVersion = useAtomValue(mpTargetModelAtom) !== null
-  const resetModelImport = useSetAtom(resetModelImportAtom)
+  const clearImportDraft = useSetAtom(clearImportDraftAtom)
   const setTrainState = useSetAtom(mpTrainStateAtom)
   const setCreatedModelId = useSetAtom(mpCreatedModelIdAtom)
   const setSelectedMetrics = useSetAtom(mpSelectedMetricsAtom)
@@ -321,7 +321,10 @@ export function useModelPipelineNav(): UsePipelineNavResult {
     // (use-create-model.ts), so a draft keyed to the OLD workspace must
     // not survive; the next meaningful edit creates a fresh one.
     setServerDraftId(null)
-    resetModelImport()
+    // The upload belongs to that dropped draft, so it goes too — but the
+    // Train / Upload choice stays: picking a workspace or plant after
+    // choosing Upload must not flip the wizard back to Train.
+    clearImportDraft()
     // Added rows now always train (2026-10-14) — a workspace change must not
     // carry one model's rows into the next.
     setExtraVariants({})
@@ -349,7 +352,7 @@ export function useModelPipelineNav(): UsePipelineNavResult {
     setCurrentStep,
     setServerDraftId,
     setExtraVariants,
-    resetModelImport,
+    clearImportDraft,
   ])
 
   return {

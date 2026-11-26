@@ -22,6 +22,7 @@ import {
 } from '@/lib/model-import-setup'
 import {
   formatMetric,
+  formatPeriod,
   referenceInputsProblem,
   referenceTemplate,
 } from '@/lib/model-import-reference'
@@ -306,11 +307,29 @@ function ReferenceCard({
           </dd>
           <dt className="text-xs text-muted-foreground">Lab tag</dt>
           <dd className="font-mono text-xs">{summary.target}</dd>
-          <dt className="text-xs text-muted-foreground">Rows</dt>
-          <dd className="text-xs tabular-nums">
-            {summary.rowCount.toLocaleString()} (
-            {summary.labelledCount.toLocaleString()} with a lab value)
-          </dd>
+          {summary.period ? (
+            <>
+              <dt className="text-xs text-muted-foreground">
+                Evaluation period
+              </dt>
+              <dd className="text-xs tabular-nums">
+                {formatPeriod(summary.period)}
+                {summary.interval ? ` · every ${summary.interval}` : ''}
+                <span className="block text-[11px] text-muted-foreground">
+                  Read from this data source when you use the file.
+                </span>
+              </dd>
+            </>
+          ) : (
+            <>
+              <dt className="text-xs text-muted-foreground">Rows</dt>
+              <dd className="text-xs tabular-nums">
+                {(summary.rowCount ?? 0).toLocaleString()} (
+                {(summary.labelledCount ?? 0).toLocaleString()} with a lab
+                value)
+              </dd>
+            </>
+          )}
           <dt className="text-xs text-muted-foreground">Reported metrics</dt>
           <dd className="text-xs tabular-nums">
             {Object.entries(summary.metrics)
@@ -365,7 +384,9 @@ function ReferenceCard({
         {building ? (
           <>
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            Saving reference data…
+            {summary?.period
+              ? 'Reading the period from PI…'
+              : 'Saving reference data…'}
           </>
         ) : (
           <>

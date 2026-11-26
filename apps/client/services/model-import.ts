@@ -78,8 +78,13 @@ export interface ReferenceFile {
   inputs: string[]
   metrics: ReferenceMetrics
   /** One object per time: `timestamp` (ISO 8601), every input and the target;
-   *  `null` for a missing reading. */
-  rows: Record<string, number | string | null>[]
+   *  `null` for a missing reading. Either this or `evaluationPeriod`. */
+  rows?: Record<string, number | string | null>[]
+  /** MODEL-IMPORT-011. The period the model was evaluated on; the platform
+   *  reads the tags from PI over it. Either this or `rows`. */
+  evaluationPeriod?: { start: string; end: string }
+  /** PI summary step for `evaluationPeriod`, e.g. "5m". */
+  interval?: string
   trainedWith?: Record<string, string>
   description?: string
 }

@@ -300,3 +300,84 @@ describe('a reference file for a new version (MODEL-IMPORT-008)', () => {
     ).rejects.toThrow(/live schedule reads a different data source/);
   });
 });
+
+describe('an evaluation period instead of rows (MODEL-IMPORT-011)', () => {
+  const PERIOD = {
+    start: '2026-09-01T00:00:00+07:00',
+    end: '2026-10-01T00:00:00+07:00',
+  };
+  const periodRef = (over: Partial<ReferenceFile> = {}): ReferenceFile => {
+    const { rows: _rows, ...rest } = reference();
+    void _rows;
+    return { ...rest, evaluationPeriod: PERIOD, interval: '5m', ...over };
+  };
+
+  it('reads the file’s tags from PI over the period, never the inline rows path', async () => {
+    const { svc, datasetDrafts } = build();
+    datasetDrafts.materializeDraftArtifactService.mockResolvedValue({
+      data: { id: 'bronze-1' },
+    });
+
+    await svc.createImportReferenceService(OWNER, DRAFT.id, {
+      sourceId: SOURCE_ID,
+      reference: periodRef(),
+    });
+
+    expect(
+      datasetDrafts.materializeDraftRowsArtifactService,
+    ).not.toHaveBeenCalled();
+    const [, dsDraft, body] =
+      datasetDrafts.materializeDraftArtifactService.mock.calls[0];
+    expect(dsDraft).toBe('dsdraft-1');
+    expect(body).toEqual({
+      sourceId: SOURCE_ID,
+      tags: ['FI101.PV', 'TI205.PV', 'U101FBP.lab'],
+      startTime: '2026-08-31T17:00:00.000Z',
+      endTime: '2026-09-30T17:00:00.000Z',
+      summaryDuration: '5m',
+    });
+    const save = datasetDrafts.saveDraftAsDatasetService.mock.calls[0][2];
+    expect(save.pipelineConfig).toMatchObject({
+      inputOrigin: 'reference-file',
+      referencePeriod: PERIOD,
+      referenceInterval: '5m',
+    });
+  });
+
+  it.each([
+    [{ rows: [] as never }, 'not both'],
+    [{ evaluationPeriod: undefined }, 'not neither'],
+    [{ evaluationPeriod: { start: 'x', end: 'y' } }, 'ISO 8601'],
+    [{ evaluationPeriod: { start: PERIOD.end, end: PERIOD.start } }, 'after'],
+    [
+      {
+        evaluationPeriod: {
+          start: '2026-01-01T00:00:00Z',
+          end: '2099-01-01T00:00:00Z',
+        },
+      },
+      'future',
+    ],
+    [
+      {
+        evaluationPeriod: {
+          start: '2024-01-01T00:00:00Z',
+          end: '2026-01-01T00:00:00Z',
+        },
+      },
+      'limit is 366',
+    ],
+  ])('refuses %#', (over, expected) => {
+    const ref = periodRef(over);
+    if ('rows' in over) ref.rows = reference().rows;
+    expect(referenceProblem(ref)).toContain(expected);
+  });
+
+  it('rejects a malformed interval at the schema', () => {
+    const bad = ImportReferenceSchema.safeParse({
+      sourceId: SOURCE_ID,
+      reference: periodRef({ interval: 'five minutes' }),
+    });
+    expect(bad.success).toBe(false);
+  });
+});

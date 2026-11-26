@@ -176,14 +176,14 @@ describe('useModelPipelineNav — Step 1 on the upload path (MODEL-IMPORT-005)',
     expect(result.current.canAdvance(1)).toBe(true)
   })
 
-  it('resetPipeline forgets the upload path with everything else', () => {
+  it('resetPipeline (a workspace or plant change) keeps Upload chosen but drops the old draft’s file', () => {
     store.set(mpPathAtom, 'upload')
     store.set(mpImportFileAtom, FILE)
     const { result } = renderNav()
 
     act(() => result.current.resetPipeline())
 
-    expect(store.get(mpPathAtom)).toBe('train')
+    expect(store.get(mpPathAtom)).toBe('upload')
     expect(store.get(mpImportFileAtom)).toBeNull()
   })
 })

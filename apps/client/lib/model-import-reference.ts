@@ -16,6 +16,8 @@ export const REFERENCE_TIMESTAMP_KEY = 'timestamp'
 export const REFERENCE_MIN_LABELLED_ROWS = 30
 /** The API takes request bodies up to 50 MB; leave room for the envelope. */
 export const REFERENCE_MAX_BYTES = 45 * 1024 * 1024
+/** MODEL-IMPORT-011. Longest `evaluationPeriod` read from PI in one go. */
+export const REFERENCE_MAX_PERIOD_DAYS = 366
 /** The metrics every reference file must report. Others are kept as given. */
 export const REQUIRED_METRICS = ['r2', 'rmse', 'mae'] as const
 
@@ -24,9 +26,14 @@ export interface ReferenceSummary {
   fileName: string
   inputs: string[]
   target: string
-  rowCount: number
-  /** Rows with a number for the target: the ones the check scores. */
-  labelledCount: number
+  /** Inline rows only; null when the readings come from `period`. */
+  rowCount: number | null
+  /** Rows with a number for the target: the ones the check scores. Null for
+   *  a period, whose readings are known only once read from PI. */
+  labelledCount: number | null
+  /** MODEL-IMPORT-011. Read from PI over this period instead of `rows`. */
+  period: { start: string; end: string } | null
+  interval: string | null
   metrics: ReferenceMetrics
 }
 
@@ -109,6 +116,42 @@ export function parseReferenceText(
     )
   }
 
+  const hasRows = doc.rows !== undefined
+  const hasPeriod = doc.evaluationPeriod !== undefined
+  if (hasRows === hasPeriod) {
+    return bad(
+      'Give either "rows" (the reference readings) or "evaluationPeriod" (start and end, read from PI), not both and not neither.',
+    )
+  }
+  if (hasPeriod) {
+    const period = doc.evaluationPeriod
+    const problem = periodProblem(period, Date.now())
+    if (problem) return bad(problem)
+    const interval = doc.interval
+    if (
+      interval !== undefined &&
+      (typeof interval !== 'string' || !/^\d+[smhd]$/.test(interval))
+    ) {
+      return bad('"interval" is a number and s, m, h or d, e.g. "5m".')
+    }
+    const p = period as { start: string; end: string }
+    const reference = { ...doc, target, inputs } as unknown as ReferenceFile
+    return {
+      ok: true,
+      reference,
+      summary: {
+        fileName,
+        inputs,
+        target,
+        rowCount: null,
+        labelledCount: null,
+        period: { start: p.start, end: p.end },
+        interval: typeof interval === 'string' ? interval : null,
+        metrics: metrics as ReferenceMetrics,
+      },
+    }
+  }
+
   const rows = doc.rows
   if (!Array.isArray(rows) || rows.length === 0) {
     return bad('"rows" must list the reference readings, one object per time.')
@@ -161,9 +204,31 @@ export function parseReferenceText(
       target,
       rowCount: rows.length,
       labelledCount,
+      period: null,
+      interval: null,
       metrics: metrics as ReferenceMetrics,
     },
   }
+}
+
+/** Why an `evaluationPeriod` cannot be read, or null when it can. Same rule
+ *  as the server's `periodProblem`. */
+export function periodProblem(period: unknown, now: number): string | null {
+  const p = isRecord(period) ? period : {}
+  const start = typeof p.start === 'string' ? Date.parse(p.start) : NaN
+  const end = typeof p.end === 'string' ? Date.parse(p.end) : NaN
+  if (Number.isNaN(start) || Number.isNaN(end)) {
+    return '"evaluationPeriod" needs an ISO 8601 "start" and "end", e.g. "2026-10-01T00:00:00+07:00".'
+  }
+  if (end <= start) return '"evaluationPeriod.end" must be after its "start".'
+  if (end > now) {
+    return '"evaluationPeriod.end" is in the future; PI has no readings there yet.'
+  }
+  const days = (end - start) / 864e5
+  if (days > REFERENCE_MAX_PERIOD_DAYS) {
+    return `"evaluationPeriod" spans ${Math.ceil(days)} days; the limit is ${REFERENCE_MAX_PERIOD_DAYS}. Use the period the model was evaluated on.`
+  }
+  return null
 }
 
 /**
@@ -202,22 +267,14 @@ export function referenceTemplate(): string {
       target: 'LAB_TAG.lab',
       inputs: ['INPUT_TAG_1.PV', 'INPUT_TAG_2.PV'],
       metrics: { r2: 0.91, rmse: 0.42, mae: 0.31 },
-      rows: [
-        {
-          timestamp: '2026-10-01T08:00:00+07:00',
-          'INPUT_TAG_1.PV': 12.5,
-          'INPUT_TAG_2.PV': 301.2,
-          'LAB_TAG.lab': 4.1,
-        },
-        {
-          timestamp: '2026-10-01T09:00:00+07:00',
-          'INPUT_TAG_1.PV': 12.7,
-          'INPUT_TAG_2.PV': 300.8,
-          'LAB_TAG.lab': null,
-        },
-      ],
+      evaluationPeriod: {
+        start: '2026-09-01T00:00:00+07:00',
+        end: '2026-10-01T00:00:00+07:00',
+      },
+      interval: '5m',
       trainedWith: { 'scikit-learn': '1.5.2' },
-      description: 'Optional note about how and on what the model was trained.',
+      description:
+        'Optional. Instead of evaluationPeriod you may give "rows": [{"timestamp": "...", "<tag>": 1.0, ...}].',
     },
     null,
     2,
@@ -228,4 +285,15 @@ export function referenceTemplate(): string {
 export function formatMetric(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) return '—'
   return Math.abs(value) >= 1000 ? value.toFixed(0) : value.toPrecision(4)
+}
+
+/** A period as local dates for the summary card, e.g. "2026-09-01 to 2026-10-01". */
+export function formatPeriod(period: { start: string; end: string }): string {
+  const day = (iso: string) => {
+    const d = new Date(Date.parse(iso))
+    if (Number.isNaN(d.getTime())) return iso
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }
+  return `${day(period.start)} to ${day(period.end)}`
 }

@@ -45,15 +45,105 @@ describe('parseReferenceText', () => {
       target: 'LAB_X',
       rowCount: 31,
       labelledCount: 30,
+      period: null,
+      interval: null,
       metrics: GOOD.metrics,
     })
   })
 
-  it('the downloadable template has the right shape; only its two rows are too few', () => {
+  it('accepts the downloadable template, which uses an evaluation period', () => {
     const out = parseReferenceText(referenceTemplate(), 't.json')
+    expect(out.ok).toBe(true)
+    if (!out.ok) return
+    expect(out.summary.period).not.toBeNull()
+    expect(out.summary.rowCount).toBeNull()
+  })
+
+  it('takes an evaluation period in place of rows (MODEL-IMPORT-011)', () => {
+    const { rows: _rows, ...rest } = GOOD
+    void _rows
+    const out = parse({
+      ...rest,
+      evaluationPeriod: {
+        start: '2026-09-01T00:00:00+07:00',
+        end: '2026-10-01T00:00:00+07:00',
+      },
+      interval: '5m',
+    })
+    expect(out.ok).toBe(true)
+    if (!out.ok) return
+    expect(out.summary).toMatchObject({
+      period: {
+        start: '2026-09-01T00:00:00+07:00',
+        end: '2026-10-01T00:00:00+07:00',
+      },
+      interval: '5m',
+      rowCount: null,
+      labelledCount: null,
+    })
+  })
+
+  it.each([
+    [
+      'both rows and a period',
+      {
+        evaluationPeriod: {
+          start: '2026-09-01T00:00:00Z',
+          end: '2026-10-01T00:00:00Z',
+        },
+      },
+      'not both',
+    ],
+    [
+      'a period that ends before it starts',
+      {
+        rows: undefined,
+        evaluationPeriod: {
+          start: '2026-10-01T00:00:00Z',
+          end: '2026-09-01T00:00:00Z',
+        },
+      },
+      'after',
+    ],
+    [
+      'a period in the future',
+      {
+        rows: undefined,
+        evaluationPeriod: {
+          start: '2026-01-01T00:00:00Z',
+          end: '2099-01-01T00:00:00Z',
+        },
+      },
+      'future',
+    ],
+    [
+      'a period over a year',
+      {
+        rows: undefined,
+        evaluationPeriod: {
+          start: '2024-01-01T00:00:00Z',
+          end: '2026-01-01T00:00:00Z',
+        },
+      },
+      '366',
+    ],
+    [
+      'a malformed interval',
+      {
+        rows: undefined,
+        evaluationPeriod: {
+          start: '2026-09-01T00:00:00Z',
+          end: '2026-10-01T00:00:00Z',
+        },
+        interval: '5 min',
+      },
+      'interval',
+    ],
+  ])('refuses %s', (_name, over, expected) => {
+    const out = parse({ ...GOOD, ...over })
     expect(out.ok).toBe(false)
     if (out.ok) return
-    expect(out.error).toContain('at least 30')
+    expect(out.error).toContain(expected)
   })
 
   it.each([

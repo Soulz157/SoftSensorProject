@@ -4,7 +4,12 @@
   "title": "Uploaded model reference file (MODEL-IMPORT-007)",
   "description": "Comes with a .joblib/.pkl model uploaded in Create Model, in place of fetching data. Names the model's input and lab tags, carries the readings the model was evaluated on, and the metrics its trainer reported. Mirrored by apps/backend/src/api/v1/model-import/authorized/dto/model-import.authorized.dto.ts (ReferenceFileSchema), apps/backend/src/lib/model-import-reference.ts and apps/client/lib/model-import-reference.ts; change them together.",
   "type": "object",
-  "required": ["schemaVersion", "target", "inputs", "metrics", "rows"],
+  "required": [
+    "schemaVersion",
+    "target",
+    "inputs",
+    "metrics"
+  ],
   "properties": {
     "schemaVersion": {
       "const": 1
@@ -21,27 +26,47 @@
       "minItems": 1,
       "maxItems": 2000,
       "uniqueItems": true,
-      "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
     },
     "metrics": {
       "description": "What the trainer measured. r2, rmse and mae are required; any other numeric metric is kept. Shown beside the metrics the platform measures on \"rows\"; the measured ones are what the model is saved and monitored with.",
       "type": "object",
-      "required": ["r2", "rmse", "mae"],
+      "required": [
+        "r2",
+        "rmse",
+        "mae"
+      ],
       "properties": {
-        "r2": { "type": "number" },
-        "rmse": { "type": "number", "minimum": 0 },
-        "mae": { "type": "number", "minimum": 0 }
+        "r2": {
+          "type": "number"
+        },
+        "rmse": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mae": {
+          "type": "number",
+          "minimum": 0
+        }
       },
-      "additionalProperties": { "type": "number" }
+      "additionalProperties": {
+        "type": "number"
+      }
     },
     "rows": {
-      "description": "Reference readings, one object per time, ideally the test set the metrics were computed on. Every row has a unique \"timestamp\" plus a key for every input and the target. They are scored by the platform and become the drift and residual baseline once the model is deployed. At least 30 rows need a number for the target. The whole file must stay under 45 MB.",
+      "description": "Either this or evaluationPeriod. Reference readings, one object per time, ideally the test set the metrics were computed on. Every row has a unique \"timestamp\" plus a key for every input and the target. They are scored by the platform and become the drift and residual baseline once the model is deployed. At least 30 rows need a number for the target. The whole file must stay under 45 MB.",
       "type": "array",
       "minItems": 1,
       "maxItems": 200000,
       "items": {
         "type": "object",
-        "required": ["timestamp"],
+        "required": [
+          "timestamp"
+        ],
         "properties": {
           "timestamp": {
             "description": "ISO 8601. With an offset (\"+07:00\" or \"Z\") it is converted to plant (Asia/Bangkok) time; without one it is read as plant time.",
@@ -51,19 +76,71 @@
         },
         "additionalProperties": {
           "description": "A reading, or null when it is missing. A row whose target is null is kept for drift but not scored.",
-          "type": ["number", "null"]
+          "type": [
+            "number",
+            "null"
+          ]
         }
       }
     },
     "trainedWith": {
       "description": "Optional, for the reader: library versions the model was saved with, e.g. {\"scikit-learn\": \"1.5.2\"}. The platform still checks the file itself.",
       "type": "object",
-      "additionalProperties": { "type": "string", "maxLength": 64 }
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 64
+      }
     },
     "description": {
       "type": "string",
       "maxLength": 2000
+    },
+    "evaluationPeriod": {
+      "description": "MODEL-IMPORT-011. Either this or rows. The period the model was evaluated on: the platform reads inputs + target from the picked PI source over it and uses those readings exactly as it would rows (scored, then the drift and residual baseline). At most 366 days, ending in the past; it must contain at least 30 lab readings.",
+      "type": "object",
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "interval": {
+      "description": "PI summary step for evaluationPeriod, e.g. \"1m\", \"5m\", \"1h\". Default: the source's 1 minute.",
+      "type": "string",
+      "pattern": "^\\d+[smhd]$"
     }
   },
-  "additionalProperties": true
+  "additionalProperties": true,
+  "oneOf": [
+    {
+      "required": [
+        "rows"
+      ],
+      "not": {
+        "required": [
+          "evaluationPeriod"
+        ]
+      }
+    },
+    {
+      "required": [
+        "evaluationPeriod"
+      ],
+      "not": {
+        "required": [
+          "rows"
+        ]
+      }
+    }
+  ]
 }

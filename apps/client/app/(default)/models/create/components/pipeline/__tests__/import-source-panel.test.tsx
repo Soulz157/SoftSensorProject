@@ -79,6 +79,8 @@ const REFERENCE: ImportReference = {
     target: 'LAB_X',
     rowCount: 1200,
     labelledCount: 40,
+    period: null,
+    interval: null,
     metrics: { r2: 0.91, rmse: 0.42, mae: 0.31 },
   },
 }
@@ -194,6 +196,36 @@ describe('ImportSourcePanel', () => {
       screen.getByRole('button', { name: /Use reference file/ }),
     )
     expect(i.prepareDataset).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the evaluation period that will be read from PI', () => {
+    render(
+      <ImportSourcePanel
+        imp={imp({
+          setup: PICKED,
+          problem: null,
+          reference: {
+            ...REFERENCE,
+            summary: {
+              ...REFERENCE.summary,
+              rowCount: null,
+              labelledCount: null,
+              period: {
+                start: '2026-09-01T00:00:00',
+                end: '2026-10-01T00:00:00',
+              },
+              interval: '5m',
+            },
+          },
+        })}
+      />,
+    )
+    expect(
+      screen.getByText(/2026-09-01 00:00 to 2026-10-01 00:00/),
+    ).toHaveTextContent('every 5m')
+    expect(
+      screen.getByText('Read from this data source when you use the file.'),
+    ).toBeInTheDocument()
   })
 
   it('refuses inputs the model file does not take', () => {

@@ -38,6 +38,8 @@ function renderStep() {
       target: 'LAB_X',
       rowCount: 10,
       labelledCount: 5,
+      period: null,
+      interval: null,
       metrics: { r2: 0.91, rmse: 0.42, mae: 0.31, mape: 3.2 },
     },
   })

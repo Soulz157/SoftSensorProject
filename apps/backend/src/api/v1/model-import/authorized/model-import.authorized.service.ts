@@ -334,6 +334,39 @@ export class ModelImportAuthorizedService {
       if (refusal) throw fail(422, refusal);
     }
     const tags = [...featureTags, targetTag];
+    const period = ref.evaluationPeriod;
+    // MODEL-IMPORT-011. A period instead of rows: read the same tags from the
+    // picked PI source over it (the original fetch path), so the dataset, the
+    // identity spec + PSI reference and the check are exactly those of rows.
+    if (period) {
+      return this.buildImportDataset(user, draft, {
+        sourceId: dto.sourceId,
+        featureTags,
+        targetTag,
+        tags,
+        materialize: (datasetDraftId) =>
+          this.datasetDrafts.materializeDraftArtifactService(
+            user,
+            datasetDraftId,
+            {
+              sourceId: dto.sourceId,
+              tags,
+              startTime: new Date(Date.parse(period.start)).toISOString(),
+              endTime: new Date(Date.parse(period.end)).toISOString(),
+              ...(ref.interval ? { summaryDuration: ref.interval } : {}),
+            },
+          ),
+        description:
+          "Reference data read from PI over an imported model's evaluation period: no cleaning, feature engineering or scaling.",
+        extraConfig: {
+          inputOrigin: REFERENCE_INPUT_ORIGIN,
+          referenceMetrics: ref.metrics,
+          referencePeriod: period,
+          ...(ref.interval ? { referenceInterval: ref.interval } : {}),
+          ...(ref.trainedWith ? { trainedWith: ref.trainedWith } : {}),
+        },
+      });
+    }
     const rows = referenceRows(ref);
     return this.buildImportDataset(user, draft, {
       sourceId: dto.sourceId,

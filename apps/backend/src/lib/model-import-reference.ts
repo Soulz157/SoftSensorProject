@@ -21,6 +21,10 @@ export const SCORE_ALL_ROWS_FLAG = 'scoreAllRows';
  *  `labelled_frame`), so the file is refused up front instead. */
 export const REFERENCE_MIN_LABELLED_ROWS = 30;
 
+/** MODEL-IMPORT-011. Longest `evaluationPeriod` the platform will read from PI
+ *  in one go. */
+export const REFERENCE_MAX_PERIOD_DAYS = 366;
+
 const MAX_LISTED = 5;
 
 function listed(names: string[]): string {
@@ -60,13 +64,21 @@ export function referenceProblem(ref: ReferenceFile): string | null {
     return `"${REFERENCE_TIMESTAMP_KEY}" is the time of each row, not a tag.`;
   }
 
+  const hasRows = ref.rows !== undefined;
+  const period = ref.evaluationPeriod;
+  if (hasRows === (period !== undefined)) {
+    return 'Give either "rows" (the reference readings) or "evaluationPeriod" (start and end, read from PI), not both and not neither.';
+  }
+  if (period) return periodProblem(period, Date.now());
+  const rows = ref.rows ?? [];
+
   const columns = [...inputs, target];
   let untimed = 0;
   let repeatedTimes = 0;
   let labelled = 0;
   const absent = new Set<string>();
   const instants = new Set<number>();
-  for (const row of ref.rows) {
+  for (const row of rows) {
     const stamp = row[REFERENCE_TIMESTAMP_KEY];
     const instant = typeof stamp === 'string' ? Date.parse(stamp) : NaN;
     if (Number.isNaN(instant)) {
@@ -99,6 +111,7 @@ export function referenceProblem(ref: ReferenceFile): string | null {
 /** Only the keys the artifact is built from, so nothing else in the file is
  *  forwarded or stored. */
 export function referenceRows(ref: ReferenceFile): Record<string, unknown>[] {
+  if (!ref.rows) return [];
   const keys = [
     REFERENCE_TIMESTAMP_KEY,
     ...ref.inputs.map((t) => t.trim()),
@@ -109,4 +122,25 @@ export function referenceRows(ref: ReferenceFile): Record<string, unknown>[] {
     for (const key of keys) out[key] = row[key] ?? null;
     return out;
   });
+}
+
+/** Why an `evaluationPeriod` cannot be read, or null when it can. */
+export function periodProblem(
+  period: { start: string; end: string },
+  now: number,
+): string | null {
+  const start = Date.parse(period.start);
+  const end = Date.parse(period.end);
+  if (Number.isNaN(start) || Number.isNaN(end)) {
+    return '"evaluationPeriod" needs an ISO 8601 "start" and "end", e.g. "2026-10-01T00:00:00+07:00".';
+  }
+  if (end <= start) return '"evaluationPeriod.end" must be after its "start".';
+  if (end > now) {
+    return '"evaluationPeriod.end" is in the future; PI has no readings there yet.';
+  }
+  const days = (end - start) / 864e5;
+  if (days > REFERENCE_MAX_PERIOD_DAYS) {
+    return `"evaluationPeriod" spans ${Math.ceil(days)} days; the limit is ${REFERENCE_MAX_PERIOD_DAYS}. Use the period the model was evaluated on.`;
+  }
+  return null;
 }

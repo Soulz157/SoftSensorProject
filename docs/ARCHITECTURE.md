@@ -387,6 +387,14 @@ Step 6  Save Model ─▶ version 1 (STAGING)
   `pipelineConfig.referenceMetrics` and shown in Step 3; the model is saved and
   monitored with the measured ones, never the reported ones. The fetch route
   (`/import/dataset`) still exists but the UI no longer calls it.
+- **Evaluation period instead of rows (MODEL-IMPORT-011).** The reference file
+  may give `evaluationPeriod` (`start`, `end`, ≤ 366 days, in the past) and an
+  optional `interval` in place of `rows`. The backend then reads `inputs` +
+  `target` from the picked PI source over that period through the same
+  draft-materialize fetch, so the dataset, identity spec, PSI reference,
+  check-every-row run and same-rows comparison are identical to the rows path.
+  `pipelineConfig.referencePeriod` records it. Example:
+  `docs/model-import-reference.period.example.json`.
 - **Input order.** A model that recorded its column names is fed in its own
   order, whatever order the reference file lists them in. One fitted on a plain
   array records only a count, so the file's `inputs` order is the model's order

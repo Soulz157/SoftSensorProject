@@ -76,12 +76,34 @@ export const ReferenceFileSchema = z.object({
   target: tagName,
   inputs: z.array(tagName).min(1).max(REFERENCE_MAX_INPUTS),
   metrics: ReferenceMetricsSchema,
+  /**
+   * The reference readings themselves. Either these OR `evaluationPeriod`
+   * (MODEL-IMPORT-011), never both — the rule lives in `referenceProblem`.
+   */
   rows: z
     .array(
       z.record(z.string(), z.union([z.number(), z.string().max(64), z.null()])),
     )
     .min(1)
-    .max(REFERENCE_MAX_ROWS),
+    .max(REFERENCE_MAX_ROWS)
+    .optional(),
+  /**
+   * MODEL-IMPORT-011. The period the model was evaluated on, in place of
+   * `rows`: the platform reads `inputs` + `target` from the picked PI source
+   * over it and uses those readings exactly as it would `rows`.
+   */
+  evaluationPeriod: z
+    .object({
+      start: z.string().min(1).max(64),
+      end: z.string().min(1).max(64),
+    })
+    .optional(),
+  /** MODEL-IMPORT-011. PI summary step for `evaluationPeriod`, e.g. "1m",
+   *  "5m", "1h". Absent: the source's default (1 minute). */
+  interval: z
+    .string()
+    .regex(/^\d+[smhd]$/, 'interval is a number and s, m, h or d, e.g. "5m"')
+    .optional(),
   /** Optional, for the reader: library versions the model was saved with. */
   trainedWith: z.record(z.string().max(64), z.string().max(64)).optional(),
   description: z.string().max(2000).optional(),

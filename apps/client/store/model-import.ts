@@ -61,6 +61,20 @@ export interface TargetModel {
 
 export const mpTargetModelAtom = atom<TargetModel | null>(null)
 
+/**
+ * The upload picks that belong to ONE server draft: the file, the reference
+ * file, the source and tags, the check run. Cleared when that draft is
+ * dropped (a workspace or plant change), while the user's choice of path —
+ * Train or Upload — and a new-version target are kept: changing where the
+ * model lives is not a change of how it is made.
+ */
+export const clearImportDraftAtom = atom(null, (_get, set) => {
+  set(mpImportSetupAtom, EMPTY_IMPORT_SETUP)
+  set(mpImportReferenceAtom, null)
+  set(mpImportFileAtom, null)
+  set(mpImportRunIdAtom, null)
+})
+
 /** Clears the whole upload path — used by the wizard reset and on a path switch. */
 export const resetModelImportAtom = atom(null, (_get, set) => {
   set(mpPathAtom, 'train')
