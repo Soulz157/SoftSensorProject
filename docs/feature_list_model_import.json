@@ -20,7 +20,8 @@
       "New versions: Retrain cannot refit a foreign Pipeline, so a replacement must arrive as a new upload. Decide whether that is a new version of the same Model (promote / rollback like any version) or a new Model (MODEL-IMPORT-006)."
     ],
     "reference_file_replaces_fetch": "DECIDED (user, 2026-11-26): an uploaded model comes with a JSON reference file instead of picking tags and fetching PI data. Schema in docs/model-import-reference.schema.json. Its rows (inputs + lab target) are REQUIRED, not only metrics: evaluation_is_required stays true, because residual SD and PSI drift need a baseline in the same units serving sees, and the platform still scores the pickle itself. The file's metrics are shown beside the measured ones and kept in dataset.pipelineConfig.referenceMetrics; the version is saved and monitored with the measured metrics. The PI source is still picked: the deployed model reads the file's tags live.",
-    "reference_period_replaces_rows": "DECIDED (user, 2026-11-26): the reference file may give an evaluation period (start/end) instead of rows; the platform reads the tags from PI over it and builds the baseline itself. Rows stay accepted. Exactly one of the two. A metrics-only file (no rows, no period) is still refused: it would leave the model without a baseline."
+    "reference_period_replaces_rows": "DECIDED (user, 2026-11-26): the reference file may give an evaluation period (start/end) instead of rows; the platform reads the tags from PI over it and builds the baseline itself. Rows stay accepted. Exactly one of the two. A metrics-only file (no rows, no period) is still refused: it would leave the model without a baseline.",
+    "reference_file_optional": "DECIDED (user, 2026-11-26): the reference JSON is optional. Without it Step 1 takes the same fields on the page (inputs from the model file's feature_names_in_, lab tag, evaluation period, interval; metrics optional) and runs the same path, so every model still gets an evaluation and a baseline. The planned live-data baseline (phase C) is dropped: no path leaves a model without a baseline. Bundle files are not needed."
   },
   "existing_flow": {
     "create_steps": "apps/client/app/(default)/models/create/components/pipeline/phase-1-details.tsx .. phase-6-deploy.tsx",
@@ -665,6 +666,54 @@
       "open_items": [
         "T05 browser check.",
         "Fewer than 30 lab readings in the period is refused by the check (trainer), not up front."
+      ]
+    },
+    {
+      "id": "MODEL-IMPORT-012",
+      "title": "Reference file optional: fill the lab tag and period on the page",
+      "priority": 12,
+      "status": "in_progress",
+      "progress": 90,
+      "dependencies": [
+        "MODEL-IMPORT-011"
+      ],
+      "description": "No JSON needed: Step 1 offers the same fields (inputs from the model file, lab tag, evaluation period, interval). metrics become optional in the file too.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-012-T01",
+          "title": "metrics optional",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "DTO metrics optional; pipelineConfig.referenceMetrics only when given; client summary.metrics nullable, Step 3 hides the reported column without it."
+        },
+        {
+          "id": "MODEL-IMPORT-012-T02",
+          "title": "On-page form",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "lib referenceFromForm builds the reference and runs it through parseReferenceText (one rule set). use-model-import applyForm (shared adopt with loadReference). ImportSourcePanel ReferenceFormSection: inputs from the model file (textarea when only a count is known), lab tag, start/end pickers, interval 1m/5m/15m/1h. Main button reads 'Read the period from PI' for a period."
+        },
+        {
+          "id": "MODEL-IMPORT-012-T03",
+          "title": "Browser end-to-end",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "A model can be uploaded with no JSON: fill lab tag + period, check, evaluate, save",
+        "A JSON without metrics is accepted",
+        "The form is refused for the same reasons a file would be"
+      ],
+      "verification": [
+        "backend full 2687 pass (9 pre-existing failures)",
+        "client 3261 pass (16 pre-existing failures)",
+        "browser: NOT DONE"
+      ],
+      "open_items": [
+        "T03 browser check.",
+        "Lab tag is typed, then checked against the source on 'Use these values'; a tag picker could replace typing later."
       ]
     }
   ],

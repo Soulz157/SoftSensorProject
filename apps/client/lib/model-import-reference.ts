@@ -34,7 +34,8 @@ export interface ReferenceSummary {
   /** MODEL-IMPORT-011. Read from PI over this period instead of `rows`. */
   period: { start: string; end: string } | null
   interval: string | null
-  metrics: ReferenceMetrics
+  /** What the trainer reported; null when the file (or the form) gave none. */
+  metrics: ReferenceMetrics | null
 }
 
 export type ParsedReference =
@@ -95,26 +96,32 @@ export function parseReferenceText(
     )
   }
 
+  // MODEL-IMPORT-012. Optional; when given, r2 / rmse / mae are required.
   const metrics = doc.metrics
-  if (!isRecord(metrics)) {
-    return bad(
-      '"metrics" must be an object such as {"r2": 0.9, "rmse": 1.2, "mae": 0.8}.',
+  if (metrics !== undefined) {
+    if (!isRecord(metrics)) {
+      return bad(
+        '"metrics" must be an object such as {"r2": 0.9, "rmse": 1.2, "mae": 0.8}.',
+      )
+    }
+    const missingMetrics = REQUIRED_METRICS.filter(
+      m => !isFiniteNumber(metrics[m]),
     )
-  }
-  const missingMetrics = REQUIRED_METRICS.filter(
-    m => !isFiniteNumber(metrics[m]),
-  )
-  if (missingMetrics.length) {
-    return bad(`"metrics" needs a number for ${missingMetrics.join(', ')}.`)
-  }
-  const nonNumeric = Object.entries(metrics).filter(
-    ([, v]) => !isFiniteNumber(v),
-  )
-  if (nonNumeric.length) {
-    return bad(
-      `Every metric must be a number; ${nonNumeric.map(([k]) => k).join(', ')} is not.`,
+    if (missingMetrics.length) {
+      return bad(`"metrics" needs a number for ${missingMetrics.join(', ')}.`)
+    }
+    const nonNumeric = Object.entries(metrics).filter(
+      ([, v]) => !isFiniteNumber(v),
     )
+    if (nonNumeric.length) {
+      return bad(
+        `Every metric must be a number; ${nonNumeric.map(([k]) => k).join(', ')} is not.`,
+      )
+    }
   }
+  const reportedMetrics = isRecord(metrics)
+    ? (metrics as ReferenceMetrics)
+    : null
 
   const hasRows = doc.rows !== undefined
   const hasPeriod = doc.evaluationPeriod !== undefined
@@ -147,7 +154,7 @@ export function parseReferenceText(
         labelledCount: null,
         period: { start: p.start, end: p.end },
         interval: typeof interval === 'string' ? interval : null,
-        metrics: metrics as ReferenceMetrics,
+        metrics: reportedMetrics,
       },
     }
   }
@@ -206,7 +213,7 @@ export function parseReferenceText(
       labelledCount,
       period: null,
       interval: null,
-      metrics: metrics as ReferenceMetrics,
+      metrics: reportedMetrics,
     },
   }
 }
@@ -296,4 +303,43 @@ export function formatPeriod(period: { start: string; end: string }): string {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
   return `${day(period.start)} to ${day(period.end)}`
+}
+
+/** MODEL-IMPORT-012. What Step 1's form holds when there is no reference file. */
+export interface ReferenceForm {
+  inputs: string[]
+  target: string
+  /** `datetime-local` values: plant (local) wall-clock, no zone. */
+  start: string
+  end: string
+  interval: string
+}
+
+/** `yyyy-MM-ddTHH:mm` local wall-clock → ISO 8601 with this browser's offset. */
+function localToIso(value: string): string {
+  const ms = new Date(value).getTime()
+  if (Number.isNaN(ms)) return value
+  const d = new Date(ms)
+  const off = -d.getTimezoneOffset()
+  const sign = off >= 0 ? '+' : '-'
+  const pad = (n: number) => String(Math.trunc(Math.abs(n))).padStart(2, '0')
+  return `${value.length === 16 ? `${value}:00` : value}${sign}${pad(off / 60)}:${pad(off % 60)}`
+}
+
+/**
+ * The form as a reference file, checked by the SAME rules as an uploaded one
+ * (`parseReferenceText`), so the two ways in cannot drift apart.
+ */
+export function referenceFromForm(form: ReferenceForm): ParsedReference {
+  const doc = {
+    schemaVersion: REFERENCE_SCHEMA_VERSION,
+    target: form.target.trim(),
+    inputs: form.inputs.map(t => t.trim()).filter(Boolean),
+    evaluationPeriod: {
+      start: localToIso(form.start),
+      end: localToIso(form.end),
+    },
+    ...(form.interval ? { interval: form.interval } : {}),
+  }
+  return parseReferenceText(JSON.stringify(doc), 'Entered on this page')
 }

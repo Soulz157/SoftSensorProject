@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import {
   Database,
   Download,
@@ -10,6 +10,10 @@ import {
   RotateCw,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { CalendarDateTimePicker } from '@/components/calendar-date-time-picker'
 import { SourceCard } from '@/app/(default)/data-studio/create/components/data-source-picker'
 import { useDataSources } from '@/hooks/use-data-sources'
 import { useImportInspection } from '@/hooks/model/use-import-inspection'
@@ -21,6 +25,7 @@ import {
   type InputKnowledge,
 } from '@/lib/model-import-setup'
 import {
+  type ReferenceForm,
   formatMetric,
   formatPeriod,
   referenceInputsProblem,
@@ -299,6 +304,8 @@ function ReferenceCard({
         />
       </div>
 
+      <ReferenceFormSection imp={imp} knowledge={knowledge} />
+
       {summary && (
         <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
           <dt className="text-xs text-muted-foreground">Input tags</dt>
@@ -330,12 +337,18 @@ function ReferenceCard({
               </dd>
             </>
           )}
-          <dt className="text-xs text-muted-foreground">Reported metrics</dt>
-          <dd className="text-xs tabular-nums">
-            {Object.entries(summary.metrics)
-              .map(([k, v]) => `${k.toUpperCase()} ${formatMetric(v)}`)
-              .join(' · ')}
-          </dd>
+          {summary.metrics && (
+            <>
+              <dt className="text-xs text-muted-foreground">
+                Reported metrics
+              </dt>
+              <dd className="text-xs tabular-nums">
+                {Object.entries(summary.metrics)
+                  .map(([k, v]) => `${k.toUpperCase()} ${formatMetric(v)}`)
+                  .join(' · ')}
+              </dd>
+            </>
+          )}
         </dl>
       )}
 
@@ -395,7 +408,11 @@ function ReferenceCard({
             ) : (
               <FileUp className="mr-2 h-4 w-4" />
             )}
-            {datasetReady ? 'Use again' : 'Use reference file'}
+            {datasetReady
+              ? 'Use again'
+              : summary?.period
+                ? 'Read the period from PI'
+                : 'Use reference file'}
           </>
         )}
       </Button>
@@ -414,6 +431,194 @@ function ReferenceCard({
       ) : problem ? (
         <p className="text-[11px] text-muted-foreground">{problem}</p>
       ) : null}
+    </div>
+  )
+}
+
+const INTERVALS = ['1m', '5m', '15m', '1h'] as const
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+/** Local wall-clock `yyyy-MM-ddTHH:mm`, the form the date pickers use. */
+function stamp(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+/**
+ * MODEL-IMPORT-012. No reference file: the same fields on the page. The
+ * inputs come from the model file when it recorded its names; the lab tag,
+ * the evaluation period and the interval are picked here. The values are
+ * checked by the reference file's own rules and used exactly like one.
+ */
+function ReferenceFormSection({
+  imp,
+  knowledge,
+}: {
+  imp: UseModelImportResult
+  knowledge: InputKnowledge
+}) {
+  const [open, setOpen] = useState(false)
+  const fromModel = knowledge.kind === 'names' ? knowledge.names : null
+  const [form, setForm] = useState<ReferenceForm>({
+    inputs: [],
+    target: '',
+    start: '',
+    end: '',
+    interval: '5m',
+  })
+  const [inputsText, setInputsText] = useState('')
+  const [bounds] = useState(() => {
+    const now = new Date()
+    const earliest = new Date(now)
+    earliest.setFullYear(now.getFullYear() - 10)
+    return { min: stamp(earliest), max: stamp(now) }
+  })
+  const disabled = imp.busy !== null
+  const inputs =
+    fromModel ??
+    inputsText
+      .split(/[\n,;\t]+/)
+      .map(t => t.trim())
+      .filter(Boolean)
+  const ready =
+    inputs.length > 0 && form.target.trim() !== '' && !!form.start && !!form.end
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="text-left text-xs font-medium text-primary underline-offset-2 hover:underline"
+        onClick={() => setOpen(true)}
+      >
+        No reference file? Fill in the lab tag and period here instead.
+      </button>
+    )
+  }
+
+  return (
+    <div
+      role="group"
+      aria-label="Fill in instead of a file"
+      className="space-y-3 rounded-lg p-3 ring-1 ring-foreground/10"
+    >
+      <p className="text-xs text-muted-foreground">
+        The platform reads these tags from the data source over the period, the
+        same as with a reference file. Reported metrics are optional and left
+        out here.
+      </p>
+
+      <div className="grid gap-1.5">
+        <Label htmlFor="ref-form-inputs" className="text-xs">
+          Input tags
+        </Label>
+        {fromModel ? (
+          <p
+            id="ref-form-inputs"
+            className="break-words font-mono text-xs text-foreground"
+          >
+            {fromModel.join(', ')}
+            <span className="block font-sans text-[11px] text-muted-foreground">
+              Read from the model file.
+            </span>
+          </p>
+        ) : (
+          <>
+            <Textarea
+              id="ref-form-inputs"
+              rows={3}
+              className="font-mono text-xs"
+              placeholder="One PI tag per line, in the order the model was trained on"
+              value={inputsText}
+              disabled={disabled}
+              onChange={e => setInputsText(e.target.value)}
+            />
+            {knowledge.kind === 'count' && (
+              <span className="text-[11px] text-muted-foreground">
+                The model expects {knowledge.count} input(s) and recorded no
+                names, so give them in its training order.
+              </span>
+            )}
+          </>
+        )}
+      </div>
+
+      <div className="grid gap-1.5">
+        <Label htmlFor="ref-form-target" className="text-xs">
+          Lab tag (what the model predicts)
+        </Label>
+        <Input
+          id="ref-form-target"
+          className="h-9 font-mono text-xs"
+          value={form.target}
+          disabled={disabled}
+          onChange={e => setForm(f => ({ ...f, target: e.target.value }))}
+          placeholder="Exact PI tag name"
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid gap-1.5">
+          <Label htmlFor="ref-form-start" className="text-xs">
+            Evaluation start
+          </Label>
+          <CalendarDateTimePicker
+            id="ref-form-start"
+            label="Evaluation start"
+            value={form.start}
+            onChange={start => setForm(f => ({ ...f, start }))}
+            dataBounds={bounds}
+            allowed={{ min: bounds.min, max: form.end || bounds.max }}
+            defaultTime="00:00"
+            resetTimeOnDayPick
+            disabled={disabled}
+            className="w-full"
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="ref-form-end" className="text-xs">
+            Evaluation end
+          </Label>
+          <CalendarDateTimePicker
+            id="ref-form-end"
+            label="Evaluation end"
+            value={form.end}
+            onChange={end => setForm(f => ({ ...f, end }))}
+            dataBounds={bounds}
+            allowed={{ min: form.start || bounds.min, max: bounds.max }}
+            defaultTime="23:59"
+            resetTimeOnDayPick
+            disabled={disabled}
+            className="w-full"
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="ref-form-interval" className="text-xs">
+            Interval
+          </Label>
+          <select
+            id="ref-form-interval"
+            className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
+            value={form.interval}
+            disabled={disabled}
+            onChange={e => setForm(f => ({ ...f, interval: e.target.value }))}
+          >
+            {INTERVALS.map(i => (
+              <option key={i} value={i}>
+                {i}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={!ready || disabled}
+        onClick={() => imp.applyForm({ ...form, inputs })}
+      >
+        Use these values
+      </Button>
     </div>
   )
 }

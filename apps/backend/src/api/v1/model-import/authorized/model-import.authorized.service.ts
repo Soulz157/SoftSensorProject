@@ -360,7 +360,7 @@ export class ModelImportAuthorizedService {
           "Reference data read from PI over an imported model's evaluation period: no cleaning, feature engineering or scaling.",
         extraConfig: {
           inputOrigin: REFERENCE_INPUT_ORIGIN,
-          referenceMetrics: ref.metrics,
+          ...(ref.metrics ? { referenceMetrics: ref.metrics } : {}),
           referencePeriod: period,
           ...(ref.interval ? { referenceInterval: ref.interval } : {}),
           ...(ref.trainedWith ? { trainedWith: ref.trainedWith } : {}),
@@ -383,7 +383,7 @@ export class ModelImportAuthorizedService {
         "Reference data from an imported model's reference file: no cleaning, feature engineering or scaling.",
       extraConfig: {
         inputOrigin: REFERENCE_INPUT_ORIGIN,
-        referenceMetrics: ref.metrics,
+        ...(ref.metrics ? { referenceMetrics: ref.metrics } : {}),
         referenceRowCount: rows.length,
         ...(ref.trainedWith ? { trainedWith: ref.trainedWith } : {}),
       },

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   parseReferenceText,
+  referenceFromForm,
   referenceInputsProblem,
   referenceTemplate,
 } from '../model-import-reference'
@@ -233,5 +234,44 @@ describe('referenceInputsProblem', () => {
       referenceInputsProblem(['TAG_A'], { kind: 'count', count: 2 }),
     ).toContain('expects 2')
     expect(referenceInputsProblem(['TAG_A'], { kind: 'unknown' })).toBeNull()
+  })
+})
+
+describe('referenceFromForm (MODEL-IMPORT-012)', () => {
+  const FORM = {
+    inputs: ['TAG_A', ' TAG_B '],
+    target: 'LAB_X',
+    start: '2026-09-01T00:00',
+    end: '2026-10-01T23:59',
+    interval: '5m',
+  }
+
+  it('turns the fields into a reference checked by the file rules, no metrics needed', () => {
+    const out = referenceFromForm(FORM)
+    expect(out.ok).toBe(true)
+    if (!out.ok) return
+    expect(out.summary).toMatchObject({
+      fileName: 'Entered on this page',
+      inputs: ['TAG_A', 'TAG_B'],
+      target: 'LAB_X',
+      interval: '5m',
+      metrics: null,
+    })
+    // Local wall-clock with this browser's offset, so PI reads plant time.
+    expect(out.summary.period?.start).toMatch(
+      /^2026-09-01T00:00:00[+-]\d\d:\d\d$/,
+    )
+  })
+
+  it('refuses what a file would be refused for', () => {
+    const out = referenceFromForm({ ...FORM, target: 'TAG_A' })
+    expect(out.ok).toBe(false)
+  })
+
+  it('accepts a file without metrics too', () => {
+    const { metrics: _m, ...rest } = GOOD
+    void _m
+    const out = parse(rest)
+    expect(out.ok && out.summary.metrics).toBeNull()
   })
 })

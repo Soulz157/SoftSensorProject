@@ -26,7 +26,10 @@ import {
 import type { SavedDataset } from '@/store/datasets'
 import {
   parseReferenceText,
+  referenceFromForm,
   REFERENCE_MAX_BYTES,
+  type ParsedReference,
+  type ReferenceForm,
 } from '@/lib/model-import-reference'
 import { formatBytes } from '@/lib/model-import-setup'
 import { useModelDraftSync } from './use-model-draft-sync'
@@ -50,6 +53,9 @@ export interface UseModelImportResult {
   uploadFile: (file: File) => Promise<void>
   /** Read a reference JSON file. Nothing is sent until `prepareDataset`. */
   loadReference: (file: File) => Promise<void>
+  /** MODEL-IMPORT-012. The same fields typed on the page instead of a file.
+   *  True when they hold up. Nothing is sent until `prepareDataset`. */
+  applyForm: (form: ReferenceForm) => boolean
   prepareDataset: () => Promise<void>
 }
 
@@ -162,6 +168,25 @@ export function useModelImport(
     [ensureDraftId, setFile, setRunId],
   )
 
+  /** A checked reference (from a file or the form) becomes the draft's. */
+  const adopt = useCallback(
+    (parsed: ParsedReference): boolean => {
+      if (!parsed.ok) {
+        setError(parsed.error)
+        return false
+      }
+      setReference({ reference: parsed.reference, summary: parsed.summary })
+      // The tags are the reference's; a dataset built from another one no
+      // longer matches.
+      updateSetup({
+        featureTags: parsed.summary.inputs,
+        targetTag: parsed.summary.target,
+      })
+      return true
+    },
+    [setReference, updateSetup],
+  )
+
   const loadReference = useCallback(
     async (picked: File) => {
       setError(null)
@@ -175,20 +200,17 @@ export function useModelImport(
         )
         return
       }
-      const parsed = parseReferenceText(await picked.text(), picked.name)
-      if (!parsed.ok) {
-        setError(parsed.error)
-        return
-      }
-      setReference({ reference: parsed.reference, summary: parsed.summary })
-      // The tags are the file's; a dataset built from another file no longer
-      // matches.
-      updateSetup({
-        featureTags: parsed.summary.inputs,
-        targetTag: parsed.summary.target,
-      })
+      adopt(parseReferenceText(await picked.text(), picked.name))
     },
-    [setReference, updateSetup],
+    [adopt],
+  )
+
+  const applyForm = useCallback(
+    (form: ReferenceForm) => {
+      setError(null)
+      return adopt(referenceFromForm(form))
+    },
+    [adopt],
   )
 
   const prepareDataset = useCallback(async () => {
@@ -232,6 +254,7 @@ export function useModelImport(
     updateSetup,
     uploadFile,
     loadReference,
+    applyForm,
     prepareDataset,
   }
 }

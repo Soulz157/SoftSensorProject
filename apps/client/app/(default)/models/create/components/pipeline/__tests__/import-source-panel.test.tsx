@@ -99,6 +99,7 @@ function imp(over: Partial<UseModelImportResult> = {}): UseModelImportResult {
     updateSetup: vi.fn(),
     uploadFile: vi.fn(),
     loadReference: vi.fn(),
+    applyForm: vi.fn().mockReturnValue(true),
     prepareDataset: vi.fn(),
     ...over,
   }
@@ -226,6 +227,32 @@ describe('ImportSourcePanel', () => {
     expect(
       screen.getByText('Read from this data source when you use the file.'),
     ).toBeInTheDocument()
+  })
+
+  it('offers the same fields on the page when there is no reference file', async () => {
+    const i = imp({
+      setup: { ...EMPTY, sourceId: 'pi-1' },
+      file: inspected(['TAG_A', 'TAG_B']),
+    })
+    render(<ImportSourcePanel imp={i} />)
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /No reference file\? Fill in/ }),
+    )
+    const group = screen.getByRole('group', {
+      name: 'Fill in instead of a file',
+    })
+    // Inputs come from the model file; nothing to type.
+    expect(group).toHaveTextContent('TAG_A, TAG_B')
+    expect(group).toHaveTextContent('Read from the model file.')
+    // Not usable until the lab tag and the period are given.
+    expect(
+      screen.getByRole('button', { name: 'Use these values' }),
+    ).toBeDisabled()
+    await userEvent.type(screen.getByLabelText(/Lab tag/), 'LAB_X')
+    expect(
+      screen.getByRole('button', { name: 'Use these values' }),
+    ).toBeDisabled()
   })
 
   it('refuses inputs the model file does not take', () => {

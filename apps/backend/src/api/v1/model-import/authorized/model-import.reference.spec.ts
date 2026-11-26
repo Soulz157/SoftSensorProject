@@ -212,7 +212,16 @@ describe('referenceProblem', () => {
 });
 
 describe('ImportReferenceSchema', () => {
-  it('requires schemaVersion 1 and the three core metrics', () => {
+  it('accepts a file with no metrics (MODEL-IMPORT-012)', () => {
+    const { metrics: _m, ...rest } = reference();
+    void _m;
+    expect(
+      ImportReferenceSchema.safeParse({ sourceId: SOURCE_ID, reference: rest })
+        .success,
+    ).toBe(true);
+  });
+
+  it('requires schemaVersion 1 and, when metrics are given, the three core ones', () => {
     const ok = ImportReferenceSchema.safeParse({
       sourceId: SOURCE_ID,
       reference: reference(),
@@ -238,7 +247,7 @@ describe('ImportReferenceSchema', () => {
         metrics: { r2: 0.9, rmse: 1, mae: 1, mape: 3.2 },
       },
     });
-    expect(parsed.reference.metrics.mape).toBe(3.2);
+    expect(parsed.reference.metrics?.mape).toBe(3.2);
   });
 });
 

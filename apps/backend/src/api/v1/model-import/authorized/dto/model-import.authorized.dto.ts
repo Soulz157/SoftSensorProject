@@ -75,7 +75,9 @@ export const ReferenceFileSchema = z.object({
   schemaVersion: z.literal(REFERENCE_SCHEMA_VERSION),
   target: tagName,
   inputs: z.array(tagName).min(1).max(REFERENCE_MAX_INPUTS),
-  metrics: ReferenceMetricsSchema,
+  /** What the trainer reported. Optional (MODEL-IMPORT-012): without it the
+   *  check shows only the platform's own measurement. */
+  metrics: ReferenceMetricsSchema.optional(),
   /**
    * The reference readings themselves. Either these OR `evaluationPeriod`
    * (MODEL-IMPORT-011), never both — the rule lives in `referenceProblem`.

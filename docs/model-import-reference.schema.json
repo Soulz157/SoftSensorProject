@@ -7,8 +7,7 @@
   "required": [
     "schemaVersion",
     "target",
-    "inputs",
-    "metrics"
+    "inputs"
   ],
   "properties": {
     "schemaVersion": {
@@ -33,7 +32,7 @@
       }
     },
     "metrics": {
-      "description": "What the trainer measured. r2, rmse and mae are required; any other numeric metric is kept. Shown beside the metrics the platform measures on \"rows\"; the measured ones are what the model is saved and monitored with.",
+      "description": "Optional (MODEL-IMPORT-012). When given, r2, rmse and mae are required and any other numeric metric is kept. What the trainer measured. r2, rmse and mae are required; any other numeric metric is kept. Shown beside the metrics the platform measures on \"rows\"; the measured ones are what the model is saved and monitored with.",
       "type": "object",
       "required": [
         "r2",
