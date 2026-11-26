@@ -38,6 +38,7 @@ import { useRefreshModels } from '@/hooks/use-all-models'
 import { modelVersionService } from '@/services/model-version'
 import { inferenceWindowService } from '@/services/inference-window'
 import type { UsePipelineNavResult } from '@/hooks/model/use-model-pipeline-nav'
+import { NewVersionComparison } from './new-version-comparison'
 
 interface Props {
   nav: UsePipelineNavResult
@@ -281,6 +282,8 @@ export function Phase6Deploy({ nav }: Props) {
             : 'Review the configuration, then save — or save and start deploying in one step.'}
         </p>
       </div>
+
+      <NewVersionComparison />
 
       <dl className="divide-y divide-border/60 overflow-hidden rounded-xl ring-1 ring-foreground/10">
         {rows.map(r => (

@@ -561,6 +561,45 @@
         "T04: browser end-to-end incl. promote and rollback between a trained and an uploaded version."
       ],
       "decisions": "User (2026-11-26): do it for platform models. Defaults chosen here: the new file must predict the same lab tag and read from the model's live schedule source; its raw inputs are NOT compared with a trained version's engineered features (only with an uploaded version's inputs)."
+    },
+    {
+      "id": "MODEL-IMPORT-009",
+      "title": "New version: compare the upload with the version it would replace",
+      "priority": 9,
+      "status": "in_progress",
+      "progress": 90,
+      "dependencies": [
+        "MODEL-IMPORT-008"
+      ],
+      "description": "In 'Upload a new version' mode, Step 3 (after the check) and Step 6 (before Save) show the upload's measured R2/RMSE/MAE beside the target model's live version (else its newest), with the change and which side is better.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-009-T01",
+          "title": "Comparison card",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "lib/new-version-comparison.ts (versionToReplace, compareWithCurrent; R2 higher better, RMSE/MAE lower), pipeline/new-version-comparison.tsx reading useModelVersions(targetModel.id) and mpTrainingResultAtom. States that the two sides were scored on different rows."
+        },
+        {
+          "id": "MODEL-IMPORT-009-T02",
+          "title": "Same-rows comparison (score the current version on the reference rows)",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": "Not done. Needs the current version scored on the upload's reference rows in a container; a trained version also needs its feature recipe replayed over those raw rows."
+        }
+      ],
+      "acceptance_criteria": [
+        "Only in new-version mode",
+        "Shows live version (or newest) metrics, upload metrics, change, verdict",
+        "Says the comparison is on different data and that the live version stays live until promote"
+      ],
+      "verification": [
+        "client vitest: new-version-comparison lib + card; phase-6-deploy-import still green"
+      ],
+      "open_items": [
+        "T02 like-for-like scoring.",
+        "Browser check."
+      ]
     }
   ],
   "deferred": [

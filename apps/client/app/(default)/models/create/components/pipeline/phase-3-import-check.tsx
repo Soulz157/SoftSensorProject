@@ -12,6 +12,7 @@ import {
   mpImportSetupAtom,
 } from '@/store/model-import'
 import { mpTrainingResultAtom } from '@/store/model-pipeline'
+import { NewVersionComparison } from './new-version-comparison'
 
 /** The server ignores the split for reference rows (every one is scored); it
  *  is sent only because the run contract carries one. */
@@ -90,6 +91,8 @@ export function Phase3ImportCheck() {
           </span>
         )}
       </div>
+
+      {check.status === 'done' && <NewVersionComparison />}
 
       {check.status === 'error' && (
         <div

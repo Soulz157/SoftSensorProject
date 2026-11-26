@@ -53,7 +53,11 @@ vi.mock('@/hooks/model/use-model-commit', () => ({
 vi.mock('@/hooks/use-all-models', () => ({ useRefreshModels: () => () => {} }))
 vi.mock('@/services/model', () => ({ updateModel: vi.fn() }))
 vi.mock('@/services/model-version', () => ({
-  modelVersionService: { promote: vi.fn().mockResolvedValue({}) },
+  modelVersionService: {
+    promote: vi.fn().mockResolvedValue({}),
+    // MODEL-IMPORT-009. A new version is compared with the current one.
+    list: vi.fn().mockResolvedValue([]),
+  },
 }))
 vi.mock('@/services/inference-window', () => ({
   inferenceWindowService: { putSchedule: vi.fn().mockResolvedValue({}) },

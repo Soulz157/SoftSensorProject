@@ -2112,7 +2112,7 @@ export function DatasetCompareModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] overflow-y-auto scrollbar-none sm:max-w-5xl">
         <DialogHeader>
-          <DialogTitle>Comparison data</DialogTitle>
+          <DialogTitle>Compare Dataset</DialogTitle>
           <DialogDescription>
             {holdout
               ? `Validation window ${new Date(holdout.holdoutFrom).toLocaleDateString()}${
