@@ -408,6 +408,15 @@ Step 6  Save Model ─▶ version 1 (STAGING)
   (`version.algorithm`), so a model mixing trained and uploaded versions routes
   correctly on promote and rollback; the Retrain tab is replaced by the notice
   only while an uploaded version is live.
+- **Comparing a new version (MODEL-IMPORT-009/010).** Steps 3 and 6 of a
+  new-version draft compare the upload with the model's live version. Like for
+  like where possible: `GET /model-drafts/:id/import/compare` has python replay
+  the live version's recipe over the upload's reference rows
+  (`/v1/preprocess/reference-compare`), scores the live version on the rows
+  both can score through serving (per-version routing), and returns both
+  metric sets over the identical rows. Otherwise (no live version, the
+  reference lacks a tag its recipe reads, a sequence model) it returns the
+  reason and the page shows each version's own figures instead. Writes nothing.
 - **Abandoned drafts.** The draft sweeper (`MODEL-FLOW-011`) also deletes the
   upload's objects and the draft's raw import dataset bytes (rows kept, never for
   a saved model). Import datasets are hidden from every dataset list.

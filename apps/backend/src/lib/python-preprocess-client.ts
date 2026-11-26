@@ -1467,3 +1467,37 @@ export async function readArtifactRows(input: {
   );
   return ArtifactRowsSchema.parse(res);
 }
+
+/**
+ * MODEL-IMPORT-010. The rows an uploaded new version and the current version
+ * can both be scored on, built from the upload's reference rows. Every key is
+ * resolved by the caller off database rows.
+ */
+const ReferenceCompareSchema = z.object({
+  rows: z.array(
+    z.object({
+      timestamp: z.string(),
+      y_true: z.number(),
+      y_pred_upload: z.number(),
+      features: z.record(z.string(), z.number()),
+    }),
+  ),
+  upload_rows: z.number().int().nonnegative(),
+  skipped_rows: z.number().int().nonnegative(),
+});
+
+export type ReferenceCompare = z.infer<typeof ReferenceCompareSchema>;
+
+export async function referenceCompare(input: {
+  source_key: string;
+  predictions_key: string;
+  feature_spec_key: string;
+  feature_columns: string[];
+}): Promise<ReferenceCompare> {
+  const res = await postToPython<unknown>(
+    '/v1/preprocess/reference-compare',
+    input,
+    PYTHON_TIMEOUT.preprocess,
+  );
+  return ReferenceCompareSchema.parse(res);
+}

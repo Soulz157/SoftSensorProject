@@ -96,6 +96,27 @@ export interface ImportDatasetResult {
   targetTag: string
 }
 
+/** MODEL-IMPORT-010. R², RMSE and MAE over one set of rows; R² is null for a
+ *  constant lab value. */
+export interface RowMetrics {
+  r2: number | null
+  rmse: number
+  mae: number
+}
+
+/** MODEL-IMPORT-010. The upload and the live version on the same rows, or why
+ *  that is not possible. */
+export type LiveVersionComparison =
+  | {
+      comparable: true
+      version: number
+      rows: number
+      skippedRows: number
+      current: RowMetrics | null
+      upload: RowMetrics | null
+    }
+  | { comparable: false; reason: string }
+
 export interface StartImportRunResult {
   runId: string
   importId: string
@@ -140,6 +161,12 @@ export const modelImportService = {
     form.append('file', file)
     return fetchClient(`${one(draftId)}/model`, { method: 'POST', body: form })
   },
+
+  /** MODEL-IMPORT-010. New-version drafts only. Writes nothing. */
+  compareWithLive: (
+    draftId: string,
+  ): Promise<ApiResponse<LiveVersionComparison>> =>
+    fetchClient(`${one(draftId)}/compare`, { method: 'GET' }),
 
   get: (draftId: string): Promise<ApiResponse<ModelImportInfo | null>> =>
     fetchClient(one(draftId), { method: 'GET' }),

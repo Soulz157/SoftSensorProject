@@ -1103,6 +1103,23 @@ class InferenceWindowMaterializeRequest(BaseModel):
         return self
 
 
+class ReferenceCompareRequest(BaseModel):
+    """MODEL-IMPORT-010. Line an uploaded new version's scored reference rows up
+    with the CURRENT version's own inputs, built from the same rows.
+
+    `source_key` is the upload's import dataset artifact (raw reference rows),
+    `predictions_key` the upload's check run predictions, `feature_spec_key`
+    the current version's pinned recipe. All three are resolved by NestJS off
+    database rows, never taken from a browser.
+    """
+
+    source_key: str
+    predictions_key: str
+    feature_spec_key: str
+    feature_columns: list[str] = Field(..., min_length=1)
+    max_rows: int = Field(20000, ge=1, le=20000)
+
+
 class InferenceEvalFrameRequest(BaseModel):
     """MODEL-SERVE-032. The Evaluation page's range read: the same fetch +
     recipe + trim as `InferenceWindowMaterializeRequest`, but the rows come

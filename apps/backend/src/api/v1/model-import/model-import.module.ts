@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { DatasetDraftModule } from '../dataset-draft/dataset-draft.module';
 import { ModelRunModule } from '../model-run/model-run.module';
 import { TrainningContainerModule } from '../trainning-container/trainning-container.module';
+import { ModelServingModule } from '../model-serving/model-serving.module';
 import { ModelImportInspectController } from './authorized/model-import.inspect.controller';
 import { ModelImportInspectService } from './authorized/model-import-inspect.service';
 import { ModelImportAdminController } from './authorized/model-import.admin.controller';
@@ -16,7 +17,12 @@ import { ModelImportAuthorizedService } from './authorized/model-import.authoriz
  * steps, not a second storage path.
  */
 @Module({
-  imports: [DatasetDraftModule, ModelRunModule, TrainningContainerModule],
+  imports: [
+    DatasetDraftModule,
+    ModelRunModule,
+    TrainningContainerModule,
+    ModelServingModule,
+  ],
   controllers: [
     ModelImportAuthorizedController,
     ModelImportAdminController,

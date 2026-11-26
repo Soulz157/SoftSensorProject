@@ -79,6 +79,7 @@ from schemas.preprocess import (
     PredictionJobObjectPresignRequest,
     PredictionJobObjectPresignResponse,
     InferenceEvalFrameRequest,
+    ReferenceCompareRequest,
     InferenceEvalFrameResponse,
     InferenceWindowMaterializeRequest,
     InferenceWindowMaterializeResponse,
@@ -1186,6 +1187,19 @@ async def materialize_inference_window(
     store: ObjectStore = Depends(get_object_store),
 ):
     return await _run(inference_window_service.materialize_window, store, body)
+
+
+@router.post(
+    "/reference-compare",
+    summary=(
+        "MODEL-IMPORT-010: an uploaded new version's scored reference rows, "
+        "with the current version's own inputs built from the same rows"
+    ),
+)
+async def reference_compare(
+    body: ReferenceCompareRequest, store: ObjectStore = Depends(get_object_store)
+):
+    return await _run(inference_window_service.reference_compare_frame, store, body)
 
 
 @router.post(

@@ -104,6 +104,22 @@ export class ModelImportAuthorizedController {
     return this.service.getImportService(user, id);
   }
 
+  @Get('/:id/import/compare')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'A new version: the upload and the live version on the same rows',
+    description:
+      'For a draft made from "Upload a new version": scores the model\'s live ' +
+      "version on the upload's reference rows and returns both sets of " +
+      'metrics over the identical rows, or why that is not possible. Writes nothing.',
+  })
+  async compareImportController(
+    @Users() user: Auth.UserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.service.compareWithLiveVersionService(user, id);
+  }
+
   @Post('/:id/import/run')
   @HttpCode(201)
   @ApiOperation({

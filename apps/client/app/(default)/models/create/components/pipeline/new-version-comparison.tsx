@@ -3,7 +3,12 @@
 import { useAtomValue } from 'jotai'
 import { GitCompare } from 'lucide-react'
 import { useModelVersions } from '@/hooks/model/use-model-versions'
-import { compareWithCurrent } from '@/lib/new-version-comparison'
+import { useLiveVersionComparison } from '@/hooks/model/use-live-version-comparison'
+import {
+  compareMetrics,
+  compareWithCurrent,
+  type ComparisonRow,
+} from '@/lib/new-version-comparison'
 import { formatMetric } from '@/lib/model-import-reference'
 import { mpTargetModelAtom } from '@/store/model-import'
 import { mpTrainingResultAtom } from '@/store/model-pipeline'
@@ -22,16 +27,48 @@ function signed(value: number | null): string {
  * later promote) it is made against what is there now. Renders nothing outside
  * that mode, or until the upload has been scored.
  *
- * The two sides were scored on different rows — the current version on its own
- * test split, the upload on its reference rows — and the card says so; it is a
- * guide to the decision, not a like-for-like test.
+ * MODEL-IMPORT-010. Like for like where possible: the live version is scored on
+ * the upload's own reference rows (its recipe replayed over them), and both are
+ * measured on the identical rows and lab values. When that is not possible —
+ * no live version, its inputs not in the reference, a sequence model — the card
+ * falls back to each version's own figures and says why.
  */
 export function NewVersionComparison() {
   const target = useAtomValue(mpTargetModelAtom)
   const result = useAtomValue(mpTrainingResultAtom)
   const { versions, loading, error } = useModelVersions(target?.id ?? null)
+  const same = useLiveVersionComparison(
+    target !== null && !!result?.metrics,
+    result?.runId ?? null,
+  )
 
   if (!target || !result?.metrics) return null
+  if (same.loading) {
+    return (
+      <p className="text-xs text-muted-foreground" role="status">
+        Scoring the live version of {target.name} on the same reference rows…
+      </p>
+    )
+  }
+  if (same.comparison?.comparable) {
+    const c = same.comparison
+    return (
+      <ComparisonCard
+        title={`Compared with ${target.name} v${c.version} (live) on the same ${c.rows.toLocaleString()} reference rows`}
+        currentLabel={`v${c.version} (live)`}
+        {...compareMetrics(c.current, c.upload)}
+        note={`Both were scored on the identical rows and lab values${
+          c.skippedRows
+            ? `; ${c.skippedRows.toLocaleString()} row(s) were left out because one of the two could not score them`
+            : ''
+        }. Saving adds the upload as a staging version; v${c.version} stays live until you promote it.`}
+      />
+    )
+  }
+  const fallbackReason =
+    same.comparison && !same.comparison.comparable
+      ? same.comparison.reason
+      : same.error
   if (loading) {
     return (
       <p className="text-xs text-muted-foreground" role="status">
@@ -51,23 +88,53 @@ export function NewVersionComparison() {
     result.metrics as Record<string, unknown>,
   )
   if (!comparison) return null
-  const { current, rows, uploadWins, currentWins } = comparison
+  const { current } = comparison
   const currentLabel = `v${current.version}${current.stage === 'PRODUCTION' ? ' (live)' : ''}`
+  return (
+    <ComparisonCard
+      title={`Compared with ${target.name} ${currentLabel}`}
+      currentLabel={currentLabel}
+      rows={comparison.rows}
+      uploadWins={comparison.uploadWins}
+      currentWins={comparison.currentWins}
+      note={`${
+        fallbackReason
+          ? `Not compared on the same rows: ${fallbackReason} `
+          : ''
+      }${currentLabel} was scored on its own test data and this upload on its reference rows, so treat this as a guide. Saving adds the upload as a staging version; ${currentLabel} stays live until you promote it.`}
+    />
+  )
+}
+
+function ComparisonCard({
+  title,
+  currentLabel,
+  rows,
+  uploadWins,
+  currentWins,
+  note,
+}: {
+  title: string
+  currentLabel: string
+  rows: ComparisonRow[]
+  uploadWins: number
+  currentWins: number
+  note: string
+}) {
   const verdict =
     uploadWins > currentWins
       ? `This upload is better on ${uploadWins} of 3 metrics.`
       : currentWins > uploadWins
         ? `${currentLabel} is better on ${currentWins} of 3 metrics.`
         : 'Neither is clearly better.'
-
   return (
     <section
-      aria-label={`Compared with ${currentLabel}`}
+      aria-label={title}
       className="max-w-xl space-y-2 rounded-xl px-4 py-3 ring-1 ring-foreground/10"
     >
       <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
         <GitCompare className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-        Compared with {target.name} {currentLabel}
+        {title}
       </h3>
       <table className="w-full text-sm">
         <caption className="sr-only">
@@ -121,11 +188,7 @@ export function NewVersionComparison() {
         </tbody>
       </table>
       <p className="text-xs font-medium text-foreground">{verdict}</p>
-      <p className="text-xs text-muted-foreground">
-        {currentLabel} was scored on its own test data and this upload on its
-        reference rows, so treat this as a guide. Saving adds the upload as a
-        staging version; {currentLabel} stays live until you promote it.
-      </p>
+      <p className="text-xs text-muted-foreground">{note}</p>
     </section>
   )
 }

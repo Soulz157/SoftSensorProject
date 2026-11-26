@@ -38,6 +38,11 @@ import {
 } from '@/lib/model-import-reference';
 import { newVersionContext, newVersionRefusal } from '@/lib/model-new-version';
 import { ModelImportInspectService } from './model-import-inspect.service';
+import { ModelServingAuthorizedService } from '@/api/v1/model-serving/authorized/model-serving.authorized.service';
+import { referenceCompare } from '@/lib/python-preprocess-client';
+import { predictRows } from '@/lib/serving-client';
+import { chunk, PREDICT_CHUNK } from '@/lib/evaluation-compare';
+import { regressionMetrics } from '@/lib/regression-metrics';
 
 const fail = (statusCode: number, message: string) =>
   new AppException({ statusCode, message, type: 'ERROR' });
@@ -73,6 +78,7 @@ export class ModelImportAuthorizedService {
     private readonly datasetDrafts: DatasetDraftAuthorizedService,
     private readonly runs: ModelRunLaunchAuthorizedService,
     private readonly inspection: ModelImportInspectService,
+    private readonly descriptor?: ModelServingAuthorizedService,
   ) {}
 
   /** Same rule as model edit: the workspace owner, or a member who is not a
@@ -799,6 +805,128 @@ export class ModelImportAuthorizedService {
         })
         .catch(() => undefined);
       throw err;
+    }
+  }
+
+  /**
+   * MODEL-IMPORT-010. "Upload a new version" only: the checked upload and the
+   * model's LIVE version, scored on the SAME reference rows and lab values.
+   *
+   * The live version's own recipe is replayed over the upload's raw reference
+   * rows (python, the inference-window path), the rows both can score are kept,
+   * and the live version is scored on them by serving — routed per version,
+   * so an uploaded live version goes only to the isolated instance. Reads and
+   * scores; writes nothing, and creates no Model or version.
+   *
+   * Whenever a like-for-like comparison is not possible, returns
+   * `comparable: false` with the reason (a 200, not an error): the page then
+   * falls back to the two versions' own figures and says why.
+   */
+  async compareWithLiveVersionService(
+    user: Auth.UserPayload,
+    modelDraftId: string,
+  ) {
+    const draft = await this.reachableDraft(modelDraftId, user);
+    if (!draft.targetModelId) {
+      throw fail(409, 'This draft is not a new version of an existing model.');
+    }
+    const ok = <T extends object>(data: T) => ({
+      statusCode: 200,
+      message: 'Comparison computed',
+      type: 'SUCCESS' as const,
+      data,
+    });
+    const notComparable = (reason: string) =>
+      ok({ comparable: false as const, reason });
+
+    const run = await this.prisma.modelTrainingRun.findFirst({
+      where: { modelDraftId, algorithm: 'imported', status: 'SUCCEEDED' },
+      orderBy: { createdAt: 'desc' },
+      select: { goldObjectKey: true, predictionsKey: true },
+    });
+    if (!run?.predictionsKey) {
+      return notComparable('Check the uploaded model first.');
+    }
+    const live = await this.prisma.modelVersion.findFirst({
+      where: { modelId: draft.targetModelId, stage: 'PRODUCTION' },
+      select: { id: true, version: true, featureSpecKey: true },
+    });
+    if (!live) {
+      return notComparable(
+        'The model has no live version to score on these rows.',
+      );
+    }
+    if (!live.featureSpecKey || !this.descriptor) {
+      return notComparable(
+        `Version ${live.version} records no feature recipe to rebuild its inputs from.`,
+      );
+    }
+
+    try {
+      const d = (await this.descriptor.getDescriptorByVersionIdService(live.id))
+        .data;
+      if (d.sequenceLength) {
+        return notComparable(
+          `Version ${live.version} is a sequence model, which scores from runs of consecutive rows; the reference rows are compared by their own figures only.`,
+        );
+      }
+      const frame = await referenceCompare({
+        source_key: run.goldObjectKey,
+        predictions_key: run.predictionsKey,
+        feature_spec_key: live.featureSpecKey,
+        feature_columns: d.featureColumns,
+      });
+      if (frame.rows.length === 0) {
+        return notComparable(
+          `No reference row has every input version ${live.version} needs.`,
+        );
+      }
+      const livePredictions: (number | null)[] = [];
+      for (const part of chunk(frame.rows, PREDICT_CHUNK)) {
+        const res = await predictRows({
+          modelId: d.modelId,
+          algorithm: d.algorithm,
+          rows: part.map((r) => r.features),
+        });
+        livePredictions.push(...res.predictions);
+      }
+      if (livePredictions.length !== frame.rows.length) {
+        return notComparable(
+          'Serving returned a different number of predictions.',
+        );
+      }
+      // A row the live version could not score leaves BOTH sides, so the two
+      // sets of metrics stay over identical rows.
+      const scored = frame.rows.flatMap((r, i) => {
+        const predicted = livePredictions[i];
+        return typeof predicted === 'number' ? [{ ...r, predicted }] : [];
+      });
+      if (scored.length === 0) {
+        return notComparable(
+          `Version ${live.version} returned no prediction for the reference rows.`,
+        );
+      }
+      const actual = scored.map((r) => r.y_true);
+      return ok({
+        comparable: true as const,
+        version: live.version,
+        rows: scored.length,
+        skippedRows: frame.skipped_rows + (frame.rows.length - scored.length),
+        current: regressionMetrics(
+          actual,
+          scored.map((r) => r.predicted),
+        ),
+        upload: regressionMetrics(
+          actual,
+          scored.map((r) => r.y_pred_upload),
+        ),
+      });
+    } catch (err) {
+      return notComparable(
+        `Version ${live.version} could not be scored on the reference rows: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
     }
   }
 

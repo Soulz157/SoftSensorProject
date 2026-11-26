@@ -5,6 +5,13 @@ import { NewVersionComparison } from '../new-version-comparison'
 import { mpTargetModelAtom } from '@/store/model-import'
 import { mpTrainingResultAtom } from '@/store/model-pipeline'
 
+const same = vi.hoisted(() => ({
+  value: { comparison: null as unknown, loading: false, error: null },
+}))
+vi.mock('@/hooks/model/use-live-version-comparison', () => ({
+  useLiveVersionComparison: () => same.value,
+}))
+
 vi.mock('@/hooks/model/use-model-versions', () => ({
   useModelVersions: () => ({
     versions: [
@@ -44,10 +51,55 @@ function renderCard(withTarget: boolean) {
 }
 
 describe('NewVersionComparison', () => {
-  it('compares the upload with the live version of the same model', () => {
+  it('compares on the same reference rows when the live version can be scored on them', () => {
+    same.value = {
+      comparison: {
+        comparable: true,
+        version: 3,
+        rows: 120,
+        skippedRows: 4,
+        current: { r2: 0.7, rmse: 1.2, mae: 1.0 },
+        upload: { r2: 0.9, rmse: 0.8, mae: 0.7 },
+      },
+      loading: false,
+      error: null,
+    }
     renderCard(true)
     const card = screen.getByRole('region', {
-      name: 'Compared with v3 (live)',
+      name: 'Compared with Boiler pH v3 (live) on the same 120 reference rows',
+    })
+    expect(within(card).getAllByRole('row')[1]).toHaveTextContent(
+      'R²0.70000.9000+0.2000 (better)',
+    )
+    expect(card).toHaveTextContent('identical rows and lab values')
+    expect(card).toHaveTextContent('4 row(s) were left out')
+  })
+
+  it('falls back to each version’s own figures, saying why', () => {
+    same.value = {
+      comparison: {
+        comparable: false,
+        reason:
+          'The reference rows do not carry what the current version reads: B.',
+      },
+      loading: false,
+      error: null,
+    }
+    renderCard(true)
+    const card = screen.getByRole('region', {
+      name: 'Compared with Boiler pH v3 (live)',
+    })
+    expect(card).toHaveTextContent(
+      'Not compared on the same rows: The reference rows do not carry',
+    )
+    expect(card).toHaveTextContent('treat this as a guide')
+  })
+
+  it('compares the upload with the live version of the same model', () => {
+    same.value = { comparison: null, loading: false, error: null }
+    renderCard(true)
+    const card = screen.getByRole('region', {
+      name: 'Compared with Boiler pH v3 (live)',
     })
     const rows = within(card).getAllByRole('row').slice(1)
     expect(rows.map(r => r.textContent)).toEqual([

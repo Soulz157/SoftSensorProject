@@ -567,7 +567,7 @@
       "title": "New version: compare the upload with the version it would replace",
       "priority": 9,
       "status": "in_progress",
-      "progress": 90,
+      "progress": 95,
       "dependencies": [
         "MODEL-IMPORT-008"
       ],
@@ -583,9 +583,9 @@
         {
           "id": "MODEL-IMPORT-009-T02",
           "title": "Same-rows comparison (score the current version on the reference rows)",
-          "status": "pending",
-          "progress": 0,
-          "implementation_notes": "Not done. Needs the current version scored on the upload's reference rows in a container; a trained version also needs its feature recipe replayed over those raw rows."
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "Same-rows comparison (MODEL-IMPORT-010). python POST /v1/preprocess/reference-compare (inference_window_service.reference_compare_frame): replays the LIVE version's pinned recipe over the upload's raw reference artifact, joins on time with the upload's check predictions, keeps rows where every live input is Good. Backend GET /model-drafts/:id/import/compare (compareWithLiveVersionService): scores the live version on those rows through serving (routed by version algorithm), drops rows it returns null for, computes R2/RMSE/MAE for both over identical rows (lib/regression-metrics.ts). Any obstacle (no live version, missing tags, sequence model, serving error) is returned as comparable:false + reason. Client: useLiveVersionComparison; the card shows the same-rows table, else falls back to each version's own figures with the reason. Specs: tests/test_reference_compare.py, model-import.compare.spec.ts, regression-metrics.spec.ts, new-version-comparison.test.tsx."
         }
       ],
       "acceptance_criteria": [
@@ -594,11 +594,14 @@
         "Says the comparison is on different data and that the live version stays live until promote"
       ],
       "verification": [
-        "client vitest: new-version-comparison lib + card; phase-6-deploy-import still green"
+        "python full 1304 pass",
+        "backend full 2678 pass (9 pre-existing failures)",
+        "client 3503 pass (16 pre-existing failures)",
+        "browser: NOT DONE"
       ],
       "open_items": [
-        "T02 like-for-like scoring.",
-        "Browser check."
+        "Browser check, incl. a trained live version whose recipe needs tags the reference lacks (expect the fallback with the reason).",
+        "A sequence-model live version is compared by own figures only."
       ]
     }
   ],

@@ -49,15 +49,14 @@ export function versionToReplace(
   )
 }
 
-export function compareWithCurrent(
-  versions: readonly ModelVersionRow[],
-  measured: Record<string, unknown> | null | undefined,
-): VersionComparison | null {
-  const current = versionToReplace(versions)
-  if (!current || !measured) return null
+/** Metric by metric, which side is better, over whatever two metric sets. */
+export function compareMetrics(
+  current: Partial<Record<ComparedMetric, number | null>> | null,
+  upload: Partial<Record<ComparedMetric, unknown>> | null,
+): Pick<VersionComparison, 'rows' | 'uploadWins' | 'currentWins'> {
   const rows = METRICS.map((metric): ComparisonRow => {
-    const was = finite(current.metrics[metric])
-    const now = finite(measured[metric])
+    const was = finite(current?.[metric])
+    const now = finite(upload?.[metric])
     if (was === null || now === null) {
       return { metric, current: was, upload: now, delta: null, better: null }
     }
@@ -71,13 +70,26 @@ export function compareWithCurrent(
     return { metric, current: was, upload: now, delta, better }
   })
   return {
+    rows,
+    uploadWins: rows.filter(r => r.better === 'upload').length,
+    currentWins: rows.filter(r => r.better === 'current').length,
+  }
+}
+
+/** Each version's OWN figures: the live version on its test split, the upload
+ *  on its reference rows. The fallback when they cannot share rows. */
+export function compareWithCurrent(
+  versions: readonly ModelVersionRow[],
+  measured: Record<string, unknown> | null | undefined,
+): VersionComparison | null {
+  const current = versionToReplace(versions)
+  if (!current || !measured) return null
+  return {
     current: {
       version: current.version,
       stage: current.stage,
       algorithm: current.algorithm,
     },
-    rows,
-    uploadWins: rows.filter(r => r.better === 'upload').length,
-    currentWins: rows.filter(r => r.better === 'current').length,
+    ...compareMetrics(current.metrics, measured),
   }
 }
