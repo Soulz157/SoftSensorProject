@@ -102,6 +102,7 @@ import hashlib
 import json
 from typing import Any, Mapping, Sequence
 
+import numpy as np
 import pandas as pd
 
 from services.boxplot_service import good_values
@@ -190,6 +191,57 @@ def compute_psi_ref_edges(
         if edges is not None:
             result[tag] = edges
     return result
+
+
+def apply_range_control(
+    frame: pd.DataFrame,
+    psi_ref_edges: dict[str, dict[str, Any]],
+    ranges: Mapping[str, Mapping[str, float]] | None,
+    bin_count: int = DEFAULT_PSI_BIN_COUNT,
+) -> dict[str, dict[str, Any]]:
+    """MODEL-IMPORT-016. An uploaded model's own operating range per tag.
+
+    Input drift is graded against a tag's frozen range — the ends of its
+    `psiRefEdges` (backend `input-range-drift.ts`, and the below/above counts
+    the live window aggregates and serving histograms take from the SAME
+    edges). For an uploaded model those edges come from the reference period,
+    usually narrower than what the model was trained on, so the range the
+    uploader states replaces them: continuous edges from `min` to `max`, the
+    inner edges kept from the data when they fit inside, else evenly spaced,
+    and `refCounts` recounted from the reference values inside the range.
+    Tags not named are left as they are; a named tag with no column is
+    skipped (the caller validated the names).
+    """
+    if not ranges:
+        return psi_ref_edges
+    out = dict(psi_ref_edges)
+    for tag, rng in ranges.items():
+        if tag not in frame.columns:
+            continue
+        lo, hi = float(rng["min"]), float(rng["max"])
+        current = out.get(tag)
+        inner = (
+            list(current["edges"][1:-1])
+            if current and current.get("binMode") == "continuous"
+            else []
+        )
+        if inner and lo < inner[0] and hi > inner[-1]:
+            edges = [lo, *inner, hi]
+        else:
+            n = int(current["binCount"]) if current and current.get("binMode") == "continuous" else bin_count
+            edges = [lo + (hi - lo) * i / n for i in range(n + 1)]
+        values = good_values(frame, tag)
+        values = values[(values >= lo) & (values <= hi)]
+        counts, _ = np.histogram(values, bins=edges)
+        out[tag] = {
+            "binMode": "continuous",
+            "binCount": len(edges) - 1,
+            "edges": edges,
+            "refCounts": [int(c) for c in counts],
+            # Says where the range came from, for whoever reads the spec.
+            "source": "uploader",
+        }
+    return out
 
 
 def _effective_scaling(

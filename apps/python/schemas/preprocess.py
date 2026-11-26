@@ -255,6 +255,20 @@ class ArtifactPresignRequest(BaseModel):
     sidecars: list[str] = Field(default_factory=list)
 
 
+class RangeControl(BaseModel):
+    """MODEL-IMPORT-016. One tag's operating range, raw engineering units."""
+
+    model_config = {"extra": "forbid"}
+    min: float
+    max: float
+
+    @model_validator(mode="after")
+    def ordered(self) -> "RangeControl":
+        if not self.max > self.min:
+            raise ValueError("range max must be greater than min")
+        return self
+
+
 class IdentityFeatureSpecRequest(BaseModel):
     """MODEL-IMPORT-002. Write the empty-recipe feature spec beside a RAW
     committed artifact. Only the artifact key and the target are sent: the
@@ -268,6 +282,8 @@ class IdentityFeatureSpecRequest(BaseModel):
     target_y: str | None = Field(
         None, description="The lab tag a downstream run predicts."
     )
+    #: MODEL-IMPORT-016. Per-tag operating range replacing the reference edges.
+    ranges: dict[str, RangeControl] | None = Field(None, max_length=2000)
 
 
 class IdentityFeatureSpecResponse(BaseModel):
@@ -1624,6 +1640,8 @@ class ImportFeaturesRequest(BaseModel):
     #: The model's input columns (raw tags and/or derived names), in order.
     inputs: list[str] = Field(..., min_length=1, max_length=2000)
     target_y: str
+    #: MODEL-IMPORT-016. Per-tag operating range replacing the reference edges.
+    ranges: dict[str, RangeControl] | None = Field(None, max_length=2000)
 
 
 class FeaturesRequest(BaseModel):

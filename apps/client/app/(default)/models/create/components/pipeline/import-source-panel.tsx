@@ -324,6 +324,15 @@ function ReferenceCard({
               </dd>
             </>
           )}
+          {summary.rangeCount > 0 && (
+            <>
+              <dt className="text-xs text-muted-foreground">Range control</dt>
+              <dd className="text-xs">
+                {summary.rangeCount} tag(s) with an operating range: live values
+                outside it count as input drift
+              </dd>
+            </>
+          )}
           <dt className="text-xs text-muted-foreground">Lab tag</dt>
           <dd className="font-mono text-xs">{summary.target}</dd>
           {summary.period ? (

@@ -42,6 +42,8 @@ export interface ReferenceSummary {
   featureCount: number
   /** The PI tags actually read (raw tags behind the inputs). */
   rawTags: string[]
+  /** MODEL-IMPORT-016. Tags with a stated operating range. */
+  rangeCount: number
   /** What the trainer reported; null when the file (or the form) gave none. */
   metrics: ReferenceMetrics | null
 }
@@ -172,6 +174,12 @@ export function parseReferenceText(
     const featureProblem = featuresProblem(given, inputs, target)
     if (featureProblem) return bad(featureProblem)
     const features = (given as ReferenceFeature[] | undefined) ?? []
+    const rangeProblem = rangesProblem(
+      doc.ranges,
+      [...inputs, ...rawTagsOf(features, inputs, target)],
+      target,
+    )
+    if (rangeProblem) return bad(rangeProblem)
     const reference = {
       ...doc,
       target,
@@ -191,6 +199,7 @@ export function parseReferenceText(
         interval: typeof interval === 'string' ? interval : null,
         featureCount: features.length,
         rawTags: rawTagsOf(features, inputs, target),
+        rangeCount: isRecord(doc.ranges) ? Object.keys(doc.ranges).length : 0,
         metrics: reportedMetrics,
       },
     }
@@ -238,6 +247,8 @@ export function parseReferenceText(
     )
   }
 
+  const rowsRangeProblem = rangesProblem(doc.ranges, inputs, target)
+  if (rowsRangeProblem) return bad(rowsRangeProblem)
   const reference = { ...doc, target, inputs } as unknown as ReferenceFile
   return {
     ok: true,
@@ -252,6 +263,7 @@ export function parseReferenceText(
       interval: null,
       featureCount: 0,
       rawTags: inputs,
+      rangeCount: isRecord(doc.ranges) ? Object.keys(doc.ranges).length : 0,
       metrics: reportedMetrics,
     },
   }
@@ -318,6 +330,10 @@ export function referenceTemplate(): string {
         end: '2026-10-01T00:00:00+07:00',
       },
       interval: '5m',
+      ranges: {
+        'INPUT_TAG_1.PV': { min: 0, max: 50 },
+        'INPUT_TAG_2.PV': { min: 250, max: 350 },
+      },
       trainedWith: { 'scikit-learn': '1.5.2' },
       description:
         'Optional. Instead of evaluationPeriod you may give "rows": [{"timestamp": "...", "<tag>": 1.0, ...}].',
@@ -552,4 +568,31 @@ export function deriveRecipe(
     }
   }
   return { features }
+}
+
+/** MODEL-IMPORT-016. Same rule as the server's rangesProblem. */
+function rangesProblem(
+  value: unknown,
+  known: readonly string[],
+  target: string,
+): string | null {
+  if (value === undefined) return null
+  if (!isRecord(value)) {
+    return '"ranges" must be an object such as {"TAG.PV": {"min": 0, "max": 100}}.'
+  }
+  const names = new Set(known)
+  for (const [tag, r] of Object.entries(value)) {
+    if (tag === target) {
+      return `"ranges" names the target "${target}"; ranges are for the model's inputs.`
+    }
+    if (!names.has(tag)) {
+      return `"ranges" names "${tag}", which is neither an input nor a base tag of this model.`
+    }
+    if (!isRecord(r) || !isFiniteNumber(r.min) || !isFiniteNumber(r.max)) {
+      return `"ranges.${tag}" needs a number "min" and "max".`
+    }
+    if (!(r.max > r.min))
+      return `"ranges.${tag}": max must be greater than min.`
+  }
+  return null
 }

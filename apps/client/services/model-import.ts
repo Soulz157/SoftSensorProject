@@ -100,6 +100,9 @@ export interface ReferenceFile {
   interval?: string
   /** MODEL-IMPORT-014. Recipe turning raw PI tags into `inputs`. */
   features?: ReferenceFeature[]
+  /** MODEL-IMPORT-016. Operating range per input or base tag (raw units);
+   *  live values outside it count as input drift. */
+  ranges?: Record<string, { min: number; max: number }>
   trainedWith?: Record<string, string>
   description?: string
 }

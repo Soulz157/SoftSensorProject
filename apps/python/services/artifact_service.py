@@ -117,6 +117,7 @@ from services.feature_service import (
 from softsensor_scaling import assert_scaling_coverage
 from services.downsample import lttb_indices
 from services.feature_spec_service import (
+    apply_range_control,
     build_feature_spec,
     compute_psi_ref_edges,
     max_replay_lookback,
@@ -2090,6 +2091,8 @@ def write_identity_feature_spec(store: ObjectStore, body) -> dict:
     frame = store.get_frame(body.source_key)
     inputs = [tag for tag in tag_columns(frame) if tag != body.target_y]
     psi_ref_edges = compute_psi_ref_edges(frame, inputs)
+    ranges = {k: v.model_dump() for k, v in (getattr(body, "ranges", None) or {}).items()}
+    psi_ref_edges = apply_range_control(frame, psi_ref_edges, ranges)
     spec = build_feature_spec(
         [], None, {}, target_y=body.target_y, psi_ref_edges=psi_ref_edges
     )
@@ -2141,7 +2144,11 @@ def write_import_features(store: ObjectStore, body) -> dict[str, Any]:
     assert_frame_is_usable(result)
     stats = store.put_frame(result, body.target_key)
     column_stats = build_column_stats(result, operations=[])
-    psi_ref_edges = compute_psi_ref_edges(result, list(body.inputs))
+    ranges = {k: v.model_dump() for k, v in (getattr(body, "ranges", None) or {}).items()}
+    # A range may name a base tag as well as an input: grade it too.
+    graded = list(dict.fromkeys([*body.inputs, *ranges]))
+    psi_ref_edges = compute_psi_ref_edges(result, graded)
+    psi_ref_edges = apply_range_control(result, psi_ref_edges, ranges)
     spec = build_feature_spec(
         steps, None, {}, target_y=body.target_y, psi_ref_edges=psi_ref_edges
     )

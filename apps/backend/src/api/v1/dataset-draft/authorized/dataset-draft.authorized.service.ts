@@ -929,6 +929,7 @@ export class DatasetDraftAuthorizedService {
       features: Record<string, unknown>[];
       inputs: string[];
       targetY: string;
+      ranges?: Record<string, { min: number; max: number }>;
     },
   ) {
     await this.assertDraftAccess(draftId, user);
@@ -953,6 +954,7 @@ export class DatasetDraftAuthorizedService {
         features: dto.features,
         inputs: dto.inputs,
         target_y: dto.targetY,
+        ...(dto.ranges ? { ranges: dto.ranges } : {}),
       },
       PYTHON_TIMEOUT.preprocess,
     );

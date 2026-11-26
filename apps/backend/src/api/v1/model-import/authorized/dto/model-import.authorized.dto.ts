@@ -132,6 +132,15 @@ export const ReferenceFileSchema = z.object({
   /** MODEL-IMPORT-014. The recipe that turns raw PI tags into `inputs`.
    *  Needs `evaluationPeriod` (the raw tags are read from PI). */
   features: z.array(ReferenceFeatureSchema).min(1).max(500).optional(),
+  /** MODEL-IMPORT-016. Operating range per input or base tag, raw units:
+   *  live values outside it count as input drift. Replaces the range the
+   *  reference period alone would give. */
+  ranges: z
+    .record(
+      tagName,
+      z.object({ min: z.number().finite(), max: z.number().finite() }).strict(),
+    )
+    .optional(),
   /** Optional, for the reader: library versions the model was saved with. */
   trainedWith: z.record(z.string().max(64), z.string().max(64)).optional(),
   description: z.string().max(2000).optional(),

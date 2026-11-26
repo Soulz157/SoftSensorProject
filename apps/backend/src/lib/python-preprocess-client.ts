@@ -97,6 +97,8 @@ const IdentityFeatureSpecSchema = z.object({
 export async function writeIdentityFeatureSpec(input: {
   source_key: string;
   target_y: string;
+  /** MODEL-IMPORT-016. Per-tag operating range. */
+  ranges?: Record<string, { min: number; max: number }>;
 }): Promise<z.infer<typeof IdentityFeatureSpecSchema>> {
   const res = await postToPython<unknown>(
     '/v1/preprocess/artifacts/identity-spec',

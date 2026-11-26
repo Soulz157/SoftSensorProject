@@ -181,6 +181,27 @@
           }
         }
       }
+    },
+    "ranges": {
+      "description": "MODEL-IMPORT-016. Optional operating range per input or base tag, in raw engineering units, e.g. {\"FIC307.PV\": {\"min\": 0, \"max\": 120}}. Live values below min or above max count as input drift (WARN / CRITICAL by share, as for platform-trained models). Without it the range is the one seen in the reference period, usually narrower than the training range. Not the target.",
+      "type": "object",
+      "maxProperties": 2000,
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "min",
+          "max"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          }
+        }
+      }
     }
   },
   "additionalProperties": true,

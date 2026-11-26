@@ -828,6 +828,54 @@
         "_diff is taken as x - previous row (delta); confirm with the training code.",
         "locf_hours not applied (see MODEL-IMPORT-014)."
       ]
+    },
+    {
+      "id": "MODEL-IMPORT-016",
+      "title": "Range control per input tag in the reference file",
+      "priority": 16,
+      "status": "in_progress",
+      "progress": 90,
+      "dependencies": [
+        "MODEL-IMPORT-014"
+      ],
+      "description": "`ranges` {tag: {min, max}} replaces the reference-period range that input drift is graded on.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-016-T01",
+          "title": "Spec edges from the stated range",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "apply_range_control in feature_spec_service; RangeControl + ranges on IdentityFeatureSpecRequest and ImportFeaturesRequest; base tags named in ranges are graded too. tests/test_import_features.py."
+        },
+        {
+          "id": "MODEL-IMPORT-016-T02",
+          "title": "Backend + client",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "DTO ranges; rangesProblem (inputs or base tags, not target, max > min) on both sides; passed to identity spec and import-features; card shows 'Range control: N tag(s)'; template has an example."
+        },
+        {
+          "id": "MODEL-IMPORT-016-T03",
+          "title": "Browser: an out-of-range live value raises input drift",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "Live values outside a stated range count as input drift",
+        "Unknown tag, target, max <= min refused"
+      ],
+      "verification": [
+        "python import-features + identity spec tests",
+        "backend specs",
+        "client parser tests",
+        "browser: NOT DONE"
+      ],
+      "open_items": [
+        "T03.",
+        "The on-page form has no range fields; ranges come from the JSON."
+      ]
     }
   ],
   "deferred": [

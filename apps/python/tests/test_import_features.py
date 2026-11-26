@@ -95,3 +95,28 @@ def test_output_names_the_column_as_the_uploaded_model_expects() -> None:
     assert written["A_diff"].iloc[5] == 1.0
     assert written["A_minus_B"].iloc[5] == 3.0
     assert "A__lag2" not in written.columns
+
+
+def test_a_stated_range_replaces_the_reference_edges() -> None:
+    """MODEL-IMPORT-016. The model's own operating range, not the reference
+    period's, is what live values are graded against."""
+    store = _store()
+    write_import_features(
+        store,
+        _req(
+            inputs=["A__lag2", "A__roll3_mean", "A__sub__B"],
+            ranges={"A__lag2": {"min": -100, "max": 500}, "A": {"min": 0, "max": 40}},
+        ),
+    )
+    spec = next(v for k, v in store.documents.items() if k.endswith("feature_spec.json"))
+    lag = spec["psiRefEdges"]["A__lag2"]
+    assert lag[0] == -100 and lag[-1] == 500
+    # A base tag named in the ranges is graded as well.
+    assert spec["psiRefEdges"]["A"][0] == 0 and spec["psiRefEdges"]["A"][-1] == 40
+    # Every reference value inside the range is still counted.
+    assert sum(spec["psiRefCounts"]["A"]) == 30
+
+
+def test_a_range_with_max_below_min_is_refused() -> None:
+    with pytest.raises(ValueError):
+        _req(ranges={"A": {"min": 5, "max": 1}})

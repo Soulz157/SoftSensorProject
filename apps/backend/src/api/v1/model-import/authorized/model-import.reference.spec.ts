@@ -507,3 +507,25 @@ describe('a model whose inputs are engineered features (MODEL-IMPORT-014)', () =
     expect(FEATURES.map((f) => featureColumnName(f))).toEqual(INPUTS);
   });
 });
+
+describe('range control per input tag (MODEL-IMPORT-016)', () => {
+  it('passes the stated ranges to the spec writer', async () => {
+    const { svc } = build();
+    const ranges = { 'FI101.PV': { min: 0, max: 50 } };
+    await svc.createImportReferenceService(OWNER, DRAFT.id, {
+      sourceId: SOURCE_ID,
+      reference: { ...reference(), ranges },
+    });
+    expect(writeIdentityFeatureSpec).toHaveBeenCalledWith(
+      expect.objectContaining({ ranges }),
+    );
+  });
+
+  it.each([
+    [{ 'U101FBP.lab': { min: 0, max: 1 } }, 'names the target'],
+    [{ 'XX.PV': { min: 0, max: 1 } }, 'neither an input nor a base tag'],
+    [{ 'FI101.PV': { min: 5, max: 5 } }, 'max must be greater'],
+  ])('refuses %#', (ranges, expected) => {
+    expect(referenceProblem({ ...reference(), ranges })).toContain(expected);
+  });
+});

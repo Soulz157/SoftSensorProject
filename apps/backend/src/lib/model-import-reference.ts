@@ -72,7 +72,13 @@ export function referenceProblem(ref: ReferenceFile): string | null {
   if (hasRows === (period !== undefined)) {
     return 'Give either "rows" (the reference readings) or "evaluationPeriod" (start and end, read from PI), not both and not neither.';
   }
-  if (period) return periodProblem(period, Date.now()) ?? featuresProblem(ref);
+  if (period) {
+    return (
+      periodProblem(period, Date.now()) ??
+      featuresProblem(ref) ??
+      rangesProblem(ref)
+    );
+  }
   if (ref.features) return featuresProblem(ref);
   const rows = ref.rows ?? [];
 
@@ -109,7 +115,7 @@ export function referenceProblem(ref: ReferenceFile): string | null {
   if (labelled < REFERENCE_MIN_LABELLED_ROWS) {
     return `Only ${labelled} row(s) have a number for the target "${target}". The model is scored on at least ${REFERENCE_MIN_LABELLED_ROWS}.`;
   }
-  return null;
+  return rangesProblem(ref);
 }
 
 /** Only the keys the artifact is built from, so nothing else in the file is
@@ -219,6 +225,30 @@ export function featuresProblem(ref: ReferenceFile): string | null {
   const unused = names.filter((n) => !ref.inputs.includes(n));
   if (unused.length === names.length) {
     return 'None of the features is listed in "inputs". "inputs" are the model\'s columns, named as the features produce them (e.g. "FIC505.PV__lag24").';
+  }
+  return null;
+}
+
+/** MODEL-IMPORT-016. Why the `ranges` cannot be used, or null. */
+export function rangesProblem(ref: ReferenceFile): string | null {
+  if (!ref.ranges) return null;
+  const entries = Object.entries(ref.ranges);
+  if (entries.length > 2000) return '"ranges" names more than 2000 tags.';
+  const known = new Set([
+    ...ref.inputs.map((t) => t.trim()),
+    ...referenceRawTags(ref),
+  ]);
+  const target = ref.target.trim();
+  for (const [tag, r] of entries) {
+    if (tag === target) {
+      return `"ranges" names the target "${target}"; ranges are for the model's inputs.`;
+    }
+    if (!known.has(tag)) {
+      return `"ranges" names "${tag}", which is neither an input nor a base tag of this model.`;
+    }
+    if (!(r.max > r.min)) {
+      return `"ranges.${tag}": max must be greater than min.`;
+    }
   }
   return null;
 }

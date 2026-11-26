@@ -51,6 +51,7 @@ describe('parseReferenceText', () => {
       interval: null,
       featureCount: 0,
       rawTags: ['TAG_A', 'TAG_B'],
+      rangeCount: 0,
       metrics: GOOD.metrics,
     })
   })
@@ -409,5 +410,44 @@ describe('a recipe read off the model’s own names (MODEL-IMPORT-015)', () => {
       interval: '1h',
     })
     expect(out.ok && out.summary.rawTags).toEqual(['FIC307.PV', 'FIC318.PV'])
+  })
+})
+
+describe('range control per input tag (MODEL-IMPORT-016)', () => {
+  const base = {
+    schemaVersion: 1,
+    target: 'LAB_X',
+    inputs: ['TAG_A', 'TAG_B'],
+    evaluationPeriod: {
+      start: '2026-09-01T00:00:00+07:00',
+      end: '2026-10-01T00:00:00+07:00',
+    },
+  }
+
+  it('counts the tags given a range', () => {
+    const out = parse({ ...base, ranges: { TAG_A: { min: 0, max: 10 } } })
+    expect(out.ok && out.summary.rangeCount).toBe(1)
+  })
+
+  it('accepts a base tag behind an engineered input', () => {
+    const out = parse({
+      ...base,
+      inputs: ['TAG_A_lag6h'],
+      interval: '1h',
+      ranges: { TAG_A: { min: 0, max: 10 }, TAG_A_lag6h: { min: 0, max: 10 } },
+    })
+    expect(out.ok).toBe(true)
+  })
+
+  it.each([
+    [{ LAB_X: { min: 0, max: 1 } }, 'names the target'],
+    [{ OTHER: { min: 0, max: 1 } }, 'neither an input'],
+    [{ TAG_A: { min: 3, max: 1 } }, 'greater than min'],
+    [{ TAG_A: { min: 'a', max: 1 } }, 'needs a number'],
+  ])('refuses %#', (ranges, expected) => {
+    const out = parse({ ...base, ranges })
+    expect(out.ok).toBe(false)
+    if (out.ok) return
+    expect(out.error).toContain(expected)
   })
 })

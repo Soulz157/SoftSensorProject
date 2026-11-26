@@ -365,6 +365,7 @@ export class ModelImportAuthorizedService {
           : "Reference data read from PI over an imported model's evaluation period: no cleaning, feature engineering or scaling.",
         features: ref.features,
         liveInterval: ref.interval,
+        ranges: ref.ranges,
         extraConfig: {
           inputOrigin: REFERENCE_INPUT_ORIGIN,
           ...(ref.metrics ? { referenceMetrics: ref.metrics } : {}),
@@ -389,6 +390,7 @@ export class ModelImportAuthorizedService {
         ),
       description:
         "Reference data from an imported model's reference file: no cleaning, feature engineering or scaling.",
+      ranges: ref.ranges,
       extraConfig: {
         inputOrigin: REFERENCE_INPUT_ORIGIN,
         ...(ref.metrics ? { referenceMetrics: ref.metrics } : {}),
@@ -422,6 +424,8 @@ export class ModelImportAuthorizedService {
       features?: ReferenceFeature[];
       /** The live fetch step (`sourceFetchConfigs`); default 1m. */
       liveInterval?: string;
+      /** MODEL-IMPORT-016. Per-tag operating range for input drift. */
+      ranges?: Record<string, { min: number; max: number }>;
     },
   ) {
     const modelDraftId = draft.id;
@@ -458,6 +462,7 @@ export class ModelImportAuthorizedService {
               })),
               inputs: plan.featureTags,
               targetY: targetTag,
+              ...(plan.ranges ? { ranges: plan.ranges } : {}),
             },
           )
         ).data;
@@ -473,6 +478,7 @@ export class ModelImportAuthorizedService {
         const spec = await writeIdentityFeatureSpec({
           source_key: bronzeRow.objectKey,
           target_y: targetTag,
+          ...(plan.ranges ? { ranges: plan.ranges } : {}),
         });
         await this.prisma.datasetArtifact.update({
           where: { id: bronze.id },

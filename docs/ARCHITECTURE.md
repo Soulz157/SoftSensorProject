@@ -415,6 +415,13 @@ Step 6  Save Model ─▶ version 1 (STAGING)
   names when none is given (`_lag{N}h`, `_rmean/_rstd/_rmin/_rmax{N}h`,
   `_diff`, `A_minus_B`; hours → rows of `interval`), so such a model needs
   no renaming; only its base tags are read from PI.
+- **Range control (MODEL-IMPORT-016).** A reference file may give `ranges`
+  (`{tag: {min, max}}`, inputs or base tags). Input drift is graded on the
+  ends of a tag's `psiRefEdges`, so `feature_spec_service.apply_range_control`
+  rewrites those edges to the stated range (inner edges kept when they fit,
+  `refCounts` recounted, `source: "uploader"`) when the import spec is written;
+  every consumer (backend grading, live window aggregates, serving histograms)
+  then uses it with no further change.
 - **Input order.** A model that recorded its column names is fed in its own
   order, whatever order the reference file lists them in. One fitted on a plain
   array records only a count, so the file's `inputs` order is the model's order
