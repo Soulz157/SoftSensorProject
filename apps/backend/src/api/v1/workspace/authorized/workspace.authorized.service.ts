@@ -607,9 +607,42 @@ export class WorkspaceAuthorizedService {
       }
     }
 
+    // `Workspace.ownerId` grants owner access on its own (assertIsOwner,
+    // the workspace list), so the primary owner leaving must hand it over in
+    // the same transaction, or they would keep full access after "leaving".
+    const workspace = await this.prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { ownerId: true },
+    });
+    let newOwnerId: string | null = null;
+    if (workspace?.ownerId === member.userId) {
+      const heir = await this.prisma.workspaceMember.findFirst({
+        where: { workspaceId, role: 'OWNER', id: { not: memberId } },
+        orderBy: { createdAt: 'asc' },
+        select: { userId: true },
+      });
+      if (!heir) {
+        throw new AppException({
+          statusCode: 400,
+          message:
+            'The workspace owner cannot leave until another member is an Owner.',
+          type: 'ERROR',
+        });
+      }
+      newOwnerId = heir.userId;
+    }
+
     // A member leaving on their own is a different line from being removed.
     const left = member.userId === actorId;
     await this.prisma.$transaction([
+      ...(newOwnerId
+        ? [
+            this.prisma.workspace.update({
+              where: { id: workspaceId },
+              data: { ownerId: newOwnerId },
+            }),
+          ]
+        : []),
       this.prisma.workspaceMember.delete({ where: { id: memberId } }),
       logEntry(this.prisma, {
         workspaceId,
