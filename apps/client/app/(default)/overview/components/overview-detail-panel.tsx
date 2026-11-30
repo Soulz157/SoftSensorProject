@@ -132,7 +132,7 @@ function PanelContent({
   }[panelState]
 
   return (
-    <div className="flex h-full w-full flex-col border-t border-border bg-card sm:w-75 sm:shrink-0 sm:border-l sm:border-t-0">
+    <div className="flex h-full w-full min-w-0 flex-col overflow-hidden border-t border-border bg-card sm:w-75 sm:shrink-0 sm:border-l sm:border-t-0">
       {/* Header */}
       <div className="shrink-0 border-b border-border bg-muted/20 px-4 py-4">
         <div className="flex items-start justify-between gap-3">
@@ -166,8 +166,13 @@ function PanelContent({
           the fold: `ScrollMoreHint` says so (a fade + "More below") until
           the reader reaches the end. */}
       <div ref={scrollBoxRef} className="relative flex min-h-0 flex-1 flex-col">
-        <ScrollArea className="min-h-0 flex-1">
-          <div>
+        {/* Overflow guard. Radix wraps the scroll content in a
+            `display: table` box that grows to its widest child, so one long
+            unbroken name (a model, a plant, a source) widened the whole panel
+            and pushed its content out; forcing that box to `block` gives the
+            rows a definite width, and their `truncate` then holds. */}
+        <ScrollArea className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+          <div className="min-w-0 max-w-full">
             {/* Status badge */}
             <div className="border-b border-border/50 px-4 py-3">
               <div
