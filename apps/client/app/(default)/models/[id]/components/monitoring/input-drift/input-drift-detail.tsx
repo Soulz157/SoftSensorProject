@@ -16,6 +16,8 @@ interface Props {
   series: InputTrendSeries | undefined
   plane: 'window' | 'predict'
   isTarget?: boolean
+  /** MODEL-IMPORT-020. The equation behind a calculated input. */
+  equation?: string | null
 }
 
 /**
@@ -28,11 +30,25 @@ export function InputDriftDetail({
   series,
   plane,
   isTarget = false,
+  equation = null,
 }: Props) {
   const noRange = col.trainMin === null || col.trainMax === null
 
   return (
     <div className="space-y-5 px-4 pt-3 pb-4">
+      {equation && (
+        <Section title="Equation">
+          <p className="font-mono text-xs text-foreground [overflow-wrap:anywhere]">
+            {equation}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Model column:{' '}
+            <span className="font-mono [overflow-wrap:anywhere]">
+              {col.column}
+            </span>
+          </p>
+        </Section>
+      )}
       <Section title="Trend">
         {noRange && (
           <p className="mb-2 text-xs text-muted-foreground">

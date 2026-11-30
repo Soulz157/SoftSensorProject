@@ -1033,6 +1033,13 @@ export default function ModelDetailPage({
                 model={model}
                 refreshKey={monitoringKey}
                 referenceSd={versionSchema?.metrics.sd ?? null}
+                equations={Object.fromEntries(
+                  (versionSchema?.derivedFeatures ?? []).map(f => [
+                    f.name,
+                    f.display,
+                  ]),
+                )}
+                uploaded={isUploaded}
               />
             )}
           </TabsContent>

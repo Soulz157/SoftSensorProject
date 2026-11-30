@@ -107,4 +107,38 @@ describe('InputDriftPanel', () => {
       screen.getByText('No input values in this range.'),
     ).toBeInTheDocument()
   })
+
+  it('MODEL-IMPORT-020: an uploaded model names a calculated input by its equation, full text in the detail', () => {
+    const equation = '(FIC114A.PV + FIC114B.PV + FIC114C.PV)/1000'
+    render(
+      <InputDriftPanel
+        report={mockReport('24h')}
+        loading={false}
+        unavailableReason={null}
+        equations={{ 'TI202.PV': equation }}
+        equationAsName
+      />,
+    )
+    const row = screen.getByRole('button', { name: /FIC114A\.PV/ })
+    // The model's own name stays for screen readers only.
+    expect(within(row).getByText('TI202.PV:')).toHaveClass('sr-only')
+    fireEvent.click(row)
+    expect(screen.getByText('Equation')).toBeInTheDocument()
+    expect(screen.getAllByText(equation).length).toBeGreaterThan(1)
+  })
+
+  it('a platform model keeps the name and shows the equation in the detail', () => {
+    render(
+      <InputDriftPanel
+        report={mockReport('24h')}
+        loading={false}
+        unavailableReason={null}
+        equations={{ 'TI202.PV': 'A.PV + B.PV' }}
+      />,
+    )
+    const row = screen.getByRole('button', { name: /TI202\.PV/ })
+    expect(within(row).queryByText('A.PV + B.PV')).toBeNull()
+    fireEvent.click(row)
+    expect(screen.getByText('A.PV + B.PV')).toBeInTheDocument()
+  })
 })

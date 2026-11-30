@@ -168,6 +168,10 @@ interface Props {
   /** The serving version's test-split residual SD, for the Residual chart's
    *  bands while the range is too thin for its own. */
   referenceSd?: number | null
+  /** MODEL-IMPORT-020. Column -> equation of calculated inputs. */
+  equations?: Record<string, string>
+  /** The live version was uploaded (equations shown as input names). */
+  uploaded?: boolean
 }
 
 /**
@@ -192,6 +196,8 @@ export function ModelMonitoringTab({
   model,
   refreshKey = 0,
   referenceSd = null,
+  equations,
+  uploaded = false,
 }: Props) {
   const [range, setRange] = useState<TimeRange>('24h')
   const [brush, setBrush] = useState<BrushWindow>({})
@@ -251,7 +257,8 @@ export function ModelMonitoringTab({
   // The SD the bands are drawn from on BOTH charts: the version's own
   // test-split SD whenever it has one, the same one the status pill grades
   // against. This range's SD only for a version without one.
-  const bandSd = referenceSd !== null && referenceSd > 0 ? referenceSd : stats.sd
+  const bandSd =
+    referenceSd !== null && referenceSd > 0 ? referenceSd : stats.sd
 
   const rows = useMemo(
     () => buildMonitoringRows(points, bandSd),
@@ -697,8 +704,8 @@ export function ModelMonitoringTab({
                       g =>
                         `No data ${format(g.start, 'd MMM HH:mm')} → ${format(g.end, 'd MMM HH:mm')} (${formatDistanceStrict(g.start, g.end)})`,
                     )
-                    .join(' · ')}
-                  {' '}— shortened on the time axis of both charts.
+                    .join(' · ')}{' '}
+                  — shortened on the time axis of both charts.
                 </p>
               )}
               <ActualVsPredictChart
@@ -856,6 +863,8 @@ export function ModelMonitoringTab({
           report={inputDrift}
           loading={inputDriftLoading}
           unavailableReason={inputDriftUnavailableReason}
+          equations={equations}
+          equationAsName={uploaded}
         />
       </div>
     </div>
