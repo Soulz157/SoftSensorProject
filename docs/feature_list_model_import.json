@@ -1129,6 +1129,107 @@
       "open_items": [
         "T03. Needs the backend restarted and ROC PI reachable for the window."
       ]
+    },
+    {
+      "id": "MODEL-IMPORT-022",
+      "title": "Accept a training team's bundle dict as the uploaded model file",
+      "priority": 22,
+      "status": "in_progress",
+      "progress": 90,
+      "dependencies": [
+        "MODEL-IMPORT-004"
+      ],
+      "description": "The training team ships each model as a dict ({'pipeline': Pipeline, 'features_input': [...], 'y_tag': ...}). It was refused ('no predict() method'). The check run and the inspection now unwrap it; the run writes the unwrapped model to model.joblib, which is what serving loads, so serving is unchanged.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-022-T01",
+          "title": "Trainer: unwrap in the check run and the inspection",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "pipelines/imported.py _unwrap_bundle (keys pipeline/model/estimator; two models refused; anything else left for _require_predict). features_input is used as the input order when the model records none and it names exactly the picked tags (run) / matches n_features_in_ (inspection). test_imported_model.py + test_inspection.py (5 new, 170 passed). Image scgc/soft-sensor-trainer:1.0.32; .env.example and backend default updated."
+        },
+        {
+          "id": "MODEL-IMPORT-022-T02",
+          "title": "Upload page says bundles are accepted",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "import-source-panel.tsx version note."
+        },
+        {
+          "id": "MODEL-IMPORT-022-T03",
+          "title": "Browser: upload a team bundle end to end",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "A bundle with its model under 'pipeline' passes inspection and the check, and serves",
+        "A nameless model in a bundle takes its features_input order"
+      ],
+      "verification": [
+        "trainer tests in 1.0.32",
+        "inspect_model on real team bundles (s3303mlss 43 inputs, s306na2co3 144 named from features_input, s306na2s HS 10)",
+        "browser: NOT DONE"
+      ],
+      "open_items": [
+        "T03."
+      ]
+    },
+    {
+      "id": "MODEL-IMPORT-023",
+      "title": "Check period on the page when the reference file has none; drift baseline from ranges stated",
+      "priority": 23,
+      "status": "in_progress",
+      "progress": 85,
+      "dependencies": [
+        "MODEL-IMPORT-016"
+      ],
+      "description": "A reference file with no rows and no evaluationPeriod was refused. It is now kept and the page asks for the CHECK period (and interval when missing), stating it is only to test the model. Drift is graded by the range ends (input-range-drift.ts); apply_range_control already sets those ends from 'ranges', so a ranged tag's baseline comes from the file, not from the period. The card's 'Drift range' row says which inputs take theirs from the file and which from the period's readings.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-023-T01",
+          "title": "Parser keeps a file with no period",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "parseReferenceText returns needsPeriod (PendingCheckPeriod) instead of an error; withCheckPeriod merges the picked local stamps (ISO with offset) and the interval, then re-parses with the same rules (366-day limit etc.). Rows + period together still refused."
+        },
+        {
+          "id": "MODEL-IMPORT-023-T02",
+          "title": "Hook + Check period section",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "useModelImport pendingPeriod/applyCheckPeriod (cleared on a new file or path). check-period-section.tsx: CalendarDateTimePicker start/end (narrowing each other), interval Select only when the file gives none, note 'test the model ... used for the check only'."
+        },
+        {
+          "id": "MODEL-IMPORT-023-T03",
+          "title": "Drift range row",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "driftRangeText: all from the file / k of n / from the period's readings + hint to add ranges. Replaces the 'Range control' row."
+        },
+        {
+          "id": "MODEL-IMPORT-023-T04",
+          "title": "Browser end to end",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "A file with no period asks for one with a 'for testing' note and is not refused",
+        "A ranged input's drift baseline is its stated range regardless of the period"
+      ],
+      "verification": [
+        "client tests (check-period.test.ts, import-source-panel.test.tsx)",
+        "visual probe 1280/420",
+        "browser with real data: NOT DONE"
+      ],
+      "open_items": [
+        "T04.",
+        "refCounts (the distribution chart's reference bars) of a ranged tag are still counted from the period's readings inside the range; the grade does not use them.",
+        "An input without a range still needs the period's readings for its baseline."
+      ]
     }
   ],
   "deferred": [

@@ -95,7 +95,7 @@
       "maxLength": 2000
     },
     "evaluationPeriod": {
-      "description": "MODEL-IMPORT-011. Either this or rows. The period the model was evaluated on: the platform reads inputs + target from the picked PI source over it and uses those readings exactly as it would rows (scored, then the drift and residual baseline). At most 366 days, ending in the past; it must contain at least 30 lab readings.",
+      "description": "MODEL-IMPORT-011. Either this or rows. The period the model was evaluated on: the platform reads inputs + target from the picked PI source over it and uses those readings exactly as it would rows (scored, then the drift and residual baseline). At most 366 days, ending in the past; it must contain at least 30 lab readings. MODEL-IMPORT-023: may be left out of the file; the upload page then asks for the check period (and the interval, if missing). It is used to test the model only.",
       "type": "object",
       "required": [
         "start",
@@ -190,7 +190,7 @@
       }
     },
     "ranges": {
-      "description": "MODEL-IMPORT-016. Optional operating range per input or base tag, in raw engineering units, e.g. {\"FIC307.PV\": {\"min\": 0, \"max\": 120}}. Live values below min or above max count as input drift (WARN / CRITICAL by share, as for platform-trained models). Without it the range is the one seen in the reference period, usually narrower than the training range. Not the target.",
+      "description": "MODEL-IMPORT-016. Optional operating range per input or base tag, in raw engineering units, e.g. {\"FIC307.PV\": {\"min\": 0, \"max\": 120}}. Live values below min or above max count as input drift (WARN / CRITICAL by share, as for platform-trained models). Without it the range is the one seen in the reference period, usually narrower than the training range. Not the target. MODEL-IMPORT-023: drift is graded by the range ends only, so a tag with a stated range takes its drift baseline from the file, not from the readings of the check period.",
       "type": "object",
       "maxProperties": 2000,
       "additionalProperties": {

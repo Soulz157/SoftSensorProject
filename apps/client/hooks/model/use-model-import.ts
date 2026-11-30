@@ -28,6 +28,8 @@ import type { SavedDataset } from '@/store/datasets'
 import {
   parseReferenceText,
   referenceFromForm,
+  withCheckPeriod,
+  type PendingCheckPeriod,
   REFERENCE_MAX_BYTES,
   type ParsedReference,
   type ReferenceForm,
@@ -60,6 +62,10 @@ export interface UseModelImportResult {
   /** MODEL-IMPORT-018. The reference with these calculated inputs as
    *  formula steps. True when it holds up. Nothing is sent. */
   setFormulas: (drafts: FormulaDraft[]) => boolean
+  /** MODEL-IMPORT-023. A reference file with no period, waiting for one. */
+  pendingPeriod: PendingCheckPeriod | null
+  /** Add the picked check period to it. True when it then holds up. */
+  applyCheckPeriod: (start: string, end: string, interval: string) => boolean
   prepareDataset: () => Promise<void>
 }
 
@@ -105,6 +111,10 @@ export function useModelImport(
 
   const [busy, setBusy] = useState<ImportBusy>(null)
   const [error, setError] = useState<string | null>(null)
+  // MODEL-IMPORT-023. A reference file waiting for the user's check period.
+  const [pendingPeriod, setPendingPeriod] = useState<PendingCheckPeriod | null>(
+    null,
+  )
 
   const problem = importSetupProblem(setup, reference)
 
@@ -119,6 +129,7 @@ export function useModelImport(
       setTargets([])
       setSetup(EMPTY_IMPORT_SETUP)
       setReference(null)
+      setPendingPeriod(null)
       setFile(null)
       setRunId(null)
     },
@@ -176,9 +187,16 @@ export function useModelImport(
   const adopt = useCallback(
     (parsed: ParsedReference): boolean => {
       if (!parsed.ok) {
+        if (parsed.needsPeriod) {
+          // Not an error: the page asks for the check period.
+          setPendingPeriod(parsed.needsPeriod)
+          setReference(null)
+          return false
+        }
         setError(parsed.error)
         return false
       }
+      setPendingPeriod(null)
       setReference({ reference: parsed.reference, summary: parsed.summary })
       // The tags are the reference's; a dataset built from another one no
       // longer matches.
@@ -194,6 +212,7 @@ export function useModelImport(
   const loadReference = useCallback(
     async (picked: File) => {
       setError(null)
+      setPendingPeriod(null)
       if (!picked.name.toLowerCase().endsWith('.json')) {
         setError('Choose a .json reference file.')
         return
@@ -215,6 +234,15 @@ export function useModelImport(
       return adopt(referenceFromForm(form))
     },
     [adopt],
+  )
+
+  const applyCheckPeriod = useCallback(
+    (start: string, end: string, interval: string) => {
+      setError(null)
+      if (!pendingPeriod) return false
+      return adopt(withCheckPeriod(pendingPeriod, start, end, interval))
+    },
+    [adopt, pendingPeriod],
   )
 
   const setFormulas = useCallback(
@@ -272,5 +300,7 @@ export function useModelImport(
     applyForm,
     setFormulas,
     prepareDataset,
+    pendingPeriod,
+    applyCheckPeriod,
   }
 }

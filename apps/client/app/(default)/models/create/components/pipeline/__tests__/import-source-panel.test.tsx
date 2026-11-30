@@ -177,6 +177,8 @@ function imp(over: Partial<UseModelImportResult> = {}): UseModelImportResult {
     loadReference: vi.fn(),
     applyForm: vi.fn().mockReturnValue(true),
     setFormulas: vi.fn().mockReturnValue(true),
+    pendingPeriod: null,
+    applyCheckPeriod: vi.fn().mockReturnValue(true),
     prepareDataset: vi.fn(),
     ...over,
   }
@@ -589,5 +591,30 @@ describe('ImportSourcePanel', () => {
     const note = screen.getByRole('note', { name: 'Required library versions' })
     expect(note).toHaveTextContent('Save the model with scikit-learn 1.9.0')
     expect(note).toHaveTextContent('xgboost 3.3.0')
+  })
+
+  it('MODEL-IMPORT-023: a file with no period asks for the check period, for testing the model', () => {
+    render(
+      <ImportSourcePanel
+        imp={imp({
+          setup: PICKED,
+          problem: null,
+          pendingPeriod: {
+            text: '{}',
+            fileName: 'mlss.json',
+            target: 's3303mlss.lab',
+            inputCount: 43,
+            interval: null,
+          },
+        })}
+      />,
+    )
+    const section = screen.getByRole('region', { name: 'Check period' })
+    expect(section).toHaveTextContent('mlss.json gives no evaluation period')
+    expect(section).toHaveTextContent('test the model')
+    expect(section).toHaveTextContent('used for the check only')
+    expect(
+      screen.getByRole('button', { name: 'Use this period' }),
+    ).toBeDisabled()
   })
 })

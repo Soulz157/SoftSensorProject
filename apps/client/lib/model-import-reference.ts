@@ -48,9 +48,25 @@ export interface ReferenceSummary {
   metrics: ReferenceMetrics | null
 }
 
+/**
+ * MODEL-IMPORT-023. A reference file that is fine except that it says nothing
+ * about WHEN to check the model (no "rows", no "evaluationPeriod"). Kept so
+ * the user can pick the check period on the page instead of re-editing the
+ * file. The period is for the check only.
+ */
+export interface PendingCheckPeriod {
+  /** The file's JSON, re-parsed with the picked period added. */
+  text: string
+  fileName: string
+  target: string
+  inputCount: number
+  /** The file's own "interval", or null when it gives none. */
+  interval: string | null
+}
+
 export type ParsedReference =
   | { ok: true; reference: ReferenceFile; summary: ReferenceSummary }
-  | { ok: false; error: string }
+  | { ok: false; error: string; needsPeriod?: PendingCheckPeriod }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -135,10 +151,29 @@ export function parseReferenceText(
 
   const hasRows = doc.rows !== undefined
   const hasPeriod = doc.evaluationPeriod !== undefined
-  if (hasRows === hasPeriod) {
+  if (hasRows && hasPeriod) {
     return bad(
-      'Give either "rows" (the reference readings) or "evaluationPeriod" (start and end, read from PI), not both and not neither.',
+      'Give either "rows" (the reference readings) or "evaluationPeriod" (start and end, read from PI), not both.',
     )
+  }
+  if (!hasRows && !hasPeriod) {
+    // MODEL-IMPORT-023. Not refused: the user picks the check period.
+    const interval =
+      typeof doc.interval === 'string' && /^\d+[smhd]$/.test(doc.interval)
+        ? doc.interval
+        : null
+    return {
+      ok: false,
+      error:
+        'The file gives no evaluation period. Pick one to check the model on.',
+      needsPeriod: {
+        text,
+        fileName,
+        target,
+        inputCount: inputs.length,
+        interval,
+      },
+    }
   }
   if (
     !hasPeriod &&
@@ -379,6 +414,33 @@ function localToIso(value: string): string {
   const sign = off >= 0 ? '+' : '-'
   const pad = (n: number) => String(Math.trunc(Math.abs(n))).padStart(2, '0')
   return `${value.length === 16 ? `${value}:00` : value}${sign}${pad(off / 60)}:${pad(off % 60)}`
+}
+
+/**
+ * MODEL-IMPORT-023. The file with the check period the user picked (local
+ * `yyyy-MM-ddTHH:mm` stamps), and its interval when the file gave none,
+ * checked by the same rules as a file that carried them.
+ */
+export function withCheckPeriod(
+  pending: PendingCheckPeriod,
+  start: string,
+  end: string,
+  interval: string,
+): ParsedReference {
+  let doc: Record<string, unknown>
+  try {
+    doc = JSON.parse(pending.text) as Record<string, unknown>
+  } catch {
+    return bad('The file is not valid JSON.')
+  }
+  return parseReferenceText(
+    JSON.stringify({
+      ...doc,
+      evaluationPeriod: { start: localToIso(start), end: localToIso(end) },
+      interval: pending.interval ?? interval,
+    }),
+    pending.fileName,
+  )
 }
 
 /**

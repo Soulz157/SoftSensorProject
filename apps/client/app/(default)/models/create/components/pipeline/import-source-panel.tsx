@@ -20,6 +20,7 @@ import { useDataSources } from '@/hooks/use-data-sources'
 import { useImportInspection } from '@/hooks/model/use-import-inspection'
 import { useTagResolution } from '@/hooks/dataset/use-tag-resolution'
 import { CalculatedInputs } from './calculated-inputs'
+import { CheckPeriodSection } from './check-period-section'
 import { looksLikePiPoint } from '@/lib/import-formulas'
 import type { UseModelImportResult } from '@/hooks/model/use-model-import'
 import {
@@ -170,6 +171,13 @@ export function ImportSourcePanel({ imp, workspaceId = '' }: Props) {
               </span>
               . A file saved with another version is refused when the model is
               checked.
+            </p>
+            <p className="text-muted-foreground">
+              The file can be the fitted model or Pipeline, or a bundle
+              dictionary holding it under{' '}
+              <span className="font-mono">pipeline</span> (its{' '}
+              <span className="font-mono">features_input</span> gives the input
+              order).
             </p>
             <p className="text-muted-foreground">
               Also matches this platform:{' '}
@@ -376,6 +384,8 @@ function ReferenceCard({
 
       <ReferenceFormSection imp={imp} knowledge={knowledge} />
 
+      <CheckPeriodSection imp={imp} />
+
       {summary && (
         <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
           <dt className="text-xs text-muted-foreground">Input tags</dt>
@@ -393,15 +403,17 @@ function ReferenceCard({
               </dd>
             </>
           )}
-          {summary.rangeCount > 0 && (
-            <>
-              <dt className="text-xs text-muted-foreground">Range control</dt>
-              <dd className="text-xs">
-                {summary.rangeCount} tag(s) with an operating range: live values
-                outside it count as input drift
-              </dd>
-            </>
-          )}
+          {/* MODEL-IMPORT-023. Where each input's drift baseline comes
+              from. Drift is graded by the range ends only, so a range the
+              file states needs no reading from PI at all. */}
+          <dt className="text-xs text-muted-foreground">Drift range</dt>
+          <dd className="text-xs">
+            {driftRangeText(
+              summary.inputs,
+              reference?.reference.ranges,
+              summary.period ? 'the check period' : 'the reference rows',
+            )}
+          </dd>
           <dt className="text-xs text-muted-foreground">Lab tag</dt>
           <dd className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
             {summary.target}
@@ -722,4 +734,22 @@ function ReferenceFormSection({
       </Button>
     </div>
   )
+}
+
+/** MODEL-IMPORT-023. Which inputs take their drift range from the file's
+ *  `ranges` and which from the readings the check reads. */
+export function driftRangeText(
+  inputs: readonly string[],
+  ranges: Record<string, unknown> | undefined,
+  readings: string,
+): string {
+  const ranged = inputs.filter(t => ranges && t in ranges).length
+  const n = inputs.length
+  if (ranged === 0) {
+    return `From the readings in ${readings}. Add "ranges" to the file to use the model's own operating range instead.`
+  }
+  if (ranged === n) {
+    return `From the file's ranges for all ${n} inputs: live values outside them count as input drift, whatever ${readings} holds.`
+  }
+  return `${ranged} of ${n} inputs from the file's ranges; the other ${n - ranged} from the readings in ${readings}.`
 }
