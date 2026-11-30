@@ -204,3 +204,27 @@ def test_an_unknown_mode_is_refused_instead_of_training() -> None:
 def test_inspect_mode_addresses_the_upload_not_a_training_run() -> None:
     assert CONTEXT.is_inspect_mode
     assert CONTEXT.api == "http://b/api/v1/authorized/model-imports/import-1"
+
+
+def test_a_bundle_reports_the_inputs_of_the_model_it_holds(run) -> None:
+    """MODEL-IMPORT-022. A training team's bundle dict."""
+    api = run({"pipeline": _fitted(["T2", "T1"]), "features_input": ["T2", "T1"]})
+
+    assert api.completed == {
+        "status": "DONE",
+        "inputNames": ["T2", "T1"],
+        "inputCount": 2,
+    }
+
+
+def test_a_bundle_names_the_inputs_of_a_model_fitted_on_an_array(run) -> None:
+    frame = _frame()
+    model = LinearRegression().fit(frame[["T2", "T1"]].to_numpy(), frame["T1"] * 2)
+
+    api = run({"pipeline": model, "features_input": ["T2", "T1"]})
+
+    assert api.completed == {
+        "status": "DONE",
+        "inputNames": ["T2", "T1"],
+        "inputCount": 2,
+    }

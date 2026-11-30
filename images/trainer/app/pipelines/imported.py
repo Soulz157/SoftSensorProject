@@ -97,16 +97,57 @@ def _refuse_version_mismatch(caught: list[warnings.WarningMessage]) -> None:
         )
 
 
+#: MODEL-IMPORT-022. Keys a training team's bundle keeps its fitted model
+#: under ({"pipeline": Pipeline(...), "features_input": [...], "y_tag": ...}).
+BUNDLE_MODEL_KEYS = ("pipeline", "model", "estimator")
+#: Key holding the input order the bundle's model was fitted with.
+BUNDLE_INPUTS_KEY = "features_input"
+
+
+def _unwrap_bundle(obj: Any) -> tuple[Any, list[str] | None]:
+    """The model inside a bundle dict, and the bundle's input order.
+
+    A file that is already a model comes back unchanged (order None). A dict
+    with exactly one of BUNDLE_MODEL_KEYS holding something with predict() is
+    unwrapped; its `features_input`, when it is a list of names, is the order
+    the model was fitted with. Anything else is left as is, so
+    `_require_predict` refuses it with its own message. The run writes the
+    unwrapped model to model.joblib, which is what serving loads.
+    """
+    if not isinstance(obj, dict):
+        return obj, None
+    found = [
+        k for k in BUNDLE_MODEL_KEYS
+        if callable(getattr(obj.get(k), "predict", None))
+    ]
+    if len(found) > 1:
+        raise ImportedModelRefused(
+            f"The file is a dictionary holding more than one model "
+            f"({', '.join(found)}). Keep one, or upload the model itself."
+        )
+    if not found:
+        return obj, None
+    order = obj.get(BUNDLE_INPUTS_KEY)
+    names = (
+        [str(n) for n in order]
+        if isinstance(order, (list, tuple)) and all(isinstance(n, str) for n in order)
+        else None
+    )
+    return obj[found[0]], names
+
+
 def _require_predict(model: Any) -> None:
     if not callable(getattr(model, "predict", None)):
         raise ImportedModelRefused(
             "The file loaded, but it is not a model: it has no predict() method. "
-            "Upload the fitted estimator or Pipeline itself, not a dictionary or "
-            "a dataset."
+            "Upload the fitted estimator or Pipeline, or a dictionary holding it "
+            "under 'pipeline' or 'model' — not a dataset."
         )
 
 
-def _feature_order(model: Any, picked: list[str], log: Any) -> list[str]:
+def _feature_order(
+    model: Any, picked: list[str], log: Any, bundle_order: list[str] | None = None
+) -> list[str]:
     """The columns, in the order the model was fitted on.
 
     The order matters: scikit-learn refuses a DataFrame whose names are in a
@@ -122,6 +163,19 @@ def _feature_order(model: Any, picked: list[str], log: Any) -> list[str]:
                 f"The model expects {int(count)} input(s) but {len(picked)} tag(s) "
                 "were picked."
             )
+        # MODEL-IMPORT-022. A bundle states the order its model was fitted
+        # with: use it when it names exactly the picked tags.
+        if (
+            bundle_order is not None
+            and len(bundle_order) == len(picked)
+            and set(bundle_order) == set(picked)
+            and (count is None or int(count) == len(bundle_order))
+        ):
+            log(
+                "The model records no input names; using the input order the "
+                "uploaded bundle states (features_input)."
+            )
+            return list(bundle_order)
         log(
             "The model records no input names (it was fitted on a plain array), "
             "so the picked order is used as is. Check it matches the order the "
@@ -204,13 +258,16 @@ def run(prepared: PreparedRun, api: RunApi) -> TrainingResult:
     )
     api.log("Uploaded model downloaded and verified; loading it in this container")
 
-    model, caught = _load(path)
+    loaded, caught = _load(path)
     _refuse_version_mismatch(caught)
+    model, bundle_order = _unwrap_bundle(loaded)
+    if model is not loaded:
+        api.log("The file is a bundle; scoring the model it holds")
     _require_predict(model)
     for item in caught:
         api.log(f"While loading: {item.category.__name__}: {item.message}", "warn")
 
-    columns = _feature_order(model, prepared.feature_cols, api.log)
+    columns = _feature_order(model, prepared.feature_cols, api.log, bundle_order)
     # The one place a strategy writes to `PreparedRun`: the manifest is built
     # from `prepared.feature_cols`, and serving feeds the model in THAT order.
     prepared.feature_cols = columns

@@ -386,3 +386,38 @@ def test_a_reference_run_with_no_lab_value_is_refused(harness) -> None:
             frame=frame,
             hyperparameters={"importId": "import-1", "scoreAllRows": True},
         )
+
+
+# MODEL-IMPORT-022. A training team's bundle dict is accepted as uploaded.
+
+
+def test_scores_the_model_inside_a_bundle(harness) -> None:
+    pipeline = _fitted_pipeline(["T2", "T1"])
+    bundle = {"pipeline": pipeline, "features_input": ["T2", "T1"], "y_tag": TARGET}
+
+    api, uploaded, scratch = harness(bundle)
+
+    assert api.completed is not None and api.completed["status"] == "SUCCEEDED"
+    # What serving loads is the model itself, never the dictionary.
+    stored = joblib.load(scratch / "model.joblib")
+    assert not isinstance(stored, dict)
+    probe = _frame(5)[["T2", "T1"]]
+    np.testing.assert_allclose(stored.predict(probe), pipeline.predict(probe))
+
+
+def test_a_bundle_states_the_order_a_nameless_model_was_fitted_with(harness) -> None:
+    frame = _frame()
+    # Fitted on a plain array in T2, T1 order: the model records no names.
+    model = LinearRegression().fit(frame[["T2", "T1"]].to_numpy(), frame[TARGET])
+    bundle = {"pipeline": model, "features_input": ["T2", "T1"]}
+
+    _, _, scratch = harness(bundle)
+
+    manifest = json.loads((scratch / "run_manifest.json").read_text())
+    assert manifest["feature_columns"] == ["T2", "T1"]
+
+
+def test_refuses_a_bundle_holding_two_models(harness) -> None:
+    pipeline = _fitted_pipeline(["T1", "T2"])
+    with pytest.raises(ImportedModelRefused, match="more than one model"):
+        harness({"pipeline": pipeline, "model": pipeline})

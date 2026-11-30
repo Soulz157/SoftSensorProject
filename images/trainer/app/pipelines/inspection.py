@@ -26,6 +26,7 @@ from pipelines.imported import (
     ImportedModelRefused,
     _load,
     _refuse_version_mismatch,
+    _unwrap_bundle,
     _require_predict,
 )
 from storage import download_verified
@@ -58,6 +59,16 @@ def _input_names(model: Any) -> list[str] | None:
     return out
 
 
+def _input_names_from(order: list[str]) -> list[str]:
+    """A bundle's stated input order, checked against the same bounds."""
+    if len(order) > MAX_INPUT_NAMES:
+        raise ImportedModelRefused(
+            f"The model expects {len(order)} inputs, more than the "
+            f"{MAX_INPUT_NAMES} the platform supports."
+        )
+    return [n[:MAX_NAME_LENGTH] for n in order]
+
+
 def _input_count(model: Any, names: list[str] | None) -> int | None:
     if names is not None:
         return len(names)
@@ -71,13 +82,20 @@ def _input_count(model: Any, names: list[str] | None) -> int | None:
 def inspect_model(path: Any, log: Any) -> dict[str, Any]:
     """Load the file and describe its inputs. Raises `ImportedModelRefused` with
     a message for the user when the file cannot be used at all."""
-    model, caught = _load(path)
+    loaded, caught = _load(path)
     _refuse_version_mismatch(caught)
+    # MODEL-IMPORT-022. A training team's bundle dict: inspect the model it
+    # holds, and take its stated input order when the model records none.
+    model, bundle_order = _unwrap_bundle(loaded)
     _require_predict(model)
     for item in caught:
         log(f"While loading: {item.category.__name__}: {item.message}", "warn")
 
     names = _input_names(model)
+    if names is None and bundle_order is not None:
+        count = getattr(model, "n_features_in_", None)
+        if count is None or int(count) == len(bundle_order):
+            names = _input_names_from(bundle_order)
     count = _input_count(model, names)
     if names is None:
         log(
