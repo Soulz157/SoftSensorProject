@@ -100,7 +100,7 @@ export class TrainningContainerAuthorizedService implements OnModuleInit {
   // locally (2026-11-26, image e72526215db2); trainer suite 165/165 inside it.
   // Not pushed.
   private readonly imageRef =
-    process.env.TRAINING_IMAGE ?? 'scgc/soft-sensor-trainer:1.0.30';
+    process.env.TRAINING_IMAGE ?? 'scgc/soft-sensor-trainer:1.0.31';
   // private readonly network = process.env.TRAINING_NETWORK ?? 'dslake_default';
   private readonly network = 'monorepo_network';
 

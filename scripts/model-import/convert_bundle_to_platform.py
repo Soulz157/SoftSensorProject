@@ -19,7 +19,7 @@ What it does (nothing is retrained):
   5. Writes <out>.joblib and <out>.reference.json (schemaVersion 1).
 
 Run where the custom class is importable (paste or import it below), with
-scikit-learn 1.5.2:
+the platform's scikit-learn (1.9.0):
 
     python convert_bundle_to_platform.py bundle.joblib out \\
         --start 2026-03-01T00:00:00+07:00 --end 2026-07-01T00:00:00+07:00
@@ -40,6 +40,7 @@ import warnings
 import joblib
 import numpy as np
 import pandas as pd
+import sklearn
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 
@@ -160,7 +161,7 @@ def main() -> int:
         "features": steps,
         "evaluationPeriod": {"start": args.start, "end": args.end},
         "interval": interval,
-        "trainedWith": {"scikit-learn": "1.5.2"},
+        "trainedWith": {"scikit-learn": sklearn.__version__},
         # No "metrics": the bundle records no MAE, and r2/rmse/mae come
         # together. Its figures are kept here for the reader instead.
         "description": (

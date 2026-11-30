@@ -14,11 +14,13 @@ plus summary.csv saying what happened to each file. Nothing is retrained.
   then only those columns. Predictions are checked identical to the original.
 - Engineered names (_lag6h, _rmean24h, _rstd24h, _diff, A_minus_B) stay as
   they are: SoftSensor reads the recipe off the names (MODEL-IMPORT-015).
-- Bundles without a pipeline, or needing modules that are not installed
-  (e.g. caustic_model_lib, compat), are reported and skipped.
+- Bundles without a pipeline, needing modules that are not installed
+  (e.g. caustic_model_lib, compat), or saved with a scikit-learn other than
+  the one running here, are reported and skipped. Re-saving a model loaded
+  across versions would stamp it with this version and hide the mismatch.
 
 Run where PerBaseSensorFilter is importable (paste it below), scikit-learn
-1.5.2:  python convert_bundles_batch.py IN_DIR OUT_DIR
+the platform's version (1.9.0):  python convert_bundles_batch.py IN_DIR OUT_DIR
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ import sys
 import warnings
 
 import joblib
+import sklearn
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
@@ -44,6 +47,25 @@ from sklearn.pipeline import Pipeline
 
 CUSTOM = "PerBaseSensorFilter"
 MAX_DAYS = 366
+
+
+class VersionMismatch(Exception):
+    """The file was saved with a scikit-learn other than this one."""
+
+
+def _saved_with(path: str) -> str | None:
+    """The scikit-learn version the file was saved with, when it differs from
+    the one running here; None when they match (or nothing is recorded)."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            joblib.load(path)
+        except Exception:  # noqa: BLE001 — reported by the real load below
+            pass
+    for w in caught:
+        if type(w.message).__name__ == "InconsistentVersionWarning":
+            return str(getattr(w.message, "original_sklearn_version", "?"))
+    return None
 
 
 def _ts(value):
@@ -69,7 +91,9 @@ def _period(bundle: dict) -> tuple[str, str, str]:
     end = trained
     if (end - start).days > MAX_DAYS:
         start, how = end - dt.timedelta(days=MAX_DAYS), how + " (cut to 366 days)"
-    if end <= start:
+    # Too short to score (training data ending the day the model was saved
+    # gives a window of hours): fall back to the placeholder, marked as such.
+    if end - start < dt.timedelta(days=7):
         start, how = end - dt.timedelta(days=90), "PLACEHOLDER: 90 days before trained_at"
     iso = lambda t: t.strftime("%Y-%m-%dT%H:%M:%S+07:00")  # noqa: E731
     return iso(start), iso(end), how
@@ -154,6 +178,13 @@ def main(in_dir: str, out_dir: str) -> int:
         row = {"file": name, "status": "", "inputs": "", "target": "", "period": "",
                "note": "", "reason": "", "next_step": ""}
         try:
+            # The platform runs scikit-learn 1.9.0 and refuses a model saved
+            # with another version. Loading one here and saving it again would
+            # stamp it with this version and HIDE that mismatch, while its trees can
+            # predict differently: refuse instead (see _saved_with).
+            saved_with = _saved_with(path)
+            if saved_with:
+                raise VersionMismatch(saved_with)
             bundle = joblib.load(path)
             if not isinstance(bundle, dict):
                 raise ValueError(f"not a bundle dict ({type(bundle).__name__})")
@@ -171,7 +202,7 @@ def main(in_dir: str, out_dir: str) -> int:
                 "inputs": inputs,
                 "evaluationPeriod": {"start": start, "end": end},
                 "interval": bundle.get("interval", "1h"),
-                "trainedWith": {"scikit-learn": "1.5.2"},
+                "trainedWith": {"scikit-learn": sklearn.__version__},
                 "description": (
                     f"{bundle.get('model_name', 'model')} trained {bundle.get('trained_at', '?')}"
                     f"{' (' + reported + ')' if reported else ''}. evaluationPeriod: {how}."
@@ -186,6 +217,13 @@ def main(in_dir: str, out_dir: str) -> int:
                        next_step=("แก้ evaluationPeriod ใน reference.json เป็นช่วงประเมินจริงก่อน upload"
                                   if "PLACEHOLDER" in how else
                                   "ตรวจ evaluationPeriod แล้ว upload ได้"))
+        except VersionMismatch as e:
+            row.update(
+                status="skipped",
+                note=f"saved with scikit-learn {e.args[0]}; platform runs {sklearn.__version__}",
+                reason=f"โมเดลถูกบันทึกด้วย scikit-learn {e.args[0]} แต่ platform ใช้ {sklearn.__version__} โหลดข้ามเวอร์ชันแล้วผลทำนายอาจต่างโดยไม่มี error",
+                next_step=f"ให้ทีม train บันทึก (หรือ train ใหม่) ด้วย scikit-learn {sklearn.__version__}",
+            )
         except ModuleNotFoundError as e:
             row.update(
                 status="skipped",

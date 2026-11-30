@@ -83,7 +83,7 @@
       }
     },
     "trainedWith": {
-      "description": "Optional, for the reader: library versions the model was saved with, e.g. {\"scikit-learn\": \"1.5.2\"}. The platform still checks the file itself.",
+      "description": "Optional, for the reader: library versions the model was saved with, e.g. {\"scikit-learn\": \"1.9.0\"}. The platform still checks the file itself.",
       "type": "object",
       "additionalProperties": {
         "type": "string",

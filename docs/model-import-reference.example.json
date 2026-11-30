@@ -17,6 +17,6 @@
       "LAB_TAG.lab": null
     }
   ],
-  "trainedWith": { "scikit-learn": "1.5.2" },
+  "trainedWith": { "scikit-learn": "1.9.0" },
   "description": "Optional note about how and on what the model was trained."
 }

@@ -583,4 +583,11 @@ describe('ImportSourcePanel', () => {
     )
     expect(screen.getByLabelText(name)).toHaveValue('FI001.PV+FI003.PV')
   })
+
+  it('states the scikit-learn version a model must be saved with', () => {
+    render(<ImportSourcePanel imp={imp()} />)
+    const note = screen.getByRole('note', { name: 'Required library versions' })
+    expect(note).toHaveTextContent('Save the model with scikit-learn 1.9.0')
+    expect(note).toHaveTextContent('xgboost 3.3.0')
+  })
 })

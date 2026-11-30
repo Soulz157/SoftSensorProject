@@ -1,7 +1,7 @@
 """Replace every fitted PerBaseSensorFilter in a saved model with an equivalent
 built-in scikit-learn step, so the file loads without the custom class.
 
-Run it where the model was trained, with scikit-learn 1.5.2:
+Run it where the model was trained, with the platform's scikit-learn (1.9.0):
 
     python convert_model.py model.joblib model_platform.joblib sample.csv
 

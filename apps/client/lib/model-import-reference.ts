@@ -334,7 +334,7 @@ export function referenceTemplate(): string {
         'INPUT_TAG_1.PV': { min: 0, max: 50 },
         'INPUT_TAG_2.PV': { min: 250, max: 350 },
       },
-      trainedWith: { 'scikit-learn': '1.5.2' },
+      trainedWith: { 'scikit-learn': '1.9.0' },
       description:
         'Optional. Instead of evaluationPeriod you may give "rows": [{"timestamp": "...", "<tag>": 1.0, ...}].',
     },

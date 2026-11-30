@@ -6,6 +6,7 @@ import {
   Download,
   FileJson,
   FileUp,
+  Info,
   Loader2,
   RotateCw,
 } from 'lucide-react'
@@ -34,7 +35,7 @@ import {
   referenceInputsProblem,
   referenceTemplate,
 } from '@/lib/model-import-reference'
-import { MODEL_FILE_EXTENSIONS } from '@/services/model-import'
+import { MODEL_FILE_EXTENSIONS, MODEL_RUNTIME } from '@/services/model-import'
 
 interface Props {
   imp: UseModelImportResult
@@ -149,6 +150,36 @@ export function ImportSourcePanel({ imp, workspaceId = '' }: Props) {
               if (picked) void imp.uploadFile(picked)
             }}
           />
+        </div>
+        {/* The version requirement, stated before the upload: a file saved
+            with another scikit-learn is refused at the check. */}
+        <div
+          role="note"
+          aria-label="Required library versions"
+          className="flex items-start gap-2 rounded-lg bg-muted/50 px-3 py-2"
+        >
+          <Info
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
+            aria-hidden
+          />
+          <div className="min-w-0 space-y-1 text-xs">
+            <p className="text-foreground">
+              Save the model with{' '}
+              <span className="font-mono font-medium">
+                scikit-learn {MODEL_RUNTIME['scikit-learn']}
+              </span>
+              . A file saved with another version is refused when the model is
+              checked.
+            </p>
+            <p className="text-muted-foreground">
+              Also matches this platform:{' '}
+              <span className="font-mono">
+                Python {MODEL_RUNTIME.python} · xgboost {MODEL_RUNTIME.xgboost}{' '}
+                · lightgbm {MODEL_RUNTIME.lightgbm} · numpy{' '}
+                {MODEL_RUNTIME.numpy} · pandas {MODEL_RUNTIME.pandas}
+              </span>
+            </p>
+          </div>
         </div>
         <p className="text-[11px] text-muted-foreground">
           Stored as is and only opened in an isolated container when the model

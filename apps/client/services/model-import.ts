@@ -151,6 +151,22 @@ export interface StartImportRunResult {
 /** Extensions the server accepts; checked here only to fail before uploading. */
 export const MODEL_FILE_EXTENSIONS = ['.joblib', '.pkl', '.pickle'] as const
 
+/**
+ * The library versions an uploaded model must be saved with: the platform's
+ * own runtime (images/trainer/requirements.txt, apps/serving/requirements.txt).
+ * A file saved with another scikit-learn is refused at the check, because a
+ * model loaded across versions can predict differently without an error.
+ * Kept equal to the trainer pins by lib/__tests__/model-runtime.test.ts.
+ */
+export const MODEL_RUNTIME = {
+  python: '3.12',
+  'scikit-learn': '1.9.0',
+  xgboost: '3.3.0',
+  lightgbm: '4.5.0',
+  numpy: '2.1.3',
+  pandas: '2.2.3',
+} as const
+
 export function hasModelFileExtension(fileName: string): boolean {
   const lower = fileName.toLowerCase()
   return MODEL_FILE_EXTENSIONS.some(ext => lower.endsWith(ext))

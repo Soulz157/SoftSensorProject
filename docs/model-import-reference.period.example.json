@@ -16,7 +16,7 @@
   },
   "interval": "5m",
   "trainedWith": {
-    "scikit-learn": "1.5.2"
+    "scikit-learn": "1.9.0"
   },
   "description": "Evaluated on September 2026; the platform reads the tags from PI over that period."
 }
