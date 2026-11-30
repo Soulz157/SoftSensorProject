@@ -73,15 +73,25 @@ export const ReferenceMetricsSchema = z
 
 /**
  * MODEL-IMPORT-014. One step of the platform's feature recipe, for a model
- * whose inputs are engineered features. Only the generated kinds; the
- * column each produces is named the platform's way
+ * whose inputs are engineered features. The generated kinds plus formula
+ * (MODEL-IMPORT-017); the column each produces is named the platform's way
  * (lib/model-import-reference.ts `featureColumnName`).
  */
 export const ReferenceFeatureSchema = z
   .object({
-    kind: z.enum(['lag', 'rolling', 'delta', 'arith', 'ratio', 'log']),
+    kind: z.enum([
+      'lag',
+      'rolling',
+      'delta',
+      'arith',
+      'ratio',
+      'log',
+      'formula',
+    ]),
     tag: tagName.optional(),
-    tags: z.array(tagName).min(2).max(2).optional(),
+    /** Two for arith/ratio; for formula, every base tag `expr` reads
+     *  (matched longest-first, so a name holding "/" or "." stays whole). */
+    tags: z.array(tagName).min(1).max(50).optional(),
     k: z.number().int().min(1).max(10_000).optional(),
     window: z.number().int().min(1).max(10_000).optional(),
     agg: z.enum(['mean', 'min', 'max', 'std']).optional(),
@@ -89,6 +99,9 @@ export const ReferenceFeatureSchema = z
     /** MODEL-IMPORT-015. The produced column's name: the uploaded model's
      *  own (e.g. "FIC307.PV_lag24h") instead of the platform's. */
     output: tagName.optional(),
+    /** MODEL-IMPORT-017. formula: arithmetic over `tags` (+ - * / and
+     *  parentheses), e.g. "FI001.PV + FI003.PV". Needs `output`. */
+    expr: z.string().trim().min(1).max(2000).optional(),
   })
   .strict();
 

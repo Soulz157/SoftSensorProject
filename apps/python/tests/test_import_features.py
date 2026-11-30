@@ -72,7 +72,46 @@ def test_refuses_kinds_outside_the_generated_set() -> None:
     with pytest.raises(ValueError, match="not available"):
         write_import_features(
             _store(),
-            _req(features=[{"id": "x", "kind": "formula", "expr": "A*2", "name": "A2"}], inputs=["A"]),
+            _req(features=[{"id": "x", "kind": "group", "name": "G"}], inputs=["A"]),
+        )
+
+
+def test_a_formula_input_is_computed_under_the_model_column_name() -> None:
+    """MODEL-IMPORT-017. A "Tag Cal" input: arithmetic over base tags, named as
+    the model was trained (here a description with spaces and '#'). The
+    backend has already rewritten the expression to aliases."""
+    store = _store()
+    out = write_import_features(
+        store,
+        _req(
+            features=[
+                {
+                    "id": "f1",
+                    "kind": "formula",
+                    "name": "Load Header#1 (A x B)",
+                    "expr": "( c0 * c1 ) / ( c1 + 2 )",
+                    "vars": {"c0": "A", "c1": "B"},
+                }
+            ],
+            inputs=["A", "Load Header#1 (A x B)"],
+        ),
+    )
+    written = store.objects[TARGET]
+    assert written["Load Header#1 (A x B)"].iloc[5] == pytest.approx(5 * 2 / 4)
+    spec = next(v for k, v in store.documents.items() if k.endswith("feature_spec.json"))
+    assert spec["features"][0]["kind"] == "formula"
+    assert "Load Header#1 (A x B)" in spec["psiRefEdges"]
+    assert out["feature_spec_key"].endswith("feature_spec.json")
+
+
+def test_a_formula_outside_the_grammar_is_refused() -> None:
+    with pytest.raises(Exception, match="not supported|unsupported"):
+        write_import_features(
+            _store(),
+            _req(
+                features=[{"id": "f1", "kind": "formula", "name": "X", "expr": "c0 ^ 2", "vars": {"c0": "A"}}],
+                inputs=["X"],
+            ),
         )
 
 
@@ -120,3 +159,25 @@ def test_a_stated_range_replaces_the_reference_edges() -> None:
 def test_a_range_with_max_below_min_is_refused() -> None:
     with pytest.raises(ValueError):
         _req(ranges={"A": {"min": 5, "max": 1}})
+
+
+def test_a_lag_and_rolling_mean_of_a_formula_column() -> None:
+    """MODEL-IMPORT-018. The base of an engineered input can itself be a
+    calculated tag ("Total gas feed flow" behind "Total gas feed flow_rmean24h"):
+    the formula runs first and the later steps read its column."""
+    store = _store()
+    write_import_features(
+        store,
+        _req(
+            features=[
+                {"id": "f1", "kind": "formula", "name": "Total flow", "expr": "c0 + c1", "vars": {"c0": "A", "c1": "B"}},
+                {"id": "f2", "kind": "rolling", "tag": "Total flow", "window": 3, "agg": "mean", "output": "Total flow_rmean3h"},
+                {"id": "f3", "kind": "lag", "tag": "Total flow", "k": 2, "output": "Total flow_lag2h"},
+            ],
+            inputs=["A", "Total flow_rmean3h", "Total flow_lag2h"],
+        ),
+    )
+    written = store.objects[TARGET]
+    # A = i, B = 2: Total flow = i + 2.
+    assert written["Total flow_lag2h"].iloc[5] == 5.0
+    assert written["Total flow_rmean3h"].iloc[5] == pytest.approx((5 + 6 + 7) / 3)

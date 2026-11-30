@@ -70,7 +70,7 @@ export type ReferenceMetrics = {
 
 /** MODEL-IMPORT-014. One step of the platform's feature recipe. */
 export interface ReferenceFeature {
-  kind: 'lag' | 'rolling' | 'delta' | 'arith' | 'ratio' | 'log'
+  kind: 'lag' | 'rolling' | 'delta' | 'arith' | 'ratio' | 'log' | 'formula'
   tag?: string
   tags?: string[]
   k?: number
@@ -79,6 +79,9 @@ export interface ReferenceFeature {
   op?: 'add' | 'sub' | 'mul' | 'div'
   /** MODEL-IMPORT-015. The produced column's name (the model's own). */
   output?: string
+  /** MODEL-IMPORT-017. formula: arithmetic over `tags` (+ - * / and
+   *  parentheses), e.g. "FI001.PV + FI003.PV". Needs `output`. */
+  expr?: string
 }
 
 /** MODEL-IMPORT-007. The reference file that comes with an uploaded model

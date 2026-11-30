@@ -37,6 +37,7 @@ import {
   referenceProblem,
   referenceRawTags,
   referenceRows,
+  toRecipeStep,
 } from '@/lib/model-import-reference';
 import { newVersionContext, newVersionRefusal } from '@/lib/model-new-version';
 import { ModelImportInspectService } from './model-import-inspect.service';
@@ -458,7 +459,7 @@ export class ModelImportAuthorizedService {
               bronzeId: bronze.id,
               features: plan.features.map((f, i) => ({
                 id: `f${i + 1}`,
-                ...f,
+                ...toRecipeStep(f),
               })),
               inputs: plan.featureTags,
               targetY: targetTag,
@@ -508,8 +509,12 @@ export class ModelImportAuthorizedService {
             targetTag,
             // What a live schedule reads (inference-window resolveSourceBinding):
             // the raw PI tags and the fetch step. Without them a deployed
-            // uploaded model could not be scheduled.
-            baseTags: plan.tags.filter((t) => t !== targetTag),
+            // uploaded model could not be scheduled. The target is IN the
+            // list, as on a platform-trained dataset: the hourly fetch reads
+            // the lab tag's held value, which Monitoring draws as "Actual"
+            // (MODEL-SERVE-009-T05). It never enters the scored frame
+            // (feature_columns), so the model is not given it.
+            baseTags: [...new Set([...plan.tags, targetTag])],
             sourceFetchConfigs: {
               [plan.sourceId]: { intervalTime: plan.liveInterval ?? '1m' },
             },

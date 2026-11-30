@@ -150,11 +150,12 @@ model User {
   datasetArtifacts       DatasetArtifact[]
   datasetDrafts          DatasetDraft[]
   modelDrafts            ModelDraft[]
-  modelImports           ModelImport[]         @relation("ModelImportCreator")
-  approvedModelImports   ModelImport[]         @relation("ModelImportApprover")
+  modelImports           ModelImport[]            @relation("ModelImportCreator")
+  approvedModelImports   ModelImport[]            @relation("ModelImportApprover")
   modelCandidateJobs     ModelCandidateJob[]
   preprocessingJobs      PreprocessingJob[]
   presetImports          FeaturePresetImport[]
+  importFormulas         ImportFormula[]
   loaderJobs             LoaderJob[]
   promotedModelVersions  ModelVersion[]
   manualPredictions      ManualPrediction[]
@@ -199,9 +200,9 @@ model Account {
 }
 
 model Workspace {
-  id                   String                @id @default(uuid())
+  id                   String                 @id @default(uuid())
   ownerId              String
-  owner                User                  @relation(fields: [ownerId], references: [id])
+  owner                User                   @relation(fields: [ownerId], references: [id])
   name                 String
   icon                 String
   color                String
@@ -211,8 +212,8 @@ model Workspace {
   /// current count is allowed: nothing is removed, new adds are refused.
   maxModels            Int?
   maxMembers           Int?
-  createdAt            DateTime              @default(now())
-  updatedAt            DateTime              @updatedAt
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
   deletedAt            DateTime?
   logs                 WorkspaceLog[]
   members              WorkspaceMember[]
@@ -224,6 +225,7 @@ model Workspace {
   datasetDrafts        DatasetDraft[]
   modelDrafts          ModelDraft[]
   presetImports        FeaturePresetImport[]
+  importFormulas       ImportFormula[]
   /// MODEL-SERVE-022-D07. Channels configured, per workspace, per D-scope
   /// (workspace channels + per-channel per-model mute, not per-model channels).
   notificationChannels NotificationChannel[]
@@ -913,6 +915,32 @@ model FeaturePreset {
   @@unique([importId, presetId])
   @@index([workspaceId])
   @@index([importId])
+}
+
+/// MODEL-IMPORT-019. A calculated input ("Tag Cal") a user wrote for an
+/// uploaded model, kept per workspace so the next model with the same input
+/// name is offered the same formula instead of typing it again. A suggestion
+/// only: the user confirms it on the upload page, and the reference file the
+/// model is checked and saved with stays the record of what was used.
+model ImportFormula {
+  id          String    @id @default(uuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  /// The model input column the formula computes, exactly as the model names it.
+  name String
+  /// Arithmetic over real tag names: + - * / and parentheses.
+  expr String
+  /// Every base tag `expr` reads (matched longest-first: names may hold "/").
+  tags String[]
+
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId])
 }
 
 enum ModelDraftStatus {

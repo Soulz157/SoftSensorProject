@@ -85,3 +85,21 @@ export type PythonSdtaDocument = z.infer<typeof PythonSdtaDocumentSchema>;
 export class PythonSdtaDocumentDto extends createZodDto(
   PythonSdtaDocumentSchema,
 ) {}
+
+/** MODEL-IMPORT-019. A calculated input to keep for the next uploaded model
+ *  with the same input name. */
+export const ImportFormulaSchema = z
+  .object({
+    name: z.string().trim().min(1).max(256),
+    expr: z.string().trim().min(1).max(2000),
+    tags: z.array(z.string().trim().min(1).max(256)).min(1).max(50),
+  })
+  .strict();
+
+export const SaveImportFormulasSchema = z
+  .object({ formulas: z.array(ImportFormulaSchema).min(1).max(200) })
+  .strict();
+
+export class SaveImportFormulasDto extends createZodDto(
+  SaveImportFormulasSchema,
+) {}

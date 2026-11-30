@@ -876,6 +876,259 @@
         "T03.",
         "The on-page form has no range fields; ranges come from the JSON."
       ]
+    },
+    {
+      "id": "MODEL-IMPORT-017",
+      "title": "Formula inputs (Tag Cal) in the reference file",
+      "priority": 17,
+      "status": "in_progress",
+      "progress": 85,
+      "dependencies": [
+        "MODEL-IMPORT-014"
+      ],
+      "description": "An uploaded model input named with a description (e.g. 'Total feed to headers (FI001+FI003)') is arithmetic over PI tags. The model file holds no formula (checked on the S202 bundle: names and an X->tag map only), so the reference file carries it: {kind:'formula', output, expr, tags}.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-017-T01",
+          "title": "Backend: DTO, validation, tokenize, send as the platform formula config",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "ReferenceFeatureSchema kind 'formula' + expr; tags 1..50 (arith/ratio two, checked in featuresProblem). tokenizeFormula matches tags longest-first (S001Spgr60/60f.Lab stays whole); formulaProblem; toRecipeStep -> {kind:'formula', name: output, expr: 'c0 * c1', vars}. Formula tags reach referenceRawTags (BRONZE fetch) and so pipelineConfig.baseTags (live). src/lib/model-import-reference.formula.spec.ts."
+        },
+        {
+          "id": "MODEL-IMPORT-017-T02",
+          "title": "Connector: allow formula in import-features",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "_IMPORT_FEATURE_KINDS += formula; evaluated by formula_service's whitelist evaluator (no ^, no functions). Recorded in the spec, so live inference (apps/python apply_features) replays it. tests/test_import_features.py."
+        },
+        {
+          "id": "MODEL-IMPORT-017-T03",
+          "title": "Client parser mirror + schema doc",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "lib/model-import-reference.ts tokenizeFormula/formulaProblem/guessFormulaTags; docs/model-import-reference.schema.json."
+        },
+        {
+          "id": "MODEL-IMPORT-017-T04",
+          "title": "Lab tags inside a formula",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "No hold kind needed: imports fetch PI with Average/TimeWeighted, and PI holds a sparse lab value between samples. Measured on dev BRONZE (e701spgr60/60f.lab, 1h): 100% Good rows, 1218 changes in 36,479 rows; a formula over it and FIC307.PV computed 99.02% Good (the rest FIC307's own bad rows). Difference from the external bundles: PI holds until the next sample, the bundles' LOCF stopped at 24 h."
+        },
+        {
+          "id": "MODEL-IMPORT-017-T05",
+          "title": "End to end on a real converted model (S202) in the browser",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "A formula input is computed from its PI tags at check time and live",
+        "Tag names with '/' or '.' are never read as arithmetic",
+        "Functions, powers, tags missing from 'tags' are refused with the reason"
+      ],
+      "verification": [
+        "backend specs",
+        "python import-features tests",
+        "client lib tests",
+        "real-data apply on dev BRONZE",
+        "browser: NOT DONE"
+      ],
+      "open_items": [
+        "T05.",
+        "Windowed names (_m12, _d4, _dev168, AI_mean) are not formulas; they stay unresolved until their recipe is confirmed with the training team (7 AI301 models)."
+      ]
+    },
+    {
+      "id": "MODEL-IMPORT-018",
+      "title": "Calculated inputs on the upload page",
+      "priority": 18,
+      "status": "in_progress",
+      "progress": 85,
+      "dependencies": [
+        "MODEL-IMPORT-017"
+      ],
+      "description": "Inputs not found on the data source are listed under 'Calculated inputs' in the Reference card: a formula per input, the tags it reads found from the text (editable), checked as typed; 'Apply formulas' rebuilds the reference with formula steps (same parser as a file).",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-018-T01",
+          "title": "Pure lib + hook",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "lib/import-formulas.ts (withFormulas, draftProblem, formulaDrafts); useModelImport.setFormulas."
+        },
+        {
+          "id": "MODEL-IMPORT-018-T02",
+          "title": "Component",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "calculated-inputs.tsx in ReferenceCard. Lists inputs not on the source AND base tags of engineered inputs that are not PI points (e.g. 'Total gas feed flow' behind 'Total gas feed flow_rmean24h'), with 'Base of ...'; formulas are placed first in the recipe so lag/rolling read their column. 'Not found on this data source' keeps only PI-point names (FI001.PV). import-source-panel.test.tsx, import-formulas.test.ts, test_import_features.py (formula -> rolling/lag)."
+        },
+        {
+          "id": "MODEL-IMPORT-018-T03",
+          "title": "Browser check",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "A description input asks for a formula instead of reporting a missing tag",
+        "Use reference file stays disabled until every input resolves"
+      ],
+      "verification": [
+        "client tests",
+        "browser: NOT DONE"
+      ],
+      "open_items": [
+        "T03."
+      ]
+    },
+    {
+      "id": "MODEL-IMPORT-019",
+      "title": "Formula suggestions: saved formulas and feature presets",
+      "priority": 19,
+      "status": "in_progress",
+      "progress": 85,
+      "dependencies": [
+        "MODEL-IMPORT-018"
+      ],
+      "description": "Prefill a calculated input from (1) a formula saved in the workspace under the exact input name, else (2) an equation of a feature preset for the same lab tag whose column name matches once slugged. Labelled with its source; used only when the user applies. Never fuzzy: 'CKB draw ratio per total feed (x100, POC2026)' vs preset 'CKB_ratio_per_total_feed' differ by x100.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-019-T01",
+          "title": "ImportFormula table + migration",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "ImportFormula(workspaceId, name, expr, tags, createdBy) unique (workspaceId, name); migration 20261130090000_import_formula; drift check empty."
+        },
+        {
+          "id": "MODEL-IMPORT-019-T02",
+          "title": "GET/PUT /authorized/feature-preset/formulas",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "Workspace member check (404); each formula checked by formulaProblem; upserts in one transaction. feature.preset.formulas.spec.ts."
+        },
+        {
+          "id": "MODEL-IMPORT-019-T03",
+          "title": "Client suggestions + save",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "useImportFormulaSuggestions reads GET /feature-preset/workbooks: the newest upload of EACH workbook (a '(1)' re-download counts as the same workbook), so HOT, COLD and UT presets all appear (listPresets returned only the workspace's newest upload). Picker laid out as the Feature Preset Manager: Workbook -> Unit -> Configuration ('No.N — target', no-equation configs disabled) + 'Fill matching inputs'; per-row equation list grouped by 'Unit · No.N — target'. suggestFormulas; 'Save for the next model' checkbox (on by default)."
+        },
+        {
+          "id": "MODEL-IMPORT-019-T04",
+          "title": "Browser check",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "S202 (converted model): 5 of its 17 description inputs prefilled from the s-202-no1 preset; the other 12 (incl. the x100 CKB ratio) left for the user, then saved",
+        "A saved formula is offered for the next model with the same input name"
+      ],
+      "verification": [
+        "backend specs",
+        "client lib tests",
+        "browser: NOT DONE"
+      ],
+      "open_items": [
+        "T04.",
+        "A new version uploaded in Retrain gets suggestions by name; it does not copy the live version's formulas automatically."
+      ]
+    },
+    {
+      "id": "MODEL-IMPORT-020",
+      "title": "Input Data tab: an uploaded model's calculated inputs shown by their equation",
+      "priority": 20,
+      "status": "in_progress",
+      "progress": 85,
+      "dependencies": [
+        "MODEL-IMPORT-017"
+      ],
+      "description": "Platform-trained formula features show their equation (config.display) under the name. An uploaded model's formula had no display, and its inputs are often a lag/rolling of a calculated base tag that is not itself an input, so no equation showed and the description name was all the user saw.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-020-T01",
+          "title": "Backend display derivation",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "lib/feature-display.ts derivedFeatureDisplays: formula display, else expr with c<n> put back from vars (models uploaded before this); lag/rolling/delta of a formula column shows that formula's equation only (no window wording, user decision 2026-11-30). Used by model-input-schema resolveFeatureSpec. toRecipeStep now sends display = the expression over real tags. feature-display.spec.ts."
+        },
+        {
+          "id": "MODEL-IMPORT-020-T02",
+          "title": "Client: equation as the row name for an uploaded model",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "InputFeatureTable equationAsName (page passes isUploaded): equation in the name cell, model column in title + sr-only. Platform-trained models unchanged (name + equation beneath). input-feature-table.test.tsx."
+        },
+        {
+          "id": "MODEL-IMPORT-020-T03",
+          "title": "Browser check on a real uploaded model",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "Uploaded model: a formula input and a lag/rolling of a formula show the equation, not the description",
+        "Platform model rows unchanged except that a lag/rolling of a formula now also shows its equation"
+      ],
+      "verification": [
+        "backend specs",
+        "client tests",
+        "browser: NOT DONE"
+      ],
+      "open_items": [
+        "T03."
+      ]
+    },
+    {
+      "id": "MODEL-IMPORT-021",
+      "title": "Monitoring 'Actual' line for uploaded models",
+      "priority": 21,
+      "status": "in_progress",
+      "progress": 85,
+      "dependencies": [
+        "MODEL-IMPORT-011"
+      ],
+      "description": "Monitoring draws the lab tag's held value as 'Actual' from the TagObservation the hourly scheduled fetch writes for it; the target is read because a platform dataset's pipelineConfig.baseTags lists it (MODEL-SERVE-009-T05). Import datasets wrote baseTags WITHOUT the target, so an uploaded model's fetch never read the lab tag and Monitoring showed Predict only. Found on e701desity2: schedule fetchConfig.baseTags = 6 inputs, no e701desity@15c.lab; Model 2 (platform) lists 'Lab Quality-1' and has its TagObservation.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-021-T01",
+          "title": "Import dataset baseTags include the target",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "model-import service: baseTags = raw tags + target. Not a model input (feature_columns unchanged). model-import.reference.spec.ts."
+        },
+        {
+          "id": "MODEL-IMPORT-021-T02",
+          "title": "Schedules already enabled",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "inference-window-scheduler withTargetTag: adds the version's targetY to the fetch tags when missing (not under a live source override). No re-enable needed. inference-window-scheduler.target-tag.spec.ts."
+        },
+        {
+          "id": "MODEL-IMPORT-021-T03",
+          "title": "Browser: Actual line appears after the next window",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "After the next scheduled window, an uploaded model's Monitoring shows the lab 'Actual' line like a platform model"
+      ],
+      "verification": [
+        "backend specs",
+        "browser: NOT DONE"
+      ],
+      "open_items": [
+        "T03. Needs the backend restarted and ROC PI reachable for the window."
+      ]
     }
   ],
   "deferred": [

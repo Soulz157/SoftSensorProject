@@ -84,6 +84,41 @@ export const featurePresetService = {
       { method: 'GET' },
     ),
 
+  /** MODEL-IMPORT-019. The newest upload of each workbook, with presets. */
+  listWorkbooks: (
+    workspaceId: string,
+  ): Promise<
+    ApiResponse<
+      {
+        import: { id: string; fileName: string; createdAt: string }
+        presets: PresetSummary[]
+      }[]
+    >
+  > =>
+    fetchClient(
+      `/api/v1/authorized/feature-preset/workbooks?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: 'GET' },
+    ),
+
+  /** MODEL-IMPORT-019. Calculated inputs saved in this workspace. */
+  listFormulas: (
+    workspaceId: string,
+  ): Promise<ApiResponse<{ name: string; expr: string; tags: string[] }[]>> =>
+    fetchClient(
+      `/api/v1/authorized/feature-preset/formulas?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: 'GET' },
+    ),
+
+  /** MODEL-IMPORT-019. Keep these for the next model; upserts by name. */
+  saveFormulas: (
+    workspaceId: string,
+    formulas: { name: string; expr: string; tags: string[] }[],
+  ): Promise<ApiResponse<{ saved: number }>> =>
+    fetchClient(
+      `/api/v1/authorized/feature-preset/formulas?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: 'PUT', body: JSON.stringify({ formulas }) },
+    ),
+
   /** The full stored preset: target, features, equations, required tags. */
   getDocument: (id: string): Promise<ApiResponse<PresetDocument>> =>
     fetchClient(`/api/v1/authorized/feature-preset/${id}/document`, {

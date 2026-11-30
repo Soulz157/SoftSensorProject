@@ -3,6 +3,7 @@
 import { useCallback, useState } from 'react'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { datasetService } from '@/services/dataset'
+import { withFormulas, type FormulaDraft } from '@/lib/import-formulas'
 import {
   hasModelFileExtension,
   modelImportService,
@@ -56,6 +57,9 @@ export interface UseModelImportResult {
   /** MODEL-IMPORT-012. The same fields typed on the page instead of a file.
    *  True when they hold up. Nothing is sent until `prepareDataset`. */
   applyForm: (form: ReferenceForm) => boolean
+  /** MODEL-IMPORT-018. The reference with these calculated inputs as
+   *  formula steps. True when it holds up. Nothing is sent. */
+  setFormulas: (drafts: FormulaDraft[]) => boolean
   prepareDataset: () => Promise<void>
 }
 
@@ -213,6 +217,17 @@ export function useModelImport(
     [adopt],
   )
 
+  const setFormulas = useCallback(
+    (drafts: FormulaDraft[]) => {
+      setError(null)
+      if (!reference) return false
+      return adopt(
+        withFormulas(reference.reference, reference.summary.fileName, drafts),
+      )
+    },
+    [adopt, reference],
+  )
+
   const prepareDataset = useCallback(async () => {
     const blocked = importSetupProblem(setup, reference)
     if (blocked || !reference) {
@@ -255,6 +270,7 @@ export function useModelImport(
     uploadFile,
     loadReference,
     applyForm,
+    setFormulas,
     prepareDataset,
   }
 }

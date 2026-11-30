@@ -66,7 +66,9 @@ describe('InputFeatureTable (MODEL-SERVE-001-T12)', () => {
       />,
     )
 
-    expect(screen.getByRole('columnheader', { name: 'Is connected' })).toBeVisible()
+    expect(
+      screen.getByRole('columnheader', { name: 'Is connected' }),
+    ).toBeVisible()
 
     // Two different questions, two different answers on the same row: a
     // tag can be Bad in PI while its distribution has not drifted at all.
@@ -356,5 +358,23 @@ describe('frozen duration evidence (MODEL-SERVE-009-T03)', () => {
     // detector rendering its own verdict.
     expect(screen.queryByText('Frozen')).toBeNull()
     expect(screen.queryByText('15h')).toBeNull()
+  })
+
+  it('MODEL-IMPORT-020: an uploaded model shows the equation in place of its description name', () => {
+    const name = 'Total gas feed flow_rmean24h'
+    const equation = '(FIC114A.PV + FIC114B.PV)/1000'
+    render(
+      <InputFeatureTable
+        rows={[row({ column: name, equation }), row({ column: 'FI001.PV' })]}
+        equationAsName
+      />,
+    )
+    const cell = screen.getByTitle(name)
+    expect(cell).toHaveTextContent(equation)
+    // The description is not shown, only kept for hover and screen readers.
+    expect(screen.queryByText(name)).toBeNull()
+    expect(screen.getByText(`${name}:`)).toHaveClass('sr-only')
+    // A plain tag keeps its name.
+    expect(screen.getByText('FI001.PV')).toBeInTheDocument()
   })
 })

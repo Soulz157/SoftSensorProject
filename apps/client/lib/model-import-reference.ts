@@ -399,7 +399,15 @@ export function referenceFromForm(form: ReferenceForm): ParsedReference {
   return parseReferenceText(JSON.stringify(doc), 'Entered on this page')
 }
 
-const FEATURE_KINDS = ['lag', 'rolling', 'delta', 'arith', 'ratio', 'log']
+const FEATURE_KINDS = [
+  'lag',
+  'rolling',
+  'delta',
+  'arith',
+  'ratio',
+  'log',
+  'formula',
+]
 
 /** MODEL-IMPORT-014. Mirrors softsensor_scaling feature_column_name. */
 export function featureColumnName(f: ReferenceFeature): string | null {
@@ -422,6 +430,75 @@ export function featureColumnName(f: ReferenceFeature): string | null {
     default:
       return null
   }
+}
+
+/**
+ * MODEL-IMPORT-017. A formula over real tag names rewritten to aliases, as
+ * the server's `tokenizeFormula` does (change both). Tags are matched
+ * longest-first and only from `tags`, so a name holding "/" or "."
+ * (`S001Spgr60/60f.Lab`) is never read as arithmetic.
+ */
+export function tokenizeFormula(
+  expr: string,
+  tags: readonly string[],
+): { expr: string; vars: Record<string, string>; unknown: string[] } {
+  const ordered = [...new Set(tags)].sort((a, b) => b.length - a.length)
+  const vars: Record<string, string> = {}
+  let out = ''
+  let i = 0
+  while (i < expr.length) {
+    const tag = ordered.find(t => expr.startsWith(t, i))
+    if (tag) {
+      let alias = Object.keys(vars).find(k => vars[k] === tag)
+      if (!alias) {
+        alias = `c${Object.keys(vars).length}`
+        vars[alias] = tag
+      }
+      out += ` ${alias} `
+      i += tag.length
+    } else {
+      out += expr[i]
+      i += 1
+    }
+  }
+  const leftover = out
+    .replace(/\b\d+(\.\d+)?(e[+-]?\d+)?\b/gi, ' ')
+    .match(/[A-Za-z_][A-Za-z0-9_.]*/g)
+  const unknown = [...new Set((leftover ?? []).filter(t => !(t in vars)))]
+  return { expr: out.replace(/\s+/g, ' ').trim(), vars, unknown }
+}
+
+/** MODEL-IMPORT-017. Why a formula step cannot be computed, or null. Same
+ *  messages as the server's `formulaProblem`. */
+export function formulaProblem(f: ReferenceFeature): string | null {
+  if (!f.expr || !f.tags || f.tags.length === 0) {
+    return 'a formula needs "expr" and the "tags" it reads.'
+  }
+  const t = tokenizeFormula(f.expr, f.tags)
+  if (t.unknown.length > 0) {
+    return `"${t.unknown.slice(0, 3).join('", "')}" is not in its "tags". List every tag the formula reads.`
+  }
+  if (Object.keys(t.vars).length === 0) {
+    return 'the formula reads none of its "tags".'
+  }
+  if (/[^\sc0-9.+\-*/()eE]/.test(t.expr)) {
+    return 'only + - * / and parentheses are supported.'
+  }
+  const read = Object.values(t.vars)
+  const unused = f.tags.filter(tag => !read.includes(tag))
+  if (unused.length > 0) {
+    return `"${unused[0]}" is listed in "tags" but the formula does not read it.`
+  }
+  return null
+}
+
+/** The base tags a formula reads, guessed from its text the way the
+ *  feature-preset parser does: PI-style names ending in a point suffix
+ *  (.PV, .CPV, .MV, .SV, .OP, .lab, .Lab). Only a starting point for the
+ *  user to correct; the formula is checked against what they confirm. */
+export function guessFormulaTags(expr: string): string[] {
+  const rx = /[A-Za-z0-9_][A-Za-z0-9_\-/#]*\.(?:C?PV|MV|SV|OP|[Ll]ab)\b/g
+  return [...new Set(expr.match(rx) ?? [])]
 }
 
 /** The PI tags behind the inputs: same rule as the server's referenceRawTags. */
@@ -459,9 +536,20 @@ function featuresProblem(
     if (!isRecord(f) || !FEATURE_KINDS.includes(String(f.kind))) {
       return `Feature ${i + 1} must have a kind of ${FEATURE_KINDS.join(', ')}.`
     }
-    const name = featureColumnName(f as unknown as ReferenceFeature)
+    const step = f as unknown as ReferenceFeature
+    const name = featureColumnName(step)
     if (!name) {
-      return `Feature ${i + 1} (${String(f.kind)}) is missing a field: lag needs tag and k, rolling needs tag, window and agg, arith needs two tags and op.`
+      return `Feature ${i + 1} (${String(f.kind)}) is missing a field: lag needs tag and k, rolling needs tag, window and agg, arith needs two tags and op, formula needs output, expr and tags.`
+    }
+    if (
+      (step.kind === 'arith' || step.kind === 'ratio') &&
+      step.tags?.length !== 2
+    ) {
+      return `Feature ${i + 1} (${step.kind}) needs exactly two tags.`
+    }
+    if (step.kind === 'formula') {
+      const why = formulaProblem(step)
+      if (why) return `Feature ${i + 1} ("${name}"): ${why}`
     }
     const reads =
       typeof f.tag === 'string' ? [f.tag] : Array.isArray(f.tags) ? f.tags : []

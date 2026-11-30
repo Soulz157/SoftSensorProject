@@ -38,7 +38,7 @@ export function Sidebar({
       <aside
         aria-label="Sidebar"
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex h-screen flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-300 ease-in-out lg:static',
+          'fixed inset-y-0 left-0 z-50 flex h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-300 ease-in-out lg:static',
           isOpen ? 'translate-x-0' : '-translate-x-full',
           'lg:translate-x-0',
           isCollapsed ? 'lg:w-16' : 'lg:w-72',

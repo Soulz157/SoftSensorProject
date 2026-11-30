@@ -971,6 +971,7 @@ export default function ModelDetailPage({
             ) : (
               <InputDataTab
                 model={model}
+                uploaded={isUploaded}
                 frozenColumns={inferenceStatus?.health.frozenColumns ?? []}
                 frozenSince={inferenceStatus?.health.frozenSince ?? []}
               />

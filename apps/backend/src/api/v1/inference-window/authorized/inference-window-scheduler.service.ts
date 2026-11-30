@@ -342,7 +342,10 @@ export class InferenceWindowSchedulerService
     try {
       const { d, featureSpecKey } = prep;
       const { dt, hour } = formatDtHour(window.windowStart);
-      const fetchConfig = this.asFetchConfig(schedule.fetchConfig);
+      const fetchConfig = withTargetTag(
+        this.asFetchConfig(schedule.fetchConfig),
+        d.targetY,
+      );
       const source = await this.resolveSource(schedule.sourceId, fetchConfig);
 
       materialized = await materializeInferenceWindow({
@@ -676,4 +679,24 @@ export class InferenceWindowSchedulerService
       `DataSource ${sourceId} has unsupported type '${row.type}' for scheduled inference.`,
     );
   }
+}
+
+/**
+ * MODEL-IMPORT-021. The lab target is read on every window beside the inputs:
+ * its held value is the "Actual" line on Monitoring (MODEL-SERVE-009-T05) and
+ * the tag-observation row behind it. A platform dataset has it in
+ * `baseTags`; an uploaded model's schedule, enabled before this fix, did not,
+ * so its Monitoring showed Predict only. Added here when missing, so those
+ * schedules need no re-enable. Not under a live source override, whose tags
+ * are mapped PI names the target is not one of. Never a model input: the
+ * scored frame is `feature_columns`.
+ */
+export function withTargetTag<
+  T extends { tags?: string[]; columnTagMap?: Record<string, string> },
+>(fetchConfig: T, targetY: string | null | undefined): T {
+  const tags = fetchConfig.tags;
+  if (!targetY || !tags || fetchConfig.columnTagMap || tags.includes(targetY)) {
+    return fetchConfig;
+  }
+  return { ...fetchConfig, tags: [...tags, targetY] };
 }

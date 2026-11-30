@@ -464,7 +464,9 @@ describe('a model whose inputs are engineered features (MODEL-IMPORT-014)', () =
     const save = datasetDrafts.saveDraftAsDatasetService.mock.calls[0][2];
     expect(save.pipelineConfig).toMatchObject({
       featureTags: INPUTS,
-      baseTags: ['FI101.PV', 'TI205.PV'],
+      // The lab tag too: the hourly fetch reads its held value, the
+      // "Actual" line on Monitoring (MODEL-IMPORT-021).
+      baseTags: ['FI101.PV', 'TI205.PV', 'U101FBP.lab'],
       sourceFetchConfigs: { [SOURCE_ID]: { intervalTime: '1h' } },
       referenceFeatures: FEATURES,
     });
@@ -478,7 +480,9 @@ describe('a model whose inputs are engineered features (MODEL-IMPORT-014)', () =
     });
     const save = datasetDrafts.saveDraftAsDatasetService.mock.calls[0][2];
     expect(save.pipelineConfig).toMatchObject({
-      baseTags: ['FI101.PV', 'TI205.PV'],
+      // The lab tag too: the hourly fetch reads its held value, the
+      // "Actual" line on Monitoring (MODEL-IMPORT-021).
+      baseTags: ['FI101.PV', 'TI205.PV', 'U101FBP.lab'],
       sourceFetchConfigs: { [SOURCE_ID]: { intervalTime: '1m' } },
     });
   });

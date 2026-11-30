@@ -56,13 +56,17 @@ export function Phase3ImportCheck() {
 
       <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
         <dt className="text-xs text-muted-foreground">Model file</dt>
-        <dd>
+        <dd className="min-w-0 [overflow-wrap:anywhere]">
           {file ? `${file.fileName} (${formatBytes(file.sizeBytes)})` : '—'}
         </dd>
         <dt className="text-xs text-muted-foreground">Input tags</dt>
-        <dd className="break-words">{setup.featureTags.join(', ') || '—'}</dd>
+        <dd className="min-w-0 [overflow-wrap:anywhere]">
+          {setup.featureTags.join(', ') || '—'}
+        </dd>
         <dt className="text-xs text-muted-foreground">Lab tag</dt>
-        <dd>{setup.targetTag || '—'}</dd>
+        <dd className="min-w-0 [overflow-wrap:anywhere]">
+          {setup.targetTag || '—'}
+        </dd>
       </dl>
 
       {reported && (

@@ -18,6 +18,8 @@ import { SourceCard } from '@/app/(default)/data-studio/create/components/data-s
 import { useDataSources } from '@/hooks/use-data-sources'
 import { useImportInspection } from '@/hooks/model/use-import-inspection'
 import { useTagResolution } from '@/hooks/dataset/use-tag-resolution'
+import { CalculatedInputs } from './calculated-inputs'
+import { looksLikePiPoint } from '@/lib/import-formulas'
 import type { UseModelImportResult } from '@/hooks/model/use-model-import'
 import {
   formatBytes,
@@ -36,6 +38,8 @@ import { MODEL_FILE_EXTENSIONS } from '@/services/model-import'
 
 interface Props {
   imp: UseModelImportResult
+  /** For saved formulas and feature-preset suggestions (MODEL-IMPORT-018). */
+  workspaceId?: string
 }
 
 /** One card's heading: icon, title, and what the card is for. Same shape as
@@ -58,7 +62,12 @@ function CardHeading({
   )
 }
 
-const CARD = 'space-y-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10'
+// relative: each card holds a hidden (`sr-only`, absolutely positioned) file
+// input. Without a positioned ancestor inside the page's scroll box it is
+// placed against <main> instead, gives <main> a second scroll range, and the
+// whole wizard slides up when the page scroll ends, leaving blank space.
+const CARD =
+  'relative space-y-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10'
 
 /**
  * MODEL-IMPORT-005/007. Step 1 of the "Upload a model" path, in place of the
@@ -71,7 +80,7 @@ const CARD = 'space-y-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10'
  * PI sources are listed — the ones a deployed model can read live. The model
  * file is stored as bytes and is not opened until the check in Step 3.
  */
-export function ImportSourcePanel({ imp }: Props) {
+export function ImportSourcePanel({ imp, workspaceId = '' }: Props) {
   const { setup, file, busy, error } = imp
   const { sources, loading: sourcesLoading } = useDataSources()
   const piSources = sources.filter(s => s.type === 'aveva')
@@ -99,9 +108,11 @@ export function ImportSourcePanel({ imp }: Props) {
         />
         <div className="flex flex-wrap items-center gap-3">
           {file ? (
-            <p className="min-w-0 flex-1 truncate text-sm text-foreground">
-              {file.fileName}
-              <span className="ml-2 font-mono text-xs text-muted-foreground">
+            <p className="flex min-w-0 flex-1 items-baseline gap-2 text-sm text-foreground">
+              <span className="min-w-0 truncate" title={file.fileName}>
+                {file.fileName}
+              </span>
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">
                 {formatBytes(file.sizeBytes)}
               </span>
             </p>
@@ -184,6 +195,7 @@ export function ImportSourcePanel({ imp }: Props) {
       {setup.sourceId && (
         <ReferenceCard
           imp={imp}
+          workspaceId={workspaceId}
           knowledge={knowledge}
           inspecting={inspection.inspecting}
           inspectionError={inspectionError}
@@ -208,11 +220,13 @@ export function ImportSourcePanel({ imp }: Props) {
  */
 function ReferenceCard({
   imp,
+  workspaceId,
   knowledge,
   inspecting,
   inspectionError,
 }: {
   imp: UseModelImportResult
+  workspaceId: string
   knowledge: InputKnowledge
   inspecting: boolean
   inspectionError: string | null
@@ -233,6 +247,28 @@ function ReferenceCard({
     const actual = resolution.resolved.get(name)?.actualName
     return actual && actual !== name ? [`${name} (PI: ${actual})`] : []
   })
+  // MODEL-IMPORT-018. Names that are not PI tags need a formula: an input
+  // given as a description ("Total feed to headers (FI001+FI003)"), or the
+  // base of an engineered input ("Total gas feed flow" behind
+  // "Total gas feed flow_rmean24h"). A missing name that looks like a PI
+  // point (FI001.PV) stays a "not found" error: it is a tag, not a formula.
+  // Names already given a formula stay listed so they can be corrected.
+  const formulaNames = (reference?.reference.features ?? []).flatMap(f =>
+    f.kind === 'formula' && f.output ? [f.output] : [],
+  )
+  const calculated = summary
+    ? [
+        ...new Set([
+          ...formulaNames,
+          ...notOnSource.filter(
+            n =>
+              n !== summary.target &&
+              (summary.inputs.includes(n) || !looksLikePiPoint(n)),
+          ),
+        ]),
+      ]
+    : []
+  const missingBase = notOnSource.filter(n => !calculated.includes(n))
   const inputsProblem = summary
     ? referenceInputsProblem(summary.inputs, knowledge)
     : null
@@ -312,7 +348,7 @@ function ReferenceCard({
       {summary && (
         <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
           <dt className="text-xs text-muted-foreground">Input tags</dt>
-          <dd className="break-words font-mono text-xs">
+          <dd className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
             {summary.inputs.join(', ')}
           </dd>
           {summary.featureCount > 0 && (
@@ -320,7 +356,9 @@ function ReferenceCard({
               <dt className="text-xs text-muted-foreground">Features</dt>
               <dd className="text-xs">
                 {summary.featureCount} computed by the platform from{' '}
-                <span className="font-mono">{summary.rawTags.join(', ')}</span>
+                <span className="font-mono [overflow-wrap:anywhere]">
+                  {summary.rawTags.join(', ')}
+                </span>
               </dd>
             </>
           )}
@@ -334,7 +372,9 @@ function ReferenceCard({
             </>
           )}
           <dt className="text-xs text-muted-foreground">Lab tag</dt>
-          <dd className="font-mono text-xs">{summary.target}</dd>
+          <dd className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
+            {summary.target}
+          </dd>
           {summary.period ? (
             <>
               <dt className="text-xs text-muted-foreground">
@@ -389,10 +429,17 @@ function ReferenceCard({
           {inputsProblem}
         </p>
       )}
-      {notOnSource.length > 0 && (
+      {summary && calculated.length > 0 && (
+        <CalculatedInputs
+          imp={imp}
+          workspaceId={workspaceId}
+          names={calculated}
+        />
+      )}
+      {missingBase.length > 0 && (
         <p role="alert" className="text-[11px] text-destructive">
-          Not found on this data source: {notOnSource.slice(0, 8).join(', ')}
-          {notOnSource.length > 8 ? ' and more' : ''}. The deployed model reads
+          Not found on this data source: {missingBase.slice(0, 8).join(', ')}
+          {missingBase.length > 8 ? ' and more' : ''}. The deployed model reads
           these tags live, so they must exist with exactly this name.
         </p>
       )}
@@ -534,7 +581,7 @@ function ReferenceFormSection({
         {fromModel ? (
           <p
             id="ref-form-inputs"
-            className="break-words font-mono text-xs text-foreground"
+            className="font-mono text-xs text-foreground [overflow-wrap:anywhere]"
           >
             {fromModel.join(', ')}
             <span className="block font-sans text-[11px] text-muted-foreground">

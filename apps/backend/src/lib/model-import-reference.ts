@@ -178,7 +178,67 @@ export function featureColumnName(f: ReferenceFeature): string | null {
       return f.tags && f.op ? f.tags.join(`__${f.op}__`) : null;
     case 'ratio':
       return f.tags ? f.tags.join('__over__') : null;
+    case 'formula':
+      // Only ever named by `output` (handled above): a formula has no
+      // platform-generated name.
+      return null;
   }
+}
+
+/** MODEL-IMPORT-017. A formula over real tag names, rewritten to aliases
+ *  (`c0 + c1`) the connector's whitelist evaluator takes, with the alias ->
+ *  tag map. Tags are matched longest-first and only from `tags`, so a name
+ *  holding "/" or "." (`S001Spgr60/60f.Lab`) is never read as arithmetic.
+ *  `unknown` lists any identifier left over: a tag missing from `tags`. */
+export function tokenizeFormula(
+  expr: string,
+  tags: readonly string[],
+): { expr: string; vars: Record<string, string>; unknown: string[] } {
+  const ordered = [...new Set(tags)].sort((a, b) => b.length - a.length);
+  const vars: Record<string, string> = {};
+  let out = '';
+  let i = 0;
+  while (i < expr.length) {
+    const tag = ordered.find((t) => expr.startsWith(t, i));
+    if (tag) {
+      let alias = Object.keys(vars).find((k) => vars[k] === tag);
+      if (!alias) {
+        alias = `c${Object.keys(vars).length}`;
+        vars[alias] = tag;
+      }
+      out += ` ${alias} `;
+      i += tag.length;
+    } else {
+      out += expr[i];
+      i += 1;
+    }
+  }
+  const leftover = out
+    .replace(/\b\d+(\.\d+)?(e[+-]?\d+)?\b/gi, ' ')
+    .match(/[A-Za-z_][A-Za-z0-9_.]*/g);
+  const unknown = [...new Set((leftover ?? []).filter((t) => !(t in vars)))];
+  return { expr: out.replace(/\s+/g, ' ').trim(), vars, unknown };
+}
+
+/** MODEL-IMPORT-017. The step as the connector's recipe engine takes it:
+ *  a formula becomes the platform's own formula config (name, alias expr,
+ *  vars); every other kind is sent as written. */
+export function toRecipeStep(f: ReferenceFeature): Record<string, unknown> {
+  if (f.kind !== 'formula') return { ...f };
+  const t = tokenizeFormula(f.expr ?? '', f.tags ?? []);
+  return {
+    kind: 'formula',
+    name: (f.output ?? '').trim(),
+    expr: t.expr,
+    vars: t.vars,
+    // MODEL-IMPORT-020. The expression over real tag names, as a
+    // platform-trained formula records it: the Input Data tab shows it.
+    display: (f.expr ?? '').trim(),
+  };
+}
+
+function readsTags(f: ReferenceFeature): string[] {
+  return f.tag ? [f.tag] : (f.tags ?? []);
 }
 
 /** The PI tags to read: inputs the recipe does not produce, plus every tag a
@@ -192,7 +252,7 @@ export function referenceRawTags(ref: ReferenceFile): string[] {
     if (t !== target && !produced.has(t) && !raw.includes(t)) raw.push(t);
   };
   for (const f of ref.features ?? []) {
-    for (const t of f.tag ? [f.tag] : (f.tags ?? [])) add(t);
+    for (const t of readsTags(f)) add(t);
     const name = featureColumnName(f);
     if (name) produced.add(name);
   }
@@ -210,21 +270,46 @@ export function featuresProblem(ref: ReferenceFile): string | null {
   for (const [i, f] of ref.features.entries()) {
     const name = featureColumnName(f);
     if (!name) {
-      return `Feature ${i + 1} (${f.kind}) is missing a field: lag needs tag and k, rolling needs tag, window and agg, arith needs two tags and op.`;
+      return `Feature ${i + 1} (${f.kind}) is missing a field: lag needs tag and k, rolling needs tag, window and agg, arith needs two tags and op, formula needs output, expr and tags.`;
+    }
+    if ((f.kind === 'arith' || f.kind === 'ratio') && f.tags?.length !== 2) {
+      return `Feature ${i + 1} (${f.kind}) needs exactly two tags.`;
+    }
+    if (f.kind === 'formula') {
+      const why = formulaProblem(f);
+      if (why) return `Feature ${i + 1} ("${name}"): ${why}`;
     }
     names.push(name);
   }
   const target = ref.target.trim();
-  if (
-    ref.features.some((f) =>
-      (f.tag ? [f.tag] : (f.tags ?? [])).includes(target),
-    )
-  ) {
+  if (ref.features.some((f) => readsTags(f).includes(target))) {
     return `A feature reads the target "${target}". A model cannot be given the value it predicts.`;
   }
   const unused = names.filter((n) => !ref.inputs.includes(n));
   if (unused.length === names.length) {
     return 'None of the features is listed in "inputs". "inputs" are the model\'s columns, named as the features produce them (e.g. "FIC505.PV__lag24").';
+  }
+  return null;
+}
+
+/** MODEL-IMPORT-017. Why a formula step cannot be computed, or null. The
+ *  connector re-checks the grammar; this catches what a reader can fix. */
+export function formulaProblem(f: ReferenceFeature): string | null {
+  if (!f.expr || !f.tags || f.tags.length === 0) {
+    return 'a formula needs "expr" and the "tags" it reads.';
+  }
+  const t = tokenizeFormula(f.expr, f.tags);
+  if (t.unknown.length > 0) {
+    return `"${t.unknown.slice(0, 3).join('", "')}" is not in its "tags". List every tag the formula reads.`;
+  }
+  if (Object.keys(t.vars).length === 0)
+    return 'the formula reads none of its "tags".';
+  if (/[^\sc0-9.+\-*/()eE]/.test(t.expr)) {
+    return 'only + - * / and parentheses are supported.';
+  }
+  const unused = f.tags.filter((tag) => !Object.values(t.vars).includes(tag));
+  if (unused.length > 0) {
+    return `"${unused[0]}" is listed in "tags" but the formula does not read it.`;
   }
   return null;
 }

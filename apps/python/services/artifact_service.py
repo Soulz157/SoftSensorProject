@@ -2104,7 +2104,11 @@ def write_identity_feature_spec(store: ObjectStore, body) -> dict:
     return {"feature_spec_key": key, "feature_hash": spec["featureHash"]}
 
 
-_IMPORT_FEATURE_KINDS = frozenset({"lag", "rolling", "delta", "arith", "ratio", "log"})
+#: MODEL-IMPORT-017. `formula` too: the backend rewrites the reference file's
+#: expression over real tag names into the platform's own formula config
+#: (name = the model's column, alias expr, vars), evaluated by
+#: formula_service's whitelist evaluator.
+_IMPORT_FEATURE_KINDS = frozenset({"lag", "rolling", "delta", "arith", "ratio", "log", "formula"})
 
 
 def write_import_features(store: ObjectStore, body) -> dict[str, Any]:

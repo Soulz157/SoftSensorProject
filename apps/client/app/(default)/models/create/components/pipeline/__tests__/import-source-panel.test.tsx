@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ImportSourcePanel } from '../import-source-panel'
 import type { UseModelImportResult } from '@/hooks/model/use-model-import'
@@ -54,6 +54,79 @@ vi.mock('@/hooks/use-data-sources', () => ({
 vi.mock('@/hooks/dataset/use-tag-resolution', () => ({
   useTagResolution: () => resolution.value,
 }))
+const PRESET_DOC = vi.hoisted(() => ({
+  schema_version: 2,
+  preset_id: 's-202-no1',
+  unit: 'S-202',
+  config_no: 1,
+  name: 'S-202 No.1',
+  plant: '',
+  sampling_point: '',
+  target_y: 'other.lab',
+  features: [
+    {
+      type: 'equation' as const,
+      name: 'Total_gas_feed_flow',
+      formula: 'FI001.PV+FI003.PV',
+      description: '',
+      range: '',
+      range_parsed: null,
+      relation: '',
+      required_base_tags: ['FI001.PV', 'FI003.PV'],
+      parse_warnings: [],
+    },
+  ],
+  required_base_tags: [],
+  incomplete: false,
+}))
+vi.mock('@/hooks/model/use-import-formula-suggestions', () => ({
+  useImportFormulaSuggestions: () => ({
+    saved: [],
+    presets: [],
+    workbooks: [
+      {
+        id: 'wb-1',
+        fileName: 'ROC Soft Sensor 2026-HOT.xlsx',
+        createdAt: '2026-11-27T00:00:00Z',
+        summaries: [
+          {
+            id: 'p-1',
+            presetId: 's-202-no1',
+            unit: 'S-202',
+            configNo: 1,
+            name: 'S-202 No.1',
+            samplingPoint: null,
+            targetY: 'other.lab',
+            objectKey: 'k',
+            equationCount: 1,
+            rawTagCount: 0,
+            requiredBaseTags: [],
+            incomplete: false,
+          },
+          {
+            id: 'p-2',
+            presetId: 's-202-no2',
+            unit: 'S-202',
+            configNo: 2,
+            name: 'S-202 No.2',
+            samplingPoint: null,
+            targetY: 'empty.lab',
+            objectKey: 'k2',
+            equationCount: 0,
+            rawTagCount: 0,
+            requiredBaseTags: [],
+            incomplete: true,
+          },
+        ],
+      },
+    ],
+    allPresets: [
+      { id: 'p-1', workbook: 'ROC Soft Sensor 2026-HOT.xlsx', doc: PRESET_DOC },
+    ],
+    loading: false,
+    save: vi.fn().mockResolvedValue(null),
+  }),
+}))
 vi.mock('@/hooks/model/use-import-inspection', () => ({
   useImportInspection: () => ({ inspecting: false, timedOut: false }),
 }))
@@ -103,6 +176,7 @@ function imp(over: Partial<UseModelImportResult> = {}): UseModelImportResult {
     uploadFile: vi.fn(),
     loadReference: vi.fn(),
     applyForm: vi.fn().mockReturnValue(true),
+    setFormulas: vi.fn().mockReturnValue(true),
     prepareDataset: vi.fn(),
     ...over,
   }
@@ -342,5 +416,171 @@ describe('ImportSourcePanel', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Upload a .joblib or .pkl file.',
     )
+  })
+
+  it('MODEL-IMPORT-018: an input that is a description, not a PI tag, asks for its formula', async () => {
+    const name = 'Total feed to headers (FI001+FI003)'
+    const reference: ImportReference = {
+      ...REFERENCE,
+      reference: { ...REFERENCE.reference, inputs: ['TAG_A', name] },
+      summary: {
+        ...REFERENCE.summary,
+        inputs: ['TAG_A', name],
+        rawTags: ['TAG_A', name],
+      },
+    }
+    resolution.value = { ...resolution.value, notFound: [name] }
+    const setFormulas = vi.fn().mockReturnValue(true)
+    render(
+      <ImportSourcePanel
+        imp={imp({ setup: PICKED, reference, problem: null, setFormulas })}
+        workspaceId="ws-1"
+      />,
+    )
+
+    const group = screen.getByRole('region', { name: 'Calculated inputs' })
+    expect(group).toHaveTextContent(name)
+    // Not reported as a missing PI tag: it is asked for as a formula.
+    expect(screen.queryByText(/Not found on this data source/)).toBeNull()
+    expect(
+      screen.getByRole('button', { name: /Use reference file/ }),
+    ).toBeDisabled()
+
+    await userEvent.type(screen.getByLabelText(name), 'FI001.PV + FI003.PV')
+    expect(
+      within(screen.getByRole('list', { name: 'Tags it reads' }))
+        .getAllByRole('listitem')
+        .map(li => li.textContent),
+    ).toEqual(['FI001.PV', 'FI003.PV'])
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Apply formulas' }),
+    )
+    expect(setFormulas).toHaveBeenCalledWith([
+      { name, expr: 'FI001.PV + FI003.PV', tags: ['FI001.PV', 'FI003.PV'] },
+    ])
+  })
+
+  it('MODEL-IMPORT-018: the base of an engineered input that is not a PI tag asks for a formula; a missing PI point is still "not found"', () => {
+    const base = 'Total gas feed flow'
+    const reference: ImportReference = {
+      ...REFERENCE,
+      reference: {
+        ...REFERENCE.reference,
+        inputs: ['TAG_A', `${base}_rmean24h`],
+        features: [
+          {
+            kind: 'rolling',
+            tag: base,
+            window: 24,
+            agg: 'mean',
+            output: `${base}_rmean24h`,
+          },
+        ],
+      },
+      summary: {
+        ...REFERENCE.summary,
+        inputs: ['TAG_A', `${base}_rmean24h`],
+        rawTags: [base, 'FI009.PV', 'TAG_A'],
+        featureCount: 1,
+      },
+    }
+    resolution.value = { ...resolution.value, notFound: [base, 'FI009.PV'] }
+    render(
+      <ImportSourcePanel
+        imp={imp({ setup: PICKED, reference, problem: null })}
+        workspaceId="ws-1"
+      />,
+    )
+    const group = screen.getByRole('region', { name: 'Calculated inputs' })
+    expect(group).toHaveTextContent(base)
+    expect(group).toHaveTextContent(`Base of ${base}_rmean24h`)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Not found on this data source: FI009.PV.',
+    )
+  })
+
+  it('MODEL-IMPORT-019: fills a calculated input from a Feature Preset, no typing', async () => {
+    const base = 'Total gas feed flow'
+    const reference: ImportReference = {
+      ...REFERENCE,
+      reference: {
+        ...REFERENCE.reference,
+        inputs: ['TAG_A', `${base}_rmean24h`],
+        features: [
+          {
+            kind: 'rolling',
+            tag: base,
+            window: 24,
+            agg: 'mean',
+            output: `${base}_rmean24h`,
+          },
+        ],
+      },
+      summary: {
+        ...REFERENCE.summary,
+        inputs: ['TAG_A', `${base}_rmean24h`],
+        rawTags: [base, 'TAG_A'],
+        featureCount: 1,
+      },
+    }
+    resolution.value = { ...resolution.value, notFound: [base] }
+    const setFormulas = vi.fn().mockReturnValue(true)
+    render(
+      <ImportSourcePanel
+        imp={imp({ setup: PICKED, reference, problem: null, setFormulas })}
+        workspaceId="ws-1"
+      />,
+    )
+    // Workbook, Unit and Configuration open on the first usable preset, as
+    // the Feature Preset Manager lays them out.
+    expect(
+      screen.getByRole('combobox', { name: 'Configuration' }),
+    ).toHaveTextContent('No.1 — other.lab')
+    expect(
+      screen.getByText(
+        '1 of 1 inputs match an equation in this configuration.',
+      ),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Fill matching inputs' }),
+    )
+    expect(screen.getByLabelText(base)).toHaveValue('FI001.PV+FI003.PV')
+    expect(screen.getByText('From preset')).toBeInTheDocument()
+    expect(
+      screen.getByText(/"Total_gas_feed_flow" in S-202 · No\.1 — other\.lab/),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Apply formulas' }),
+    )
+    expect(setFormulas).toHaveBeenCalledWith([
+      { name: base, expr: 'FI001.PV+FI003.PV', tags: ['FI001.PV', 'FI003.PV'] },
+    ])
+  })
+
+  it('MODEL-IMPORT-019: picks one preset equation for a row', async () => {
+    const name = 'Feed total'
+    const reference: ImportReference = {
+      ...REFERENCE,
+      reference: { ...REFERENCE.reference, inputs: ['TAG_A', name] },
+      summary: {
+        ...REFERENCE.summary,
+        inputs: ['TAG_A', name],
+        rawTags: ['TAG_A', name],
+      },
+    }
+    resolution.value = { ...resolution.value, notFound: [name] }
+    render(
+      <ImportSourcePanel
+        imp={imp({ setup: PICKED, reference, problem: null })}
+        workspaceId="ws-1"
+      />,
+    )
+    await userEvent.click(
+      screen.getByRole('combobox', { name: `Pick an equation for ${name}` }),
+    )
+    await userEvent.click(
+      screen.getByRole('option', { name: /Total_gas_feed_flow/ }),
+    )
+    expect(screen.getByLabelText(name)).toHaveValue('FI001.PV+FI003.PV')
   })
 })
