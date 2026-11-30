@@ -1230,6 +1230,53 @@
         "refCounts (the distribution chart's reference bars) of a ranged tag are still counted from the period's readings inside the range; the grade does not use them.",
         "An input without a range still needs the period's readings for its baseline."
       ]
+    },
+    {
+      "id": "MODEL-IMPORT-024",
+      "title": "PerBaseSensorFilter recognised and replaced automatically in the check",
+      "priority": 24,
+      "status": "in_progress",
+      "progress": 90,
+      "dependencies": [
+        "MODEL-IMPORT-022"
+      ],
+      "description": "Files pickled with the training team's __main__.PerBaseSensorFilter did not load. While a file loads, that name resolves to a stand-in implementing only the class's post-fit transform (keep kept_indices_). Each instance is checked (fields limited to feature_to_base / max_per_base / kept_indices_ / sklearn's stamp; kept_indices_ unique in-range integers; the bundle's features_input required) and replaced by a scikit-learn ColumnTransformer over all inputs (by name when the next step took a DataFrame, by position otherwise; stacking sub-pipelines by position). Predictions before/after must be identical and the class gone, else refused with the reason. The approved file stays the uploaded one; the run writes the converted model, which serving loads. No button: automatic in the check.",
+      "tasks": [
+        {
+          "id": "MODEL-IMPORT-024-T01",
+          "title": "Stand-in, guards, replacement, verification",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "images/trainer/app/pipelines/known_filters.py; imported._load wraps joblib.load in known_classes() (inspection loads through it too); imported.run calls replace_known_filters after unwrapping. test_known_filters.py (8 tests; 178 trainer tests pass). Image scgc/soft-sensor-trainer:1.0.33."
+        },
+        {
+          "id": "MODEL-IMPORT-024-T02",
+          "title": "Proof on the team's real files",
+          "status": "completed",
+          "progress": 100,
+          "implementation_notes": "Original bundles S204IBP and s3304ph (sklearn 1.9.0, with the class): converted by the check path, predictions identical (diff 0) to the team's own class run in native sklearn 1.9.0 on the same 4,000 rows (audit of 2026-11-30)."
+        },
+        {
+          "id": "MODEL-IMPORT-024-T03",
+          "title": "Browser: upload an original bundle with the class",
+          "status": "pending",
+          "progress": 0,
+          "implementation_notes": ""
+        }
+      ],
+      "acceptance_criteria": [
+        "An original bundle with PerBaseSensorFilter passes the check without conversion by hand",
+        "A filter holding unknown fields, or keeping columns outside the inputs, is refused with the reason"
+      ],
+      "verification": [
+        "trainer tests",
+        "real-file proof (diff 0 vs native)",
+        "browser: NOT DONE"
+      ],
+      "open_items": [
+        "T03.",
+        "Files saved with another scikit-learn (1.6.1 / 1.8.0 originals) are still refused by the version check first; converting across versions is not proven inside the platform."
+      ]
     }
   ],
   "deferred": [

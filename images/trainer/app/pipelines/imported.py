@@ -36,6 +36,7 @@ from api import RunApi
 from config import SCRATCH, STATUS_GOOD, STATUS_SUFFIX, TIMESTAMP_COLUMN
 from metrics import regression_metrics
 from pipelines.context import PreparedRun, TrainingResult, labelled_frame
+from pipelines.known_filters import KnownFilterRefused, known_classes, replace_known_filters
 from splits import chronological_split
 from storage import download_verified
 
@@ -67,7 +68,9 @@ def _load(path: Any) -> tuple[Any, list[warnings.WarningMessage]]:
     SUCCESS (see manifest.framework_versions)."""
     import joblib
 
-    with warnings.catch_warnings(record=True) as caught:
+    with warnings.catch_warnings(record=True) as caught, known_classes():
+        # MODEL-IMPORT-024. A file pickled with the team's PerBaseSensorFilter
+        # loads into a stand-in, replaced by scikit-learn code before use.
         warnings.simplefilter("always")
         try:
             return joblib.load(path), list(caught)
@@ -266,6 +269,10 @@ def run(prepared: PreparedRun, api: RunApi) -> TrainingResult:
     _require_predict(model)
     for item in caught:
         api.log(f"While loading: {item.category.__name__}: {item.message}", "warn")
+    try:
+        model = replace_known_filters(model, bundle_order, api.log)
+    except KnownFilterRefused as err:
+        raise ImportedModelRefused(str(err)) from err
 
     columns = _feature_order(model, prepared.feature_cols, api.log, bundle_order)
     # The one place a strategy writes to `PreparedRun`: the manifest is built
