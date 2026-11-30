@@ -1,14 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { AlertCircle } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { AlgorithmReadout, FinetuneSection } from './finetune-parts'
+import { FinetuneVariantTable } from './finetune-variant-table'
+import { variantColumns } from '@/lib/tuning-preview'
 import { tuningGridService } from '@/services/tuning-grid'
 import { isAlgorithm } from '@/lib/model-draft-hydration'
 import {
@@ -65,6 +62,8 @@ export function CustomFinetuneForm({
   >([])
   const [variantsError, setVariantsError] = useState<string | null>(null)
   const [sized, setSized] = useState(false)
+  // Which variant last filled the table, said under it until the next fill.
+  const [filledFrom, setFilledFrom] = useState<number | null>(null)
 
   // Opens on the current version's own values — once, the first time the
   // algorithm is known, so an operator's edits are never overwritten.
@@ -127,73 +126,114 @@ export function CustomFinetuneForm({
     // A native fieldset disables every control inside it — inputs, checkboxes
     // and the select triggers — without the shared table growing a prop.
     <fieldset disabled={disabled} className="min-w-0 space-y-4">
-      <div className="space-y-1">
-        <Label>Algorithm</Label>
-        <p className="text-sm text-muted-foreground">
-          {ALGORITHM_LABELS[knownAlgorithm]} · same as the current version
-        </p>
-      </div>
+      <FinetuneSection
+        title="Algorithm & hyperparameters"
+        description="Opens on the current version's own settings. Edit them, or fill the table from one of the curated variants."
+      >
+        <AlgorithmReadout label={ALGORITHM_LABELS[knownAlgorithm]} />
 
-      <TrainTestSplit
-        trainTestSplit={trainSplit}
-        onSplitChange={onTrainSplitChange}
-      />
-
-      <div className="space-y-1.5">
-        <Label className="text-xs font-medium">Fill from a variant</Label>
-        {/* MODEL-FLOW-024. Said only when the list really differs from the
-            general one (`sized`, read off array identity server-side). */}
-        {sized && (
-          <p className="text-[10px] leading-tight text-muted-foreground">
-            Sized to this model’s own data, so these differ from the general
-            list.
-          </p>
-        )}
-        {variantsError ? (
-          <p className="text-xs text-muted-foreground">{variantsError}</p>
-        ) : (
-          <Select
-            value=""
-            onValueChange={v => {
-              const variant = variants[Number(v)]
-              if (variant)
-                onChange(variantAsHyperparams(knownAlgorithm, variant))
-            }}
-            disabled={disabled || variants.length === 0}
-          >
-            <SelectTrigger className="h-9 w-full text-xs">
-              <SelectValue
-                placeholder={
-                  variants.length === 0
-                    ? 'No curated variants'
-                    : 'Pick one to fill the table below'
-                }
+        <div className="space-y-2">
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-foreground">
+              Fill from a variant
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              {variantsError
+                ? 'The curated variants could not be loaded; the table below still works.'
+                : variants.length === 0
+                  ? 'No curated variants'
+                  : 'Pick one to fill the table below'}
+            </p>
+          </div>
+          {variantsError ? (
+            <p className="flex items-start gap-2 rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              <AlertCircle
+                className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                aria-hidden
               />
-            </SelectTrigger>
-            <SelectContent>
-              {variants.map((variant, i) => (
-                <SelectItem key={i} value={String(i)}>
-                  <span className="font-mono text-[11px]">
-                    {Object.entries(variant)
-                      .map(([k, v]) => `${k}=${v}`)
-                      .join(', ')}
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </div>
+              {variantsError}
+            </p>
+          ) : (
+            variants.length > 0 && (
+              // Laid out like the wizard's GridSearch table: one row per
+              // variant, one column per hyperparameter the variants change,
+              // the table's current values first for comparison.
+              <FinetuneVariantTable
+                algorithm={knownAlgorithm}
+                label={`${ALGORITHM_LABELS[knownAlgorithm]} curated variants`}
+                actionLabel="Fill"
+                columns={variantColumns(knownAlgorithm, variants)}
+                rows={[
+                  ...(hyperparameters
+                    ? [
+                        {
+                          key: 'current',
+                          values: hyperparameters,
+                          current: true,
+                        },
+                      ]
+                    : []),
+                  ...variants.map((variant, i) => ({
+                    key: `v${i}`,
+                    values: variant,
+                    action: (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        disabled={disabled}
+                        aria-label={`Fill the table from variant ${i + 1}`}
+                        onClick={() => {
+                          onChange(
+                            variantAsHyperparams(knownAlgorithm, variant),
+                          )
+                          setFilledFrom(i + 1)
+                        }}
+                      >
+                        Fill
+                      </Button>
+                    ),
+                  })),
+                ]}
+              />
+            )
+          )}
+          {filledFrom !== null && (
+            <p role="status" className="text-[11px] text-muted-foreground">
+              Filled from variant {filledFrom}. Edit any value below.
+            </p>
+          )}
+          {/* MODEL-FLOW-024. Said only when the list really differs from the
+              general one (`sized`, read off array identity server-side). */}
+          {sized && (
+            <p className="text-[11px] text-muted-foreground">
+              Sized to this model’s own data, so these differ from the general
+              list.
+            </p>
+          )}
+        </div>
 
-      {hyperparameters && (
-        <DynamicHyperparameters
-          algorithm={knownAlgorithm}
-          hyperparameters={hyperparameters}
-          onChange={(key, value) =>
-            onChange({ ...hyperparameters, [key]: value })
-          }
+        {hyperparameters && (
+          <DynamicHyperparameters
+            algorithm={knownAlgorithm}
+            hyperparameters={hyperparameters}
+            onChange={(key, value) =>
+              onChange({ ...hyperparameters, [key]: value })
+            }
+          />
+        )}
+      </FinetuneSection>
+
+      <FinetuneSection
+        title="Core configuration"
+        description="How much of the training data this candidate holds back as its own test set. The comparison with the current version is not made on this split."
+      >
+        <TrainTestSplit
+          trainTestSplit={trainSplit}
+          onSplitChange={onTrainSplitChange}
         />
-      )}
+      </FinetuneSection>
     </fieldset>
   )
 }

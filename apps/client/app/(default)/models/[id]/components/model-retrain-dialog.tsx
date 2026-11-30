@@ -20,6 +20,7 @@ import type { CandidateInput } from '@/services/model-draft'
 import type { AIModel } from '@/types'
 import { CustomFinetuneForm } from './custom-finetune-form'
 import { AutoFinetunePlan } from './auto-finetune-plan'
+import { FinetuneSection } from './finetune-parts'
 import { RetrainMonitoringContext } from './retrain-monitoring-context'
 import { cn } from '@/lib/utils'
 import { splitPercentFrom } from '@/lib/retrain-finetune'
@@ -376,24 +377,31 @@ export function ModelRetrainDialog({
               />
 
               <Tabs defaultValue="auto" className="flex w-full flex-col">
-                <TabsList className="flex h-10 w-full flex-row items-center rounded-md bg-muted p-1">
-                  <TabsTrigger value="auto" className="flex-1">
-                    Auto Finetune
+                <TabsList className="flex h-10 w-full flex-row items-center rounded-lg bg-muted p-1">
+                  {/* Active tab in the primary blue (DESIGN_SYSTEM §7). The
+                      label carries its own colour: the generated trigger's
+                      dark text colour otherwise wins over an override. */}
+                  <TabsTrigger
+                    value="auto"
+                    className="group/tab flex-1 cursor-pointer gap-1.5 data-[state=active]:bg-primary data-[state=active]:shadow-sm"
+                  >
+                    <span className="flex items-center gap-1.5 group-data-[state=active]/tab:text-primary-foreground">
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                      Auto Finetune
+                    </span>
                   </TabsTrigger>
-                  <TabsTrigger value="custom" className="flex-1">
-                    Custom Finetune
+                  <TabsTrigger
+                    value="custom"
+                    className="group/tab flex-1 cursor-pointer gap-1.5 data-[state=active]:bg-primary data-[state=active]:shadow-sm"
+                  >
+                    <span className="flex items-center gap-1.5 group-data-[state=active]/tab:text-primary-foreground">
+                      <Wand2 className="h-3.5 w-3.5" aria-hidden />
+                      Custom Finetune
+                    </span>
                   </TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="auto" className="space-y-4 pt-4">
-                  <p className="text-sm text-muted-foreground">
-                    Searches the current production algorithm&apos;s own curated
-                    hyperparameter shortlist and keeps the best result by RMSE.
-                    No configuration needed. The first fit is always the current
-                    version&apos;s own settings on the new data, so the result
-                    can show what the data changed and what the settings
-                    changed.
-                  </p>
                   <AutoFinetunePlan
                     modelId={model.id}
                     algorithm={incumbent?.algorithm ?? null}
@@ -437,19 +445,30 @@ export function ModelRetrainDialog({
                     modelId={model.id}
                   />
                   {/* MODEL-SERVE-026-T06. On by default, cost stated. */}
-                  <label className="flex items-start gap-2 text-xs text-muted-foreground">
-                    <Checkbox
-                      checked={refitCurrentSettings}
-                      onCheckedChange={v => setRefitCurrentSettings(v === true)}
-                      disabled={disabled}
-                      className="mt-0.5"
-                    />
-                    <span>
-                      Also refit the current version&apos;s own settings on the
-                      new data — one more fit, so the result can show what the
-                      data changed and what your settings changed.
-                    </span>
-                  </label>
+                  <FinetuneSection title="Comparison">
+                    <div className="flex items-start gap-2">
+                      <Checkbox
+                        id="finetune-refit-current"
+                        checked={refitCurrentSettings}
+                        onCheckedChange={v =>
+                          setRefitCurrentSettings(v === true)
+                        }
+                        disabled={disabled}
+                        className="mt-0.5"
+                      />
+                      <label
+                        htmlFor="finetune-refit-current"
+                        className="cursor-pointer text-xs text-muted-foreground"
+                      >
+                        <span className="font-medium text-foreground">
+                          Also refit the current version&apos;s own settings on
+                          the new data
+                        </span>{' '}
+                        — one more fit, so the result can show what the data
+                        changed and what your settings changed.
+                      </label>
+                    </div>
+                  </FinetuneSection>
                   <Button
                     className="w-full gap-2"
                     onClick={() => {

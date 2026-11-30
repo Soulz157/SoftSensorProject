@@ -200,6 +200,18 @@
   }
 }
 
+/* An indeterminate progress bar: a segment sweeping across its track, for
+   work whose length is unknown (reading an uploaded model's inputs). Used
+   only under `motion-safe:`; reduced motion shows a still bar. */
+@keyframes indeterminate-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
 /* React Flow canvas: hide handles by default, show only in build mode */
 .react-flow__handle {
   opacity: 0;

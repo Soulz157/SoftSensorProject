@@ -21,6 +21,8 @@ import { useImportInspection } from '@/hooks/model/use-import-inspection'
 import { useTagResolution } from '@/hooks/dataset/use-tag-resolution'
 import { CalculatedInputs } from './calculated-inputs'
 import { CheckPeriodSection } from './check-period-section'
+import { ModelReadStatus } from './model-read-status'
+import { Skeleton } from '@/components/ui/skeleton'
 import { looksLikePiPoint } from '@/lib/import-formulas'
 import type { UseModelImportResult } from '@/hooks/model/use-model-import'
 import {
@@ -152,6 +154,17 @@ export function ImportSourcePanel({ imp, workspaceId = '' }: Props) {
             }}
           />
         </div>
+        {/* The isolated container reading which inputs the file expects:
+            animated while it runs, then what it found or why not. Keyed by
+            file, so a replaced file starts its own elapsed count. */}
+        {file && (
+          <ModelReadStatus
+            key={file.id}
+            inspecting={inspection.inspecting}
+            knowledge={knowledge}
+            error={inspectionError}
+          />
+        )}
         {/* The version requirement, stated before the upload: a file saved
             with another scikit-learn is refused at the check. */}
         <div
@@ -237,7 +250,6 @@ export function ImportSourcePanel({ imp, workspaceId = '' }: Props) {
           workspaceId={workspaceId}
           knowledge={knowledge}
           inspecting={inspection.inspecting}
-          inspectionError={inspectionError}
         />
       )}
 
@@ -262,13 +274,11 @@ function ReferenceCard({
   workspaceId,
   knowledge,
   inspecting,
-  inspectionError,
 }: {
   imp: UseModelImportResult
   workspaceId: string
   knowledge: InputKnowledge
   inspecting: boolean
-  inspectionError: string | null
 }) {
   const { setup, reference, busy, error, problem, datasetReady } = imp
   const jsonInput = useRef<HTMLInputElement>(null)
@@ -382,7 +392,11 @@ function ReferenceCard({
         />
       </div>
 
-      <ReferenceFormSection imp={imp} knowledge={knowledge} />
+      <ReferenceFormSection
+        imp={imp}
+        knowledge={knowledge}
+        inspecting={inspecting}
+      />
 
       <CheckPeriodSection imp={imp} />
 
@@ -456,17 +470,6 @@ function ReferenceCard({
         </dl>
       )}
 
-      {summary && inspecting && (
-        <p className="text-[11px] text-muted-foreground" role="status">
-          Reading which inputs the model file expects…
-        </p>
-      )}
-      {summary && inspectionError && (
-        <p className="text-[11px] text-muted-foreground">
-          The model file could not be read yet ({inspectionError}). The check in
-          Step 3 compares the inputs again.
-        </p>
-      )}
       {inputsProblem && (
         <p role="alert" className="text-[11px] text-destructive">
           {inputsProblem}
@@ -563,9 +566,12 @@ function stamp(d: Date): string {
 function ReferenceFormSection({
   imp,
   knowledge,
+  inspecting = false,
 }: {
   imp: UseModelImportResult
   knowledge: InputKnowledge
+  /** The model's input names are still being read. */
+  inspecting?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const fromModel = knowledge.kind === 'names' ? knowledge.names : null
@@ -633,6 +639,19 @@ function ReferenceFormSection({
                 ' Engineered features (lag, rolling, diff, minus) are computed by the platform from their base tags; pick the interval the model was trained on.'}
             </span>
           </p>
+        ) : inspecting ? (
+          <div
+            id="ref-form-inputs"
+            aria-busy="true"
+            className="space-y-1.5 rounded-md border border-input p-2"
+          >
+            <Skeleton className="h-3 w-4/5" />
+            <Skeleton className="h-3 w-3/5" />
+            <Skeleton className="h-3 w-2/3" />
+            <span className="block text-[11px] text-muted-foreground">
+              Reading the input names from the model…
+            </span>
+          </div>
         ) : (
           <>
             <Textarea

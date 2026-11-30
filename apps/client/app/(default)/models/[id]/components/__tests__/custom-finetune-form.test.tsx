@@ -177,4 +177,33 @@ describe('CustomFinetuneForm — variants sized to the model (MODEL-FLOW-024)', 
     ).toBeInTheDocument()
     expect(screen.getByLabelText(fieldLabel('n_estimators'))).toBeEnabled()
   })
+
+  it('shows the variants as a GridSearch-style table and fills the form from a row', async () => {
+    h.get.mockResolvedValue(grid(false))
+    const start = finetuneStartingHyperparams('xgboost', { n_estimators: 350 })
+    const { props } = renderForm({ hyperparameters: start })
+
+    const table = await screen.findByRole('table', {
+      name: 'XGBoost curated variants',
+    })
+    // One column per hyperparameter the variants change, labelled as the form.
+    for (const key of ['n_estimators', 'learning_rate', 'max_depth'])
+      expect(table).toHaveTextContent(fieldLabel(key))
+    // The table's current values come first, for comparison.
+    expect(table).toHaveTextContent('Current')
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Fill the table from variant 2' }),
+    )
+    expect(props.onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        n_estimators: 50,
+        learning_rate: 0.1,
+        max_depth: 2,
+      }),
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Filled from variant 2',
+    )
+  })
 })
