@@ -10,6 +10,7 @@ import {
 } from '@/lib/iso-tower'
 import { BINARY_STATUS_META, toBinaryStatus } from '@/lib/overview-status'
 import { type NodeStatus } from '@/store/status-colors'
+import { DATA_ISSUE_META } from '@/lib/data-source-health'
 import { LW, createTowerPainter } from './tower-painter'
 import { skinFor } from './tower-skin'
 
@@ -19,6 +20,8 @@ interface PlantSceneProps {
   squash: number
   equipmentCount: number
   status: NodeStatus
+  /** A data source problem: draws the plant purple, whatever `status` is. */
+  dataIssue?: boolean
   lod: boolean
 }
 
@@ -36,11 +39,14 @@ export const PlantScene = memo(function PlantScene({
   squash,
   equipmentCount,
   status,
+  dataIssue = false,
   lod,
 }: PlantSceneProps) {
-  const statusColor = BINARY_STATUS_META[toBinaryStatus(status)].color
-  const isOffline = status === 'offline'
-  const sk = skinFor(status)
+  const statusColor = dataIssue
+    ? DATA_ISSUE_META.color
+    : BINARY_STATUS_META[toBinaryStatus(status)].color
+  const isOffline = status === 'offline' && !dataIssue
+  const sk = skinFor(status, dataIssue)
   const hs = towerHeightScale(equipmentCount)
   const iso = makeProjection(cx, cy, squash)
   const { X, Y, P, UX, SQ } = iso
@@ -56,7 +62,14 @@ export const PlantScene = memo(function PlantScene({
     vessel,
     sphereTank,
     box,
-  } = createTowerPainter({ iso, sk, lod, status, statusColor })
+  } = createTowerPainter({
+    iso,
+    sk,
+    lod,
+    status,
+    statusColor,
+    dataIssue,
+  })
   const out: ReactNode[] = []
 
   /* ══ layout ══ */

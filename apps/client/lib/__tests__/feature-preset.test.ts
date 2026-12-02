@@ -5,6 +5,7 @@ import {
   isLabTag,
   planPresetApplication,
   planSdtaApplication,
+  presetTagUnits,
   requiredDatasetTags,
   toFeatureConfigs,
   type PresetDocument,
@@ -606,5 +607,45 @@ describe('planSdtaApplication', () => {
         reason: 'Tag not in the selected dataset',
       },
     ])
+  })
+})
+
+describe('presetTagUnits', () => {
+  it("keeps each matched tag's PI unit, skipping tags PI gives no unit", () => {
+    const comparison = compareTags(doc(), lookup(HEALTHY))
+    const resolved = new Map<string, TagResolution>([
+      ['QQ001A2.PV', resolution('src-1', { unit: ' t/h ' })],
+      ['GG001.PV', resolution('src-1', { unit: 'degC' })],
+      ['GG003.PV', resolution('src-1', { unit: '' })],
+    ])
+
+    expect(presetTagUnits(comparison, resolved)).toEqual({
+      'QQ001A2.PV': 't/h',
+      'GG001.PV': 'degC',
+    })
+  })
+
+  it('keys a remapped tag by the tag it was mapped onto', () => {
+    const rows = [row('QQ001A2-NEW.PV'), row('GG001.PV'), row('GG003.PV')]
+    const comparison = compareTags(doc(), lookup(rows), {
+      'QQ001A2.PV': 'QQ001A2-NEW.PV',
+    })
+    const resolved = new Map<string, TagResolution>([
+      ['QQ001A2-NEW.PV', resolution('src-1', { unit: 'kg/h' })],
+    ])
+
+    expect(presetTagUnits(comparison, resolved)).toEqual({
+      'QQ001A2-NEW.PV': 'kg/h',
+    })
+  })
+
+  it('ignores a tag that is not matched', () => {
+    const rows = [row('GG001.PV'), row('GG003.PV')]
+    const comparison = compareTags(doc(), lookup(rows))
+    const resolved = new Map<string, TagResolution>([
+      ['QQ001A2.PV', resolution('src-1', { unit: 't/h' })],
+    ])
+
+    expect(presetTagUnits(comparison, resolved)).toEqual({})
   })
 })

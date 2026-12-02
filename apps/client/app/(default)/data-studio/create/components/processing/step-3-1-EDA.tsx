@@ -9,8 +9,6 @@ import { describeAnalysisReadiness } from '@/lib/dataset-readiness'
 import { PERIOD_TO_RANGE } from '@/store/model-pipeline'
 import {
   dwBronzeWarmStateAtom,
-  dwDraftArtifactIdAtom,
-  dwEditingDatasetAtom,
   dwFeaturePresetAtom,
   dwFeaturePreviewSampleAtom,
   dwFeaturePreviewSampleStateAtom,
@@ -18,6 +16,7 @@ import {
   dwPresetRangeAtom,
   dwPresetRangeStaleAtom,
   dwRawDatasetAtom,
+  dwTagUnitsAtom,
   dwTimeRangeAtom,
   lockedPresetRangeCandidates,
 } from '@/store/dataset-studio'
@@ -30,6 +29,7 @@ import { DataAnalysisCard } from './data-analysis-card'
 import { DataAnalysisCardSkeleton } from './data-analysis-card-skeleton'
 import { ProcessingActionFooter } from './processing-action-footer'
 import { PresetApplyManager, type AppliedPreset } from '../preset-apply-modal'
+import { presetTagUnits } from '@/lib/feature-preset'
 import { UseDatasetPipelineNavResult } from '@/hooks/dataset/use-dataset-pipeline-nav'
 import { Loader2 } from 'lucide-react'
 
@@ -111,6 +111,7 @@ export function Step31EDA({ nav }: Props) {
   const setFeaturePreset = useSetAtom(dwFeaturePresetAtom)
   const setPresetRange = useSetAtom(dwPresetRangeAtom)
   const setPresetRangeStale = useSetAtom(dwPresetRangeStaleAtom)
+  const setTagUnits = useSetAtom(dwTagUnitsAtom)
   const stageSdta = useStageSdtaPreset()
   const lockedTags = useMemo(
     () => new Set(nav.selectedTags),
@@ -138,7 +139,7 @@ export function Step31EDA({ nav }: Props) {
 
   const handleApplyPresetLocked = useCallback(
     (applied: AppliedPreset) => {
-      const { document, summary } = applied
+      const { document, summary, comparison, resolved } = applied
       // Informational only — never a schema write. Unlike Step 1's callback,
       // this deliberately does NOT touch tag selection, target Y, or Step
       // 4's feature configs: all three are locked surfaces in edit mode, and
@@ -156,6 +157,21 @@ export function Step31EDA({ nav }: Props) {
         ...candidates,
       ])
       setPresetRangeStale(document.schema_version < 2)
+
+      // Edit hydration does not restore units and Step 1's table (their
+      // usual source) is not mounted here, so the range-cutoff unit gate
+      // would refuse every proposal. Fill only the gaps, for this dataset's
+      // own tags, from the PI resolution the modal already ran.
+      const piUnits = presetTagUnits(comparison, resolved)
+      setTagUnits(prev => {
+        let next = prev
+        for (const [tag, unit] of Object.entries(piUnits)) {
+          if (!lockedTags.has(tag) || prev[tag]) continue
+          if (next === prev) next = { ...prev }
+          next[tag] = unit
+        }
+        return next
+      })
 
       if (skippedCount > 0) {
         toast.warning(
@@ -175,7 +191,13 @@ export function Step31EDA({ nav }: Props) {
         )
       }
     },
-    [lockedTags, setFeaturePreset, setPresetRange, setPresetRangeStale],
+    [
+      lockedTags,
+      setFeaturePreset,
+      setPresetRange,
+      setPresetRangeStale,
+      setTagUnits,
+    ],
   )
 
   return (

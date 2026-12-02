@@ -1,4 +1,5 @@
 import type { HealthReason, HealthStatus } from './model-health';
+import type { ResidualSdStatus, ResidualSdVerdict } from './residual-sd-health';
 import {
   outOfRangeStatusFor,
   type RangeDriftReport,
@@ -29,6 +30,14 @@ export interface DigestMetrics {
   sdRatio: number | null;
   warnSd: number | null;
   criticalSd: number | null;
+  /** The residual verdict itself (`classifyResidualPoints`), so a band shown
+   *  anywhere follows the status, never a re-grade of the worst point. Absent
+   *  on rows written before the share-of-points rule. */
+  sdStatus?: ResidualSdStatus | null;
+  /** Points judged, and how many fell beyond each band. */
+  sdPoints?: number | null;
+  sdOverWarn?: number | null;
+  sdOverCritical?: number | null;
   /** The deploy-aware five-word status (`monitoringStatusFromHealth`) as of
    *  the last evaluation — the SAME word the bell and the "Changed" line
    *  use. Without it a stopped model reads ALERT in the table and "offline"
@@ -62,6 +71,11 @@ export interface DigestRow {
   sdBand: DigestBand | null;
   warnSd: number | null;
   criticalSd: number | null;
+  /** Points judged and how many were beyond the critical band; null on rows
+   *  stored before the share-of-points rule. */
+  sdPoints?: number | null;
+  sdOverCritical?: number | null;
+  sdOverWarn?: number | null;
   /** When this model entered its current status, and how long ago that was
    *  at digest time. Null when unknown. */
   since: string | null;
@@ -125,15 +139,25 @@ export function buildMetrics(input: {
   driftSummary: DriftSummary | null;
   sdRatio: number | null;
   thresholds: { warnSd: number; criticalSd: number } | null;
+  /** The residual verdict; optional so a caller without one still builds. */
+  residual?: Pick<
+    ResidualSdVerdict,
+    'status' | 'n' | 'overWarn' | 'overCritical'
+  > | null;
   statusWord: string | null;
   statusSince: string | null;
 }): DigestMetrics {
+  const r = input.residual ?? null;
   return {
     worstColumn: input.driftSummary?.worstColumn ?? null,
     maxOutOfRangePct: input.driftSummary?.maxOutOfRangePct ?? null,
     sdRatio: input.sdRatio,
     warnSd: input.thresholds?.warnSd ?? null,
     criticalSd: input.thresholds?.criticalSd ?? null,
+    sdStatus: r?.status ?? null,
+    sdPoints: r ? r.n : null,
+    sdOverWarn: r ? r.overWarn : null,
+    sdOverCritical: r ? r.overCritical : null,
     statusWord: input.statusWord,
     statusSince: input.statusSince,
   };
@@ -141,6 +165,16 @@ export function buildMetrics(input: {
 
 function numOrNull(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+const RESIDUAL_STATUSES: readonly ResidualSdStatus[] = [
+  'UNKNOWN',
+  'OK',
+  'WARN',
+  'ALERT',
+];
+function residualStatusOrNull(v: unknown): ResidualSdStatus | null {
+  return RESIDUAL_STATUSES.find((s) => s === v) ?? null;
 }
 
 function strOrNull(v: unknown): string | null {
@@ -159,6 +193,10 @@ export function parseMetrics(raw: unknown): DigestMetrics | null {
     sdRatio: numOrNull(o.sdRatio),
     warnSd: numOrNull(o.warnSd),
     criticalSd: numOrNull(o.criticalSd),
+    sdStatus: residualStatusOrNull(o.sdStatus),
+    sdPoints: numOrNull(o.sdPoints),
+    sdOverWarn: numOrNull(o.sdOverWarn),
+    sdOverCritical: numOrNull(o.sdOverCritical),
     statusWord: strOrNull(o.statusWord),
     statusSince: strOrNull(o.statusSince),
   };
@@ -217,7 +255,15 @@ export function sdBandFor(
   ratio: number | null,
   warnSd: number | null,
   criticalSd: number | null,
+  /** The stored verdict. When present it IS the band: the status is graded
+   *  by the share of points beyond each band, which the worst point alone
+   *  cannot reproduce. Only rows stored before that rule fall back to it. */
+  status?: ResidualSdStatus | null,
 ): DigestBand | null {
+  if (status === 'ALERT') return 'crit';
+  if (status === 'WARN') return 'warn';
+  if (status === 'OK') return 'ok';
+  if (status === 'UNKNOWN') return null;
   if (ratio === null || warnSd === null || criticalSd === null) return null;
   if (ratio > criticalSd) return 'crit';
   if (ratio > warnSd) return 'warn';
@@ -247,7 +293,7 @@ export function shortReason(reason: string | null): string {
 
 /** The persisted deploy-aware word wins; the raw health status is only the
  *  fallback for a row that has none. 'normal' is never a problem row. */
-function statusWord(
+export function statusWord(
   status: string,
   persisted: string | null,
 ): DigestStatusWord | null {
@@ -307,9 +353,13 @@ export function buildDigestRows(
         m?.sdRatio ?? null,
         m?.warnSd ?? null,
         m?.criticalSd ?? null,
+        m?.sdStatus ?? null,
       ),
       warnSd: m?.warnSd ?? null,
       criticalSd: m?.criticalSd ?? null,
+      sdPoints: m?.sdPoints ?? null,
+      sdOverCritical: m?.sdOverCritical ?? null,
+      sdOverWarn: m?.sdOverWarn ?? null,
       since: m?.statusSince ?? null,
       openMinutes: minutesSince(m?.statusSince ?? null, now),
     });

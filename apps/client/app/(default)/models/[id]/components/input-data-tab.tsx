@@ -14,6 +14,8 @@ import { readModelConfig, configTargets } from '@/lib/model-config'
 import { buildInputFeatureRows } from '@/lib/model-input-features'
 import type { TimeRange } from '@/lib/mock-readings'
 import { Card } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { DataSourceImpactDialog } from '@/components/data-source/data-source-impact-dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TimeRangeToggle } from './monitoring/time-range-toggle'
 import { TargetSummary } from './input-data/target-summary'
@@ -21,6 +23,9 @@ import { InputFeatureTable } from './input-data/input-feature-table'
 
 interface Props {
   model: AIModel
+  /** MODEL-IMPORT-020. The live version was uploaded: calculated inputs
+   *  are shown by their equation, not the model's description name. */
+  uploaded?: boolean
   /**
    * MODEL-SERVE-001-T30. Frozen tag names from the page's OWN health read
    * (`useInferenceStatus`), passed down rather than re-fetched here: the
@@ -63,7 +68,12 @@ interface Props {
  * `buildInputFeatureRows` — a left join, so a column with no traffic still
  * renders (status UNKNOWN, value/seen em-dash) instead of disappearing.
  */
-export function InputDataTab({ model, frozenColumns, frozenSince }: Props) {
+export function InputDataTab({
+  model,
+  frozenColumns,
+  frozenSince,
+  uploaded = false,
+}: Props) {
   const [range, setRange] = useState<TimeRange>('24h')
   const { points, pointsLoading, pointsTruncated, inputDrift } =
     usePredictionMonitoring(model, range)
@@ -76,6 +86,7 @@ export function InputDataTab({ model, frozenColumns, frozenSince }: Props) {
   // reaches PI, so it is allowed to fail on its own without blanking the
   // feature list.
   const { status: piStatus } = useModelInputStatus(model.id)
+  const [impactOpen, setImpactOpen] = useState(false)
 
   // MODEL-SERVE-009-T04. The scheduled fetch's OWN per-tag record. A THIRD
   // read beside the schema and the PI snapshot, and separate from both on
@@ -187,6 +198,30 @@ export function InputDataTab({ model, frozenColumns, frozenSince }: Props) {
         </p>
       )}
 
+      {piStatus?.sourceId && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setImpactOpen(true)}
+          >
+            <Database className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+            View source tags &amp; models
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            Which other models read the same tags
+          </span>
+          {impactOpen && (
+            <DataSourceImpactDialog
+              sourceId={piStatus.sourceId}
+              onOpenChange={open => {
+                if (!open) setImpactOpen(false)
+              }}
+            />
+          )}
+        </div>
+      )}
+
       <Card className="overflow-hidden border-border bg-card">
         {schemaLoading || (!schema && !schemaError) ? (
           // The second half of that condition covers the brief window
@@ -223,6 +258,7 @@ export function InputDataTab({ model, frozenColumns, frozenSince }: Props) {
           <InputFeatureTable
             rows={rows}
             driftThresholds={inputDrift?.basis.thresholds}
+            equationAsName={uploaded}
           />
         )}
       </Card>

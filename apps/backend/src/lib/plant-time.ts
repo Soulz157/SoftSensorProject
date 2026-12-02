@@ -17,6 +17,15 @@
 const PLANT_UTC_OFFSET = '+07:00';
 const HAS_ZONE = /([zZ]|[+-]\d{2}:?\d{2})$/;
 
+const PLANT_UTC_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+/** The plant's local calendar date ("2026-11-11") and hour (0-23) at `at` —
+ *  same fixed +07:00 as above (no DST). */
+export function plantDate(at: Date): { date: string; hour: number } {
+  const local = new Date(at.getTime() + PLANT_UTC_OFFSET_MS);
+  return { date: local.toISOString().slice(0, 10), hour: local.getUTCHours() };
+}
+
 /** The instant `value` names, or null when it does not parse. */
 export function wallClockToUtc(value: string): Date | null {
   const trimmed = value.trim();

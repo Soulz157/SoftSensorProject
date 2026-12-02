@@ -20,6 +20,19 @@ export const NOTIFICATION_SEVERITY_LABEL: Record<NotificationSeverity, string> =
     INFO: 'Info',
   }
 
+/** The bell row's status dot — §5's node-status dots. Green only when the
+ *  event is itself a claim of health (back to normal); any other INFO event
+ *  stays neutral, per the rule above. */
+export function notificationDotClass(item: {
+  severity: NotificationSeverity
+  toStatus: string | null
+}): string {
+  if (item.toStatus === 'normal') return 'bg-emerald-500'
+  if (item.severity === 'CRITICAL') return 'bg-red-500'
+  if (item.severity === 'WARNING') return 'bg-amber-500'
+  return 'bg-zinc-500'
+}
+
 export const NOTIFICATION_DELIVERY_STATUS_CLASS: Record<
   NotificationDeliveryStatus,
   string

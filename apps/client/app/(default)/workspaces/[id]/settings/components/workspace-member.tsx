@@ -32,6 +32,8 @@ import {
 import { cn } from '@/lib/utils'
 import { workspaceService } from '@/services/workspace'
 import { useWorkspaceMembers } from '@/hooks/workspace/use-workspace-members'
+import { LeaveWorkspaceButton } from '@/components/workspace/leave-workspace-button'
+import { leaveBlockedReason } from '@/lib/workspace-leave'
 import { useWorkspace } from '@/hooks/workspace/use-workspace-by'
 import { formatLimit, limitReachedNote } from '@/lib/workspace-limits'
 import {
@@ -289,43 +291,58 @@ export function WorkspaceMembers({ workspaceId }: WorkspaceMembersProps) {
                     </TableCell>
 
                     <TableCell>
-                      {canManageMemberRow(access, member, currentUserId) && (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-7 w-7"
-                              disabled={isMutating}
-                              aria-label={`Actions for ${fullName}`}
-                            >
-                              {isMutating ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <MoreHorizontal className="h-3.5 w-3.5" />
-                              )}
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-full">
-                            <DropdownMenuItem
-                              onClick={() => setAccessMember(member)}
-                            >
-                              Manage access…
-                            </DropdownMenuItem>
-                            {access.full && (
-                              <>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                  className="text-destructive focus:text-destructive"
-                                  onClick={() => handleRemove(member)}
-                                >
-                                  Remove
-                                </DropdownMenuItem>
-                              </>
+                      <div className="flex items-center justify-end gap-1">
+                        {isSelf && workspace && (
+                          <LeaveWorkspaceButton
+                            workspaceId={workspaceId}
+                            workspaceName={workspace.name}
+                            memberId={member.id}
+                            blockedReason={leaveBlockedReason(
+                              members,
+                              member,
+                              null,
                             )}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      )}
+                            variant="item"
+                          />
+                        )}
+                        {canManageMemberRow(access, member, currentUserId) && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                disabled={isMutating}
+                                aria-label={`Actions for ${fullName}`}
+                              >
+                                {isMutating ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <MoreHorizontal className="h-3.5 w-3.5" />
+                                )}
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-full">
+                              <DropdownMenuItem
+                                onClick={() => setAccessMember(member)}
+                              >
+                                Manage access…
+                              </DropdownMenuItem>
+                              {access.full && (
+                                <>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                    className="text-destructive focus:text-destructive"
+                                    onClick={() => handleRemove(member)}
+                                  >
+                                    Remove
+                                  </DropdownMenuItem>
+                                </>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 )

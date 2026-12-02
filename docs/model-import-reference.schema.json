@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "softsensor/model-import-reference/v1",
+  "title": "Uploaded model reference file (MODEL-IMPORT-007)",
+  "description": "Comes with a .joblib/.pkl model uploaded in Create Model, in place of fetching data. Names the model's input and lab tags, carries the readings the model was evaluated on, and the metrics its trainer reported. Mirrored by apps/backend/src/api/v1/model-import/authorized/dto/model-import.authorized.dto.ts (ReferenceFileSchema), apps/backend/src/lib/model-import-reference.ts and apps/client/lib/model-import-reference.ts; change them together.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "target",
+    "inputs"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "target": {
+      "description": "The PI lab tag the model predicts. Must exist on the picked data source with exactly this name, letter case included.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "inputs": {
+      "description": "The PI tags the model takes as input. Each once, not the target, not \"timestamp\". If the model recorded feature_names_in_, they must be the same set (order does not matter: the model's own order is used). If it was fitted on a plain array, list them in the order it was fitted on.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2000,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    },
+    "metrics": {
+      "description": "Optional (MODEL-IMPORT-012). When given, r2, rmse and mae are required and any other numeric metric is kept. What the trainer measured. r2, rmse and mae are required; any other numeric metric is kept. Shown beside the metrics the platform measures on \"rows\"; the measured ones are what the model is saved and monitored with.",
+      "type": "object",
+      "required": [
+        "r2",
+        "rmse",
+        "mae"
+      ],
+      "properties": {
+        "r2": {
+          "type": "number"
+        },
+        "rmse": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mae": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "rows": {
+      "description": "Either this or evaluationPeriod. Reference readings, one object per time, ideally the test set the metrics were computed on. Every row has a unique \"timestamp\" plus a key for every input and the target. They are scored by the platform and become the drift and residual baseline once the model is deployed. At least 30 rows need a number for the target. The whole file must stay under 45 MB.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200000,
+      "items": {
+        "type": "object",
+        "required": [
+          "timestamp"
+        ],
+        "properties": {
+          "timestamp": {
+            "description": "ISO 8601. With an offset (\"+07:00\" or \"Z\") it is converted to plant (Asia/Bangkok) time; without one it is read as plant time.",
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": {
+          "description": "A reading, or null when it is missing. A row whose target is null is kept for drift but not scored.",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "trainedWith": {
+      "description": "Optional, for the reader: library versions the model was saved with, e.g. {\"scikit-learn\": \"1.9.0\"}. The platform still checks the file itself.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "evaluationPeriod": {
+      "description": "MODEL-IMPORT-011. Either this or rows. The period the model was evaluated on: the platform reads inputs + target from the picked PI source over it and uses those readings exactly as it would rows (scored, then the drift and residual baseline). At most 366 days, ending in the past; it must contain at least 30 lab readings. MODEL-IMPORT-023: may be left out of the file; the upload page then asks for the check period (and the interval, if missing). It is used to test the model only.",
+      "type": "object",
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "interval": {
+      "description": "PI summary step for evaluationPeriod, e.g. \"1m\", \"5m\", \"1h\". Default: the source's 1 minute.",
+      "type": "string",
+      "pattern": "^\\d+[smhd]$"
+    },
+    "features": {
+      "description": "MODEL-IMPORT-014. Optional recipe for a model whose inputs are engineered features. The platform reads the raw PI tags behind them over evaluationPeriod and computes each step with its own recipe engine (the same code as platform-trained models, at check time and live). Each step produces one column named the platform way: lag -> <tag>__lag<k>, rolling -> <tag>__roll<window>_<agg>, delta -> <tag>__delta, log -> <tag>__log, arith -> <a>__<op>__<b>, ratio -> <a>__over__<b>. 'inputs' then list those names (and any raw tags the model takes directly). k and window are in rows of 'interval'. A window with any missing reading, or the first k/window rows, is not scored. Needs evaluationPeriod. Each step may set 'output' to the model's own column name (MODEL-IMPORT-015). Without 'features', inputs named like '<tag>_lag6h', '<tag>_rmean24h', '<tag>_rstd24h', '<tag>_rmin/_rmax<N>h', '<tag>_diff', '<a>_minus_<b>' get the recipe read off their names (hours -> rows of 'interval', which is then required). MODEL-IMPORT-017. kind 'formula' gives a calculated input ('Tag Cal'): 'expr' is arithmetic over PI tags (+ - * / and parentheses, numbers allowed; no functions or powers), 'tags' lists every tag it reads (matched longest-first, so a name holding '/' or '.' stays whole), and 'output' (required) is the model's column, e.g. {\"kind\": \"formula\", \"output\": \"Total feed to headers (FI001+FI003)\", \"expr\": \"FI001.PV + FI003.PV\", \"tags\": [\"FI001.PV\", \"FI003.PV\"]}. Per-row only: a windowed input (a rolling mean, a deviation from a mean) is not a formula. A sparse lab tag in a formula takes the value PI holds between samples (time-weighted fetch).",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "lag",
+              "rolling",
+              "delta",
+              "arith",
+              "ratio",
+              "log",
+              "formula"
+            ]
+          },
+          "tag": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "description": "Two for arith/ratio; for formula, every tag 'expr' reads."
+          },
+          "k": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "window": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "agg": {
+            "enum": [
+              "mean",
+              "min",
+              "max",
+              "std"
+            ]
+          },
+          "op": {
+            "enum": [
+              "add",
+              "sub",
+              "mul",
+              "div"
+            ]
+          },
+          "output": {
+            "type": "string",
+            "description": "The produced column's name, e.g. the model's own 'FIC307.PV_lag24h'."
+          },
+          "expr": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "MODEL-IMPORT-017. formula only: arithmetic over 'tags'."
+          }
+        }
+      }
+    },
+    "ranges": {
+      "description": "MODEL-IMPORT-016. Optional operating range per input or base tag, in raw engineering units, e.g. {\"FIC307.PV\": {\"min\": 0, \"max\": 120}}. Live values below min or above max count as input drift (WARN / CRITICAL by share, as for platform-trained models). Without it the range is the one seen in the reference period, usually narrower than the training range. Not the target. MODEL-IMPORT-023: drift is graded by the range ends only, so a tag with a stated range takes its drift baseline from the file, not from the readings of the check period.",
+      "type": "object",
+      "maxProperties": 2000,
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "min",
+          "max"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  },
+  "additionalProperties": true,
+  "oneOf": [
+    {
+      "required": [
+        "rows"
+      ],
+      "not": {
+        "required": [
+          "evaluationPeriod"
+        ]
+      }
+    },
+    {
+      "required": [
+        "evaluationPeriod"
+      ],
+      "not": {
+        "required": [
+          "rows"
+        ]
+      }
+    }
+  ]
+}

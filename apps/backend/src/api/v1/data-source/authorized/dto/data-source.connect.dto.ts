@@ -47,6 +47,9 @@ export const FetchParamsSchema = z.object({
   columns: z.array(z.string()).optional(),
   timeColumn: z.string().optional(),
   limit: z.number().int().min(1).max(50000).optional(),
+  // CSV only: the most rows one read may return. Separate from `limit` (SQL's
+  // 50,000 cap) because a CSV file is read whole-range, not by query.
+  maxRows: z.number().int().min(1).max(2_000_000).optional(),
   // REST
   jsonPath: z.string().optional(),
 });

@@ -329,10 +329,14 @@ export class LivePredictDriverService
           reason: `This model scores from ${sequenceLength} consecutive rows; the source returned ${history?.length ?? 0}.`,
         };
       }
+      // MODEL-IMPORT-004. `algorithm` decides WHICH serving instance scores
+      // this: an uploaded model only ever goes to the isolated one.
+      const algorithm = descriptorResult.data.algorithm;
       const result = await predictRows(
         history
           ? {
               modelId,
+              algorithm,
               rows: history.map((r) => {
                 const values: Record<string, number> = {};
                 for (const column of featureColumns) {
@@ -343,7 +347,7 @@ export class LivePredictDriverService
               timestamps: history.map((r) => r.timestamp),
               interval: fetchConfig.intervalTime,
             }
-          : { modelId, rows: [row] },
+          : { modelId, algorithm, rows: [row] },
       );
       // Logged rather than discarded: a tag-mapping drift surfaces here
       // FIRST, as columns quietly going unused while predictions keep

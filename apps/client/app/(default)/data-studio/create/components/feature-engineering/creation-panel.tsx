@@ -21,7 +21,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { chartColorVar, resolveTagMeta } from '@/lib/mock-readings'
+import { useTagColor } from '@/hooks/use-tag-color'
 import {
   featureColumnName,
   type FeatureConfig,
@@ -69,7 +69,6 @@ interface ChainLink {
   col: string
 }
 
-const colColor = (col: string) => chartColorVar(resolveTagMeta(col).chartIndex)
 
 /** Column key must be recharts-safe (no dots/spaces) since it becomes a tag. */
 function sanitizeName(name: string): string {
@@ -88,6 +87,7 @@ export function CreationPanel({
   onRemove,
   onUpdate,
 }: Props) {
+  const { colorOf } = useTagColor()
   const [mode, setMode] = useState<Mode>('formula')
   const [formula, setFormula] = useState('')
   const [head, setHead] = useState('')
@@ -325,8 +325,8 @@ export function CreationPanel({
                       key={i}
                       className="rounded px-1.5 py-0.5 font-medium"
                       style={{
-                        backgroundColor: `color-mix(in oklab, ${colColor(seg.text)} 18%, transparent)`,
-                        color: colColor(seg.text),
+                        backgroundColor: `color-mix(in oklab, ${colorOf(seg.text)} 18%, transparent)`,
+                        color: colorOf(seg.text),
                       }}
                     >
                       {seg.text}
@@ -356,7 +356,7 @@ export function CreationPanel({
                     type="button"
                     onClick={() => insertColumn(col)}
                     className="rounded-full border border-border px-2 py-0.5 font-mono text-[11px] transition-colors hover:bg-muted"
-                    style={{ color: colColor(col) }}
+                    style={{ color: colorOf(col) }}
                   >
                     {col}
                   </button>

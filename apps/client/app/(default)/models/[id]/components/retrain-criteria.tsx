@@ -2,27 +2,25 @@
 
 import { Checkbox } from '@/components/ui/checkbox'
 import { useLabEventCount } from '@/hooks/model/use-lab-event-count'
-import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import {
   evaluateRetrainCriterion,
   offerablePairs,
-  retrainBuilderOperands,
   retrainCriterionFor,
   retrainCriterionKey,
   retrainCriterionLabel,
   retrainOperandLabel,
   retrainPartnersOf,
+  retrainThresholdOperands,
+  retrainThresholdRefusal,
+  type ComparisonOperator,
   type RetrainCriterion,
   type RetrainOperand,
 } from '@/lib/acceptance-criteria'
+import {
+  CriteriaBuilder,
+  type BuilderRight,
+} from '@/app/(default)/models/create/components/pipeline/training-config/criteria-builder'
 import type { LabEventSource } from '@/lib/retrain-lab-events'
 import { CRITERION_VERDICT_CLASS } from '@/lib/retrain-verdict-style'
 import { cn } from '@/lib/utils'
@@ -46,29 +44,28 @@ const operandValue = (op: RetrainOperand) => `${op.metric}|${op.subject}`
 
 /**
  * MODEL-SERVE-026-T07. The dialog's criteria block: chosen BEFORE the
- * retrain, none ticked by default, no number to type. Two presets, plus a
- * builder — [left] [< or >] [right] — whose lists come from the engine's
- * rules (only pairs that can go either way, same units, same window), so an
- * unanswerable comparison cannot be built. A criterion is a verdict the tab
- * states; it never blocks the retrain or a promote.
+ * retrain, none ticked by default. Two presets, plus the shared
+ * `CriteriaBuilder` — [figure] [< or >] [figure or number]. Figure pairs
+ * come from the engine's rules (same units, same window, able to go either
+ * way); a typed number is refused only where it would decide nothing
+ * (`retrainThresholdRefusal`). A criterion is a verdict the tab states; it
+ * never blocks the retrain or a promote.
  */
 export function RetrainCriteriaPicker({
   value,
   onChange,
   disabled,
+  disabledReason,
 }: {
   value: RetrainCriterion[]
   onChange: (next: RetrainCriterion[]) => void
   disabled?: boolean
+  /** Shown instead of the help text when the block cannot be used. */
+  disabledReason?: string | null
 }) {
-  const lefts = retrainBuilderOperands()
-  const [leftKey, setLeftKey] = useState(operandValue(lefts[0]!))
-  const left = lefts.find(o => operandValue(o) === leftKey) ?? lefts[0]!
-  const partners = retrainPartnersOf(left)
-  const [rightKey, setRightKey] = useState<string | null>(null)
-  const right =
-    partners.find(o => operandValue(o) === rightKey) ?? partners[0] ?? null
-  const [operator, setOperator] = useState<'lt' | 'gt'>('lt')
+  const operands = retrainThresholdOperands()
+  const byKey = (key: string) =>
+    operands.find(o => operandValue(o) === key) ?? null
 
   const has = (c: RetrainCriterion) =>
     value.some(v => retrainCriterionKey(v) === retrainCriterionKey(c))
@@ -78,9 +75,21 @@ export function RetrainCriteriaPicker({
         ? [...value, c]
         : value.filter(v => retrainCriterionKey(v) !== retrainCriterionKey(c)),
     )
-  const built: RetrainCriterion | null = right
-    ? { kind: 'retrain-comparison', left, operator, right }
-    : null
+  const build = (
+    leftKey: string,
+    operator: ComparisonOperator,
+    right: BuilderRight,
+  ): RetrainCriterion | null => {
+    const left = byKey(leftKey)
+    if (!left) return null
+    if (right.kind === 'number') {
+      return { kind: 'retrain-threshold', left, operator, value: right.value }
+    }
+    const other = byKey(right.key)
+    return other
+      ? { kind: 'retrain-comparison', left, operator, right: other }
+      : null
+  }
   const presets = presetCriteria()
   const custom = value.filter(
     v => !presets.some(p => retrainCriterionKey(p) === retrainCriterionKey(v)),
@@ -108,66 +117,35 @@ export function RetrainCriteriaPicker({
       })}
 
       <p className="pt-1 text-xs font-medium text-foreground">Add your own</p>
-      <div className="grid grid-cols-[1fr_auto_1fr_auto] items-center gap-1.5">
-        <Select
-          value={operandValue(left)}
-          onValueChange={v => {
-            setLeftKey(v)
-            setRightKey(null)
-          }}
-          disabled={disabled}
-        >
-          <SelectTrigger className="h-8 text-xs" aria-label="Left side">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {lefts.map(o => (
-              <SelectItem key={operandValue(o)} value={operandValue(o)}>
-                {retrainOperandLabel(o)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={operator}
-          onValueChange={v => setOperator(v === 'gt' ? 'gt' : 'lt')}
-          disabled={disabled}
-        >
-          <SelectTrigger className="h-8 w-14 text-xs" aria-label="Comparison">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="lt">&lt;</SelectItem>
-            <SelectItem value="gt">&gt;</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select
-          value={right ? operandValue(right) : ''}
-          onValueChange={setRightKey}
-          disabled={disabled || partners.length === 0}
-        >
-          <SelectTrigger className="h-8 text-xs" aria-label="Right side">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {partners.map(o => (
-              <SelectItem key={operandValue(o)} value={operandValue(o)}>
-                {retrainOperandLabel(o)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-8 text-xs"
-          disabled={disabled || !built || has(built)}
-          onClick={() => built && toggle(built, true)}
-        >
-          Add
-        </Button>
-      </div>
+      <CriteriaBuilder
+        idPrefix="retrain-criteria"
+        leftOptions={operands.map(o => ({
+          key: operandValue(o),
+          label: retrainOperandLabel(o),
+        }))}
+        partnersOf={key => {
+          const left = byKey(key)
+          return left
+            ? retrainPartnersOf(left).map(o => ({
+                key: operandValue(o),
+                label: retrainOperandLabel(o),
+              }))
+            : []
+        }}
+        numberRefusal={(key, n) => {
+          const left = byKey(key)
+          return left ? retrainThresholdRefusal(left, n) : 'Pick a figure.'
+        }}
+        isDuplicate={(key, operator, right) => {
+          const c = build(key, operator, right)
+          return c !== null && has(c)
+        }}
+        onAdd={(key, operator, right) => {
+          const c = build(key, operator, right)
+          if (c && !has(c)) toggle(c, true)
+        }}
+        disabled={disabled}
+      />
       {custom.map(c => (
         <div
           key={retrainCriterionKey(c)}
@@ -187,13 +165,8 @@ export function RetrainCriteriaPicker({
         </div>
       ))}
       <p className="text-xs text-muted-foreground">
-        Judged at lab events on the validation window both versions are scored
-        on. &ldquo;SD of lab values&rdquo; is the spread of the measured target
-        there — RMSE below it means the model beats always guessing the average.
-        Comparisons that could only ever come out one way (a version&apos;s RMSE
-        against its own MAE or error SD) are not offered. The result states pass
-        or fail with both numbers; it never stops the retrain or Apply to
-        Production.
+        {disabledReason ??
+          'Judged at lab events on the validation window both versions are scored on. “SD of lab values” is the spread of the measured target there — RMSE below it means the model beats always guessing the average. A number is read in the figure’s own scale, with no unit. Comparisons that could only ever come out one way (a version’s RMSE against its own MAE or error SD, an error below 0, R² above 1) cannot be added. The result states pass or fail with both numbers; it never stops the retrain or Apply to Production.'}
       </p>
     </div>
   )

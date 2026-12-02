@@ -1,4 +1,5 @@
 import { atom } from 'jotai'
+import { assignTagColors } from '@/lib/tag-colors'
 import type { SavedDataSource } from '@/lib/mock-data-sources'
 import {
   brandBoundedSample,
@@ -38,7 +39,6 @@ import type {
   ParsedRange,
   PresetDocument,
   PresetSummary,
-  SdtaConfig,
 } from '@/lib/feature-preset'
 import {
   SdtaPreset,
@@ -94,6 +94,16 @@ export const dwTagUnitsAtom = atom<Record<string, string | null>>({})
  * restored on edit hydration — matches that atom's own documented limit).
  */
 export const dwTagUnitOverridesAtom = atom<Record<string, string>>({})
+
+/**
+ * PI-reported unit of each tag a feature preset's Apply Mapping selected,
+ * captured from its by-name PI resolution (`presetTagUnits`). A preset's tags
+ * are spread across catalogue pages the tag table never loads, so its own
+ * `metaByTag` cannot supply their unit; without this the range-cutoff unit
+ * gate refuses every such tag as `tag-unit-unknown`. Ranks below a loaded
+ * row's PI metadata and above a user-entered override.
+ */
+export const dwPresetTagUnitsAtom = atom<Record<string, string>>({})
 
 /**
  * One proposed range cutoff per `raw_tag` preset feature with a parseable,
@@ -275,6 +285,21 @@ export const dwFetchRequiredAtom = atom<boolean>(get =>
   get(dwSelectedSourcesAtom).some(s => s.type !== 'csv'),
 )
 export const dwRawDatasetAtom = atom<Dataset>(EMPTY_DATASET)
+
+/**
+ * One colour per tag of the dataset being built, none repeated while there are
+ * ten tags or fewer (`lib/tag-colors.ts`). Every wizard chart reads this, so a
+ * tag keeps ONE colour across Step 2, EDA, cleaning and features.
+ *
+ * Arranged over the fetched dataset's tags (what the charts draw); before
+ * anything is fetched, over the Step 1 selection minus the removed tags.
+ */
+export const dwTagColorsAtom = atom(get => {
+  const fetched = get(dwRawDatasetAtom).tags
+  if (fetched.length > 0) return assignTagColors(fetched)
+  const removed = new Set(get(dwRemovedTagsAtom))
+  return assignTagColors(get(dwSelectedTagsAtom).filter(t => !removed.has(t)))
+})
 
 /**
  * Rich per-batch progress for the client-orchestrated historical fetch (P6).
@@ -627,6 +652,13 @@ export interface InitDatasetWizardSeed {
   description: string
   workspaceId: string
   sources: SavedDataSource[]
+  /**
+   * A CSV file chosen in the Create Dataset dialog. It seeds the same three
+   * atoms the Step-1 "Upload CSV" button does, so a dataset started from a
+   * file needs no data source and Step 2 needs no fetch. Absent for every
+   * other entry.
+   */
+  csv?: { dataset: Dataset; fileName: string }
 }
 
 /**
@@ -646,12 +678,13 @@ export const initDatasetWizardAtom = atom(
     set(dwEditedTagsAtom, {})
     set(dwHasInvalidTagsAtom, false)
     set(dwInsertedTagsAtom, [])
-    set(dwCsvUploadTagsAtom, [])
-    set(dwCsvDatasetAtom, EMPTY_DATASET)
-    set(dwCsvFileNameAtom, '')
+    set(dwCsvUploadTagsAtom, seed.csv?.dataset.tags ?? [])
+    set(dwCsvDatasetAtom, seed.csv?.dataset ?? EMPTY_DATASET)
+    set(dwCsvFileNameAtom, seed.csv?.fileName ?? '')
     set(dwTagConstantsAtom, {})
     set(dwTagUnitsAtom, {})
     set(dwTagUnitOverridesAtom, {})
+    set(dwPresetTagUnitsAtom, {})
     set(dwPresetRangeAtom, [])
     set(dwPresetRangeStaleAtom, false)
     set(dwFetchTagsAtom, null)
@@ -739,6 +772,7 @@ export const resetDatasetWizardAtom = atom(null, (_get, set) => {
   set(dwTagConstantsAtom, {})
   set(dwTagUnitsAtom, {})
   set(dwTagUnitOverridesAtom, {})
+  set(dwPresetTagUnitsAtom, {})
   set(dwPresetRangeAtom, [])
   set(dwPresetRangeStaleAtom, false)
 

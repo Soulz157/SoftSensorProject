@@ -15,10 +15,24 @@ import {
 } from '@/components/ui/table'
 import { useAdminUsers } from '@/hooks/admin/use-admin-users'
 import { UserActionsDialog } from './user-actions-dialog'
+import { PlanPeriodCell } from './plan-period-cell'
 import { cn } from '@/lib/utils'
 import type { AdminUser } from '@/types'
 
 const LIMIT = 10
+
+/** The time a given payload was first seen, fixed until the next payload. */
+function useLoadedAt(payload: unknown): Date {
+  const [seen, setSeen] = useState<{ payload: unknown; at: Date }>(() => ({
+    payload,
+    at: new Date(),
+  }))
+  if (seen.payload !== payload) {
+    // Adjusted during render, not in an effect: no extra paint with stale days.
+    setSeen({ payload, at: new Date() })
+  }
+  return seen.at
+}
 
 function getInitials(firstName: string | null, lastName: string | null) {
   const f = firstName?.[0] ?? ''
@@ -75,7 +89,11 @@ function UserRowsSkeleton() {
             <Skeleton className="h-5 w-16 rounded-full" />
           </TableCell>
           <TableCell>
-            <Skeleton className="h-5 w-14 rounded-full" />
+            <div className="space-y-1.5">
+              <Skeleton className="h-5 w-32 rounded-md" />
+              <Skeleton className="h-3 w-40" />
+              <Skeleton className="h-1 w-full" />
+            </div>
           </TableCell>
           <TableCell>
             <Skeleton className="h-4 w-6" />
@@ -117,6 +135,9 @@ export function UserTable({ search, role, status }: UserTableProps) {
   const total = data?.total ?? 0
   const totalPages = Math.ceil(total / LIMIT) || 1
   const items = data?.items ?? []
+  // Every row counts "days left" from the instant its page of users arrived,
+  // so a row never disagrees with the one beside it.
+  const now = useLoadedAt(data)
 
   return (
     <>
@@ -127,7 +148,7 @@ export function UserTable({ search, role, status }: UserTableProps) {
               <TableHead>User</TableHead>
               <TableHead>Role</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead>Plan</TableHead>
+              <TableHead>Plan &amp; period</TableHead>
               <TableHead className="text-center">Workspaces</TableHead>
               <TableHead>Joined</TableHead>
               <TableHead className="w-10" />
@@ -198,13 +219,7 @@ export function UserTable({ search, role, status }: UserTableProps) {
                     </TableCell>
                     {/* Plan */}
                     <TableCell>
-                      {user.subscriptions?.[0]?.plan?.name ? (
-                        <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-primary/10 text-primary">
-                          {user.subscriptions[0].plan.name}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
+                      <PlanPeriodCell plan={user.subscriptions[0]} now={now} />
                     </TableCell>
                     {/* Workspaces */}
                     <TableCell className="text-center tabular-nums text-sm text-muted-foreground">

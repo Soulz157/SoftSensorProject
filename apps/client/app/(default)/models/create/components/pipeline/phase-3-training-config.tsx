@@ -218,8 +218,6 @@ export function Phase3TrainingConfig({ nav }: Props) {
             onLossChange={runConfigDraft.setLossFunction}
             trainTestSplit={draft.trainTestSplit}
             onSplitChange={runConfigDraft.setTrainTestSplit}
-            seed={draft.seed}
-            onSeedChange={runConfigDraft.setSeed}
             algorithms={draft.algorithms}
             nSplits={draft.nSplits}
             onNSplitsChange={runConfigDraft.setNSplits}
@@ -264,16 +262,11 @@ export function Phase3TrainingConfig({ nav }: Props) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 cursor-pointer px-2 text-xs"
                 onClick={runConfigDraft.discard}
               >
                 Discard
               </Button>
-              <Button
-                size="sm"
-                className="h-7 cursor-pointer px-2 text-xs"
-                onClick={runConfigDraft.apply}
-              >
+              <Button size="sm" onClick={runConfigDraft.apply}>
                 Apply
               </Button>
             </div>

@@ -9,6 +9,8 @@ import {
   PYTHON_TIMEOUT,
 } from '@/lib/python-client';
 import { presetImportPrefix } from '@/lib/artifact-keys';
+import { formulaProblem } from '@/lib/model-import-reference';
+import type { SaveImportFormulasDto } from './dto/feature.preset.authorized.dto';
 import {
   PythonImportResponseSchema,
   PythonPresetDocumentSchema,
@@ -383,4 +385,128 @@ export class FeaturePresetAuthorizedService {
       type: 'SUCCESS' as const,
     };
   }
+
+  /**
+   * MODEL-IMPORT-019. The newest upload of EACH workbook in the workspace,
+   * with its presets. `listPresets` returns one import (the workspace's
+   * newest), so a workspace with several workbooks (HOT, COLD, UT) showed
+   * only the last one uploaded. A re-upload ("… (1).xlsx") counts as the
+   * same workbook. Newest workbook first.
+   */
+  async listWorkbooks(workspaceId: string, user: Auth.UserPayload) {
+    await this.assertWorkspaceAccess(workspaceId, user);
+    const imports = await this.prisma.featurePresetImport.findMany({
+      where: { workspaceId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        presets: { orderBy: [{ unit: 'asc' }, { configNo: 'asc' }] },
+      },
+    });
+    const seen = new Set<string>();
+    const workbooks = imports.flatMap((record) => {
+      const key = workbookKey(record.fileName);
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [
+        {
+          import: {
+            id: record.id,
+            fileName: record.fileName,
+            createdAt: record.createdAt,
+          },
+          presets: record.presets,
+        },
+      ];
+    });
+    return {
+      statusCode: 200,
+      message: 'Feature preset workbooks retrieved successfully',
+      type: 'SUCCESS' as const,
+      data: workbooks,
+    };
+  }
+
+  // ── saved formulas (MODEL-IMPORT-019) ─────────────────────────────────────
+
+  /** The workspace's saved calculated inputs, by input name. */
+  async listFormulas(workspaceId: string, user: Auth.UserPayload) {
+    await this.assertWorkspaceAccess(workspaceId, user);
+    const formulas = await this.prisma.importFormula.findMany({
+      where: { workspaceId },
+      orderBy: { name: 'asc' },
+      select: { name: true, expr: true, tags: true, updatedAt: true },
+    });
+    return {
+      statusCode: 200,
+      message: 'Saved formulas retrieved successfully',
+      type: 'SUCCESS' as const,
+      data: formulas,
+    };
+  }
+
+  /**
+   * Keep these formulas for the workspace, replacing any saved under the same
+   * input name. Each is checked by the same rule the reference file is, so
+   * nothing is saved that the upload page would then refuse. All or nothing.
+   */
+  async saveFormulas(
+    workspaceId: string,
+    user: Auth.UserPayload,
+    dto: SaveImportFormulasDto,
+  ) {
+    await this.assertWorkspaceAccess(workspaceId, user);
+    const names = dto.formulas.map((f) => f.name);
+    if (new Set(names).size !== names.length) {
+      throw new AppException({
+        statusCode: 400,
+        message: 'Each input name may be saved once.',
+        type: 'ERROR',
+      });
+    }
+    for (const f of dto.formulas) {
+      const why = formulaProblem({
+        kind: 'formula',
+        output: f.name,
+        expr: f.expr,
+        tags: f.tags,
+      });
+      if (why) {
+        throw new AppException({
+          statusCode: 400,
+          message: `"${f.name}": ${why}`,
+          type: 'ERROR',
+        });
+      }
+    }
+    await this.prisma.$transaction(
+      dto.formulas.map((f) =>
+        this.prisma.importFormula.upsert({
+          where: { workspaceId_name: { workspaceId, name: f.name } },
+          create: {
+            workspaceId,
+            name: f.name,
+            expr: f.expr,
+            tags: f.tags,
+            createdById: user.id,
+          },
+          update: { expr: f.expr, tags: f.tags },
+        }),
+      ),
+    );
+    return {
+      statusCode: 200,
+      message: `Saved ${dto.formulas.length} formula(s)`,
+      type: 'SUCCESS' as const,
+      data: { saved: dto.formulas.length },
+    };
+  }
+}
+
+/** The workbook a file is an upload of: name without the "(1)" a browser
+ *  adds to a re-download, case-insensitive. */
+export function workbookKey(fileName: string): string {
+  return fileName
+    .trim()
+    .replace(/\s*\(\d+\)(?=\.[^.]+$)/, '')
+    .toLowerCase();
 }

@@ -87,6 +87,33 @@ describe('landing KPI tiles', () => {
     expect(gaps).toEqual([360, 360, 360, 360])
   })
 
+  it('the actual is mostly linear: straight between 2-hour turning points', () => {
+    // Inside one 2-hour stretch, the middle is exactly halfway between the ends.
+    for (const start of [4 * 60, 10 * 60, 16 * 60, 22 * 60]) {
+      const a = actualOnDay(start)
+      const b = actualOnDay(start + 120)
+      expect(actualOnDay(start + 60)).toBeCloseTo((a + b) / 2, 10)
+      expect(actualOnDay(start + 30)).toBeCloseTo(a + (b - a) / 4, 10)
+    }
+  })
+
+  it('samples on a fixed grid, so every 2-hour turning point is a vertex while "now" slides', () => {
+    for (const now of [
+      DEMO_NOW_MINUTE,
+      DEMO_NOW_MINUTE + 0.37,
+      DEMO_NOW_MINUTE + 12.8,
+    ]) {
+      const t = dayTimeline(now)
+      const minutes = new Set(t.points.map(p => p.minute))
+      for (let k = Math.ceil(t.start / 120) * 120; k < now; k += 120) {
+        expect(minutes.has(k)).toBe(true)
+      }
+      // The two ends are exact, whatever the fraction.
+      expect(t.points[0]?.minute).toBeCloseTo(now - 1440, 10)
+      expect(t.points.at(-1)?.minute).toBe(now)
+    }
+  })
+
   it('every lab sample sits on the actual line', () => {
     for (const l of dayTimeline(DEMO_NOW_MINUTE).lab) {
       expect(actualOnDay(l.minute)).toBeCloseTo(l.actual, 10)

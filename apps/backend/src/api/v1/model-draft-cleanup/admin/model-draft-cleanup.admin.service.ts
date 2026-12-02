@@ -1,3 +1,4 @@
+import { reclaimDraftImports } from '@/lib/model-import-reclaim';
 import {
   Injectable,
   Logger,
@@ -198,6 +199,11 @@ export class ModelDraftCleanupAdminService
             deletedTotal += response.deleted;
           }
         }
+        // MODEL-IMPORT-006-T05. The upload path's own leftovers: the uploaded
+        // model file and the draft's raw import dataset. Inside the same try,
+        // so a failure leaves the draft unstamped and eligible next pass.
+        const imports = await reclaimDraftImports(this.prisma, item.draftId);
+        deletedTotal += imports.files + imports.artifacts;
       } catch (err) {
         reclaimFailed = true;
         lastError = err instanceof Error ? err.message : String(err);

@@ -43,10 +43,13 @@ export type ResidualBand =
   | {
       show: true
       sd: number
-      /** `live`: the SD of this range's own points. `reference`: the
-       *  version's test-split residual SD, used while the range has too few
-       *  points (or no spread) for its own. */
+      /** `reference`: the version's test-split residual SD, the one the
+       *  status grades against (always used when the version has one).
+       *  `live`: this range's own SD, only for a version without one. */
       sdSource: 'live' | 'reference'
+      /** This range's own SD, shown beside the reference for comparison;
+       *  null when the range has too few points (or no spread) for one. */
+      liveSd: number | null
       /** Explicit y-axis domain; outliers fall outside it. */
       domain: [number, number]
       outliers: ResidualOutlier[]
@@ -75,8 +78,13 @@ export function residualBand(
       n,
     }
   }
-  const sd = liveOk ? liveSd : referenceSd!
-  const sdSource = liveOk ? ('live' as const) : ('reference' as const)
+  // The REFERENCE SD first: the status pill grades every point against the
+  // version's own test-split SD, so the lines must be drawn from it too, or a
+  // point the pill counts sits inside the chart's bands. A range's own SD also
+  // widens as the model degrades, moving the bands out to meet the problem.
+  // It is only the fallback, for a version with no reference.
+  const sd = refOk ? referenceSd! : liveSd
+  const sdSource = refOk ? ('reference' as const) : ('live' as const)
 
   // The bulk of the data, robust to the very points being clipped: the
   // median places a window, and the centre is the mean of what is inside it.
@@ -108,7 +116,14 @@ export function residualBand(
   }
   const pad = (hi - lo) * PAD
 
-  return { show: true, sd, sdSource, domain: [lo - pad, hi + pad], outliers }
+  return {
+    show: true,
+    sd,
+    sdSource,
+    liveSd: liveOk ? liveSd : null,
+    domain: [lo - pad, hi + pad],
+    outliers,
+  }
 }
 
 function medianOf(values: number[]): number {

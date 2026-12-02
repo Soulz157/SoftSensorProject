@@ -3,7 +3,6 @@
 import { Button } from '@/components/ui/button'
 
 export default function WorkspaceAlertsError({
-  error,
   reset,
 }: {
   error: Error & { digest?: string }

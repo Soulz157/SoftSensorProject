@@ -86,6 +86,11 @@ function buildPrisma(options: {
         .mockResolvedValue({ status: options.findUniqueStatus ?? 'RUNNING' }),
       update: jest.fn().mockResolvedValue({}),
     },
+    // MODEL-IMPORT-005. Uploads being read; none by default.
+    modelImport: {
+      findMany: jest.fn().mockResolvedValue([]),
+      update: jest.fn().mockResolvedValue({}),
+    },
   };
 }
 
@@ -478,6 +483,11 @@ describe('spawn and adopt under the container queue', () => {
         updateMany: jest.fn().mockResolvedValue({ count }),
         findUnique: jest.fn().mockResolvedValue({ status: 'SUCCEEDED' }),
       },
+      modelImport: {
+        updateMany: jest.fn().mockResolvedValue({ count }),
+        findUnique: jest.fn().mockResolvedValue({ inspectStatus: 'DONE' }),
+        update: jest.fn().mockResolvedValue({}),
+      },
     };
     const service = new TrainningContainerAuthorizedService(prisma as never);
     const container = {
@@ -504,6 +514,70 @@ describe('spawn and adopt under the container queue', () => {
     expect(infer.Labels['dslake.workspaceId']).toBeUndefined();
     expect(train.HostConfig.Memory).toBe(4 * 1024 ** 3);
     expect(train.Labels['dslake.workspaceId']).toBe('ws1');
+  });
+
+  it('MODEL-IMPORT-005: an inspect container is labelled as one and marks only the upload running', async () => {
+    const { service, prisma } = makeRunner();
+
+    await service.spawn('imp-1', 'tok', 'inspect', 'ws1');
+
+    const [spec] = mockCreateContainer.mock.calls.at(-1) as [
+      {
+        HostConfig: { Memory: number };
+        Labels: Record<string, string>;
+        Env: string[];
+      },
+    ];
+    expect(spec.Labels['dslake.role']).toBe('model-inspection');
+    expect(spec.Env).toContain('MODE=inspect');
+    expect(spec.HostConfig.Memory).toBe(1024 ** 3);
+    expect(prisma.modelImport.updateMany).toHaveBeenCalledWith({
+      where: { id: 'imp-1', inspectStatus: { in: ['PENDING', 'RUNNING'] } },
+      data: expect.objectContaining({
+        inspectStatus: 'RUNNING',
+        inspectContainerId: 'c1',
+      }) as object,
+    });
+    expect(prisma.modelTrainingRun.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('MODEL-IMPORT-005: an inspect container that exits without reporting fails the read, not the upload', async () => {
+    const { service, prisma, container } = makeRunner();
+    prisma.modelImport.findUnique.mockResolvedValue({
+      inspectStatus: 'RUNNING',
+    });
+    container.wait.mockResolvedValue({ StatusCode: 137 });
+    (container as Record<string, unknown>).logs = jest
+      .fn()
+      .mockResolvedValue(Buffer.from('secret uploader output'));
+
+    await service.spawn('imp-1', 'tok', 'inspect', 'ws1');
+    await new Promise((r) => setImmediate(r));
+
+    expect(prisma.modelImport.update).toHaveBeenCalledWith({
+      where: { id: 'imp-1' },
+      data: expect.objectContaining({
+        inspectStatus: 'FAILED',
+        inspectError: 'Loading the file used more memory than allowed.',
+      }) as object,
+    });
+    const [[write]] = prisma.modelImport.update.mock.calls as [
+      [{ data: Record<string, unknown> }],
+    ];
+    // The uploader's own output is logged, never shown.
+    expect(JSON.stringify(write.data)).not.toMatch(/secret uploader output/);
+    expect(write.data).not.toHaveProperty('status');
+  });
+
+  it('MODEL-IMPORT-005: a real report that already landed is not overwritten by the exit', async () => {
+    const { service, prisma, container } = makeRunner();
+    prisma.modelImport.findUnique.mockResolvedValue({ inspectStatus: 'DONE' });
+    container.wait.mockResolvedValue({ StatusCode: 0 });
+
+    await service.spawn('imp-1', 'tok', 'inspect', 'ws1');
+    await new Promise((r) => setImmediate(r));
+
+    expect(prisma.modelImport.update).not.toHaveBeenCalled();
   });
 
   it('removes the container when the run was canceled while it started', async () => {
@@ -560,5 +634,31 @@ describe('spawn and adopt under the container queue', () => {
         data: expect.objectContaining({ containerId: 'c9' }) as object,
       }),
     );
+  });
+});
+
+describe('boot reconcile — uploads being read (MODEL-IMPORT-005)', () => {
+  it('fails a read whose container is gone, in plain words', async () => {
+    const prisma = buildPrisma({ runs: [] });
+    prisma.modelImport.findMany.mockResolvedValue([
+      { id: 'imp-1', inspectContainerId: 'c-gone' },
+    ]);
+    mockGetContainer.mockReturnValue({
+      inspect: jest.fn().mockRejectedValue(new Error('404')),
+    });
+
+    await (
+      makeService(prisma) as unknown as {
+        reconcileOrphanedRuns(): Promise<void>;
+      }
+    ).reconcileOrphanedRuns();
+
+    expect(prisma.modelImport.update).toHaveBeenCalledWith({
+      where: { id: 'imp-1' },
+      data: expect.objectContaining({
+        inspectStatus: 'FAILED',
+        inspectError: 'The server restarted while the file was being read.',
+      }) as object,
+    });
   });
 });

@@ -44,6 +44,8 @@ from schemas.preprocess import (
     DraftRunReclaimResponse,
     ArtifactPresignRequest,
     ArtifactPresignResponse,
+    IdentityFeatureSpecRequest,
+    IdentityFeatureSpecResponse,
     BoxplotRequest,
     BoxplotResponse,
     ModelRunUploadPresignRequest,
@@ -77,6 +79,8 @@ from schemas.preprocess import (
     PredictionJobObjectPresignRequest,
     PredictionJobObjectPresignResponse,
     InferenceEvalFrameRequest,
+    ReferenceCompareRequest,
+    ImportFeaturesRequest,
     InferenceEvalFrameResponse,
     InferenceWindowMaterializeRequest,
     InferenceWindowMaterializeResponse,
@@ -864,6 +868,34 @@ async def presign_artifact(
 
 
 @router.post(
+    "/artifacts/import-features",
+    summary="MODEL-IMPORT-014: an uploaded model's engineered inputs, computed by the platform recipe",
+)
+async def write_import_features(
+    body: ImportFeaturesRequest,
+    store: ObjectStore = Depends(get_object_store),
+):
+    return await _run(artifact_service.write_import_features, store, body)
+
+
+@router.post(
+    "/artifacts/identity-spec",
+    response_model=IdentityFeatureSpecResponse,
+    summary="Write the empty-recipe feature spec beside a RAW artifact",
+    description=(
+        "For an imported model's raw dataset (MODEL-IMPORT-002): no features, "
+        "no scaling. A sidecar only — the artifact's data and checksum are "
+        "untouched. Refuses anything that is not a committed artifact key."
+    ),
+)
+async def write_identity_feature_spec(
+    body: IdentityFeatureSpecRequest,
+    store: ObjectStore = Depends(get_object_store),
+):
+    return await _run(artifact_service.write_identity_feature_spec, store, body)
+
+
+@router.post(
     "/models/runs/presign-upload",
     response_model=ModelRunUploadPresignResponse,
     summary="Time-limited write URLs for one training run's outputs",
@@ -1167,6 +1199,19 @@ async def materialize_inference_window(
     store: ObjectStore = Depends(get_object_store),
 ):
     return await _run(inference_window_service.materialize_window, store, body)
+
+
+@router.post(
+    "/reference-compare",
+    summary=(
+        "MODEL-IMPORT-010: an uploaded new version's scored reference rows, "
+        "with the current version's own inputs built from the same rows"
+    ),
+)
+async def reference_compare(
+    body: ReferenceCompareRequest, store: ObjectStore = Depends(get_object_store)
+):
+    return await _run(inference_window_service.reference_compare_frame, store, body)
 
 
 @router.post(

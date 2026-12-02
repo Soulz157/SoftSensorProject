@@ -46,7 +46,7 @@ export function AlertsToolbar({
         <Input
           value={filters.search}
           onChange={e => set({ search: e.target.value })}
-          placeholder="Search equipment or model…"
+          placeholder="Search equipment, model or data source…"
           className="h-9 pl-8"
         />
       </div>

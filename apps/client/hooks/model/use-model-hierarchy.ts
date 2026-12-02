@@ -104,7 +104,6 @@ export function useModelHierarchy() {
             })
         })
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [workspaces, workspacesLoading],
   )
 

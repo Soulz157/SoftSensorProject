@@ -53,6 +53,14 @@ function makeDeps() {
       findUnique: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    modelImport: {
+      findUnique: jest.fn().mockResolvedValue({
+        inspectStatus: 'PENDING',
+        modelDraft: { workspaceId: 'ws-import' },
+      }),
+      findMany: jest.fn().mockResolvedValue([]),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
   };
   const runner = {
     adopt: jest.fn().mockResolvedValue(false),
@@ -350,5 +358,91 @@ describe('ContainerDispatchService sweep', () => {
 
     expect(calls).toEqual(['fail', 'kill']);
     expect(runner.kill).toHaveBeenCalledWith('c-train');
+  });
+});
+
+/**
+ * MODEL-IMPORT-005. Reading an uploaded model's inputs. Every branch of the
+ * dispatch used to fall through to another mode's table; these pin that the
+ * inspect mode writes only the upload's own `inspect*` columns.
+ */
+describe('ContainerDispatchService — inspect mode', () => {
+  it('admits a pending upload, in its draft workspace, with its own token columns', async () => {
+    const { prisma, runner, internals } = makeDeps();
+
+    await internals.processAdmission(job('inspect', 'imp-1'));
+
+    const [id, token, mode, workspaceId] = runner.spawn.mock
+      .calls[0] as string[];
+    expect([id, mode, workspaceId]).toEqual(['imp-1', 'inspect', 'ws-import']);
+    const [[write]] = prisma.modelImport.updateMany.mock.calls as [
+      [
+        {
+          where: unknown;
+          data: { inspectTokenHash: string; inspectTokenExpiresAt: Date };
+        },
+      ],
+    ];
+    expect(write.where).toEqual({ id: 'imp-1', inspectStatus: 'PENDING' });
+    expect(write.data.inspectTokenHash).not.toBe(token);
+    // A short life: reading a file takes seconds.
+    expect(write.data.inspectTokenExpiresAt.getTime()).toBeLessThanOrEqual(
+      Date.now() + 10 * 60 * 1000,
+    );
+    // Nothing of another mode's tables is touched.
+    expect(prisma.modelTrainingRun.updateMany).not.toHaveBeenCalled();
+    expect(prisma.inferenceWindow.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('starts nothing for an upload that is no longer waiting', async () => {
+    const { prisma, runner, internals } = makeDeps();
+    prisma.modelImport.findUnique.mockResolvedValue({
+      inspectStatus: 'DONE',
+      modelDraft: { workspaceId: 'ws-import' },
+    });
+
+    await internals.processAdmission(job('inspect', 'imp-1'));
+
+    expect(runner.spawn).not.toHaveBeenCalled();
+  });
+
+  it('a spawn failure fails the inspection in plain words, never the upload status', async () => {
+    const { prisma, runner, internals } = makeDeps();
+    runner.spawn.mockRejectedValue(new Error('docker: no such image'));
+
+    await internals.processAdmission(job('inspect', 'imp-1'));
+
+    const failed = (
+      prisma.modelImport.updateMany.mock.calls as [
+        { where: unknown; data: Record<string, unknown> },
+      ][]
+    )
+      .map(([c]) => c)
+      .find((c) => c.data.inspectStatus === 'FAILED');
+    expect(failed?.where).toEqual({
+      id: 'imp-1',
+      inspectStatus: { in: ['PENDING', 'RUNNING'] },
+    });
+    expect(failed?.data.inspectError).not.toMatch(/docker/);
+    expect(failed?.data).not.toHaveProperty('status');
+    expect(failed?.data).not.toHaveProperty('validation');
+  });
+
+  it('the sweep re-queues pending inspections', async () => {
+    const { service, prisma, internals } = makeDeps();
+    prisma.modelImport.findMany.mockResolvedValue([
+      { id: 'imp-1', createdAt: new Date() },
+    ]);
+
+    await service.sweep();
+
+    const ids = (
+      internals.admission.add.mock.calls as [
+        string,
+        unknown,
+        { jobId: string },
+      ][]
+    ).map((c) => c[2].jobId);
+    expect(ids).toContain('inspect-imp-1');
   });
 });

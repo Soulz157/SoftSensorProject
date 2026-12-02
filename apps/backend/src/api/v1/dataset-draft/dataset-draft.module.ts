@@ -13,5 +13,8 @@ import { DatasetDraftAuthorizedService } from './authorized/dataset-draft.author
   imports: [DatasetVersionModule],
   controllers: [DatasetDraftAuthorizedController],
   providers: [DatasetDraftAuthorizedService],
+  // MODEL-IMPORT-002: the import path builds its raw dataset with these same
+  // server steps rather than a second storage path.
+  exports: [DatasetDraftAuthorizedService],
 })
 export class DatasetDraftModule {}

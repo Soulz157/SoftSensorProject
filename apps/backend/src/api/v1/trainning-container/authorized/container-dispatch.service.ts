@@ -22,6 +22,14 @@ import { TrainningContainerAuthorizedService } from './trainning-container.autho
 const ADMISSION_QUEUE = 'container-admission';
 const PREP_QUEUE = 'inference-prep';
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+/** MODEL-IMPORT-005. Reading one model file's inputs takes seconds; anything
+ *  past this is a file that will not load and is only holding a slot. */
+const INSPECT_MAX_RUNTIME_MS = 10 * 60 * 1000;
+/** What the user reads when an inspection could not even run. The real reason
+ *  (capacity, a Docker error) is logged, not shown: it names internals the
+ *  person on Step 1 cannot act on. */
+const INSPECT_NOT_RUN =
+  'The file could not be read just now. Pick the inputs by hand; the check in Step 3 still runs.';
 const WARN_EVERY_MS = 60_000;
 const REDIS_CALL_TIMEOUT_MS = 2_000;
 
@@ -370,6 +378,17 @@ export class ContainerDispatchService
       if (!run?.scoringQueuedAt || run.scoringContainerId) return null;
       return { workspaceId: null };
     }
+    if (mode === 'inspect') {
+      const upload = await this.prisma.modelImport.findUnique({
+        where: { id },
+        select: {
+          inspectStatus: true,
+          modelDraft: { select: { workspaceId: true } },
+        },
+      });
+      if (upload?.inspectStatus !== 'PENDING') return null;
+      return { workspaceId: upload.modelDraft.workspaceId };
+    }
     const window = await this.prisma.inferenceWindow.findUnique({
       where: { id },
       select: { status: true },
@@ -401,6 +420,17 @@ export class ContainerDispatchService
       });
       return count > 0;
     }
+    if (mode === 'inspect') {
+      // Its own token columns: the upload's other fields belong to the check.
+      const { count } = await this.prisma.modelImport.updateMany({
+        where: { id, inspectStatus: 'PENDING' },
+        data: {
+          inspectTokenHash: tokenHash,
+          inspectTokenExpiresAt: data.tokenExpiresAt,
+        },
+      });
+      return count > 0;
+    }
     const { count } = await this.prisma.modelTrainingRun.updateMany({
       where:
         mode === 'score'
@@ -416,6 +446,7 @@ export class ContainerDispatchService
   private maxRuntimeMs(mode: ContainerMode): number {
     if (mode === 'train') return 12 * 60 * 60 * 1000;
     if (mode === 'infer') return env.INFERENCE_WINDOW_TOKEN_TTL_MS;
+    if (mode === 'inspect') return INSPECT_MAX_RUNTIME_MS;
     return TWO_HOURS_MS;
   }
 
@@ -446,6 +477,18 @@ export class ContainerDispatchService
         where: { id, status: { in: ['PENDING', 'RUNNING'] } },
         data,
       });
+    } else if (mode === 'inspect') {
+      // Never `status` or `validation`: those are the Step 3 check's.
+      this.log.warn(`inspection ${id} not run: ${failureReason}`);
+      await this.prisma.modelImport.updateMany({
+        where: { id, inspectStatus: { in: ['PENDING', 'RUNNING'] } },
+        data: {
+          inspectStatus: 'FAILED',
+          inspectError: INSPECT_NOT_RUN,
+          inspectedAt: new Date(),
+          inspectTokenExpiresAt: new Date(0),
+        },
+      });
     } else {
       // A scoring failure never touches the run's own terminal status.
       await this.prisma.modelTrainingRun.updateMany({
@@ -468,7 +511,7 @@ export class ContainerDispatchService
     this.sweeping = true;
     try {
       const oldest = new Date(Date.now() - env.CONTAINER_QUEUE_MAX_WAIT_MS);
-      const [runs, jobs, scores] = await Promise.all([
+      const [runs, jobs, scores, inspections] = await Promise.all([
         this.prisma.modelTrainingRun.findMany({
           where: { status: 'QUEUED' },
           select: { id: true, createdAt: true },
@@ -480,6 +523,10 @@ export class ContainerDispatchService
         this.prisma.modelTrainingRun.findMany({
           where: { scoringQueuedAt: { not: null }, scoringContainerId: null },
           select: { id: true, scoringQueuedAt: true },
+        }),
+        this.prisma.modelImport.findMany({
+          where: { inspectStatus: 'PENDING' },
+          select: { id: true, createdAt: true },
         }),
       ]);
       const waiting: { mode: ContainerMode; id: string; since: Date }[] = [
@@ -497,6 +544,11 @@ export class ContainerDispatchService
           mode: 'score' as const,
           id: s.id,
           since: s.scoringQueuedAt ?? new Date(),
+        })),
+        ...inspections.map((i) => ({
+          mode: 'inspect' as const,
+          id: i.id,
+          since: i.createdAt,
         })),
       ];
       for (const row of waiting) {

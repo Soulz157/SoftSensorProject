@@ -3,6 +3,13 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAtomValue } from 'jotai'
+import {
+  mpImportFileAtom,
+  mpPathAtom,
+  mpTargetModelAtom,
+} from '@/store/model-import'
+import { useImportApproval } from '@/hooks/model/use-import-approval'
+import { deployBlockReason, formatBytes } from '@/lib/model-import-setup'
 import { toast } from 'sonner'
 import {
   CheckCircle2,
@@ -31,6 +38,7 @@ import { useRefreshModels } from '@/hooks/use-all-models'
 import { modelVersionService } from '@/services/model-version'
 import { inferenceWindowService } from '@/services/inference-window'
 import type { UsePipelineNavResult } from '@/hooks/model/use-model-pipeline-nav'
+import { NewVersionComparison } from './new-version-comparison'
 
 interface Props {
   nav: UsePipelineNavResult
@@ -75,6 +83,18 @@ export function Phase6Deploy({ nav }: Props) {
     trainingResult?.runId ?? null,
   )
   const isCvRun = Boolean(run?.cvFoldsKey)
+  // MODEL-IMPORT-005. An uploaded model: nothing was trained or tuned here, it
+  // cannot be retrained, and it may only go live once an administrator approves
+  // the file. Saving is not gated — the model is scored and the user may keep it.
+  const uploaded = useAtomValue(mpPathAtom) === 'upload' && mode !== 'edit'
+  const importFile = useAtomValue(mpImportFileAtom)
+  const approval = useImportApproval(uploaded)
+  const deployBlock = uploaded ? deployBlockReason(importFile) : null
+  // MODEL-IMPORT-006-T04. Saving adds the next version to this model: no new
+  // model, no deploy from here (a version goes live through approval and
+  // promote on the model's Versions tab), and the model's own schedule keeps
+  // its monitoring settings.
+  const targetModel = useAtomValue(mpTargetModelAtom)
   const unscoredCv = cvScoringPhaseOf(run) === 'awaiting-scoring'
   // Which action is in flight, so only the pressed button spins and the other
   // still reads as disabled rather than both claiming to be working.
@@ -109,6 +129,10 @@ export function Phase6Deploy({ nav }: Props) {
    * them the whole thing failed would invite a duplicate save.
    */
   const handleSave = async (deploy: boolean) => {
+    if (deploy && deployBlock) {
+      toast.error(deployBlock)
+      return
+    }
     setBusy(deploy ? 'deploy' : 'save')
     let modelId: string | null
     let version: ModelVersionNumber | null
@@ -172,11 +196,20 @@ export function Phase6Deploy({ nav }: Props) {
         )
       }
     } else {
-      toast.success(savedLabel)
+      toast.success(
+        targetModel && version !== null
+          ? `Saved as version ${version}`
+          : savedLabel,
+      )
     }
 
     refreshModels()
-    router.push('/models/views')
+    // A new version is promoted from its model's Versions tab, so land there.
+    router.push(
+      targetModel && modelId
+        ? `/models/${modelId}?tab=versions`
+        : '/models/views',
+    )
   }
 
   const rows: { label: string; value: string }[] = [
@@ -185,34 +218,53 @@ export function Phase6Deploy({ nav }: Props) {
       label: 'Target variable(s)',
       value: targetVariables.length ? targetVariables.join(', ') : '—',
     },
-    {
-      label: 'Algorithms',
-      value: algorithms.map(a => ALGORITHM_LABELS[a]).join(', ') || '—',
-    },
-    // MODEL-FLOW-016-T12. A CV run has no single train/test cut, so printing
-    // one here would describe a split that never happened — the same
-    // "looks like success" class this feature keeps naming. k comes from the
-    // run's own cv_folds.json; if that has not loaded, the row still tells
-    // the truth, just without the number.
-    isCvRun
+    uploaded
       ? {
-          label: 'Validation',
-          value: run?.cvFolds
-            ? `Cross-validation — ${run.cvFolds.n_splits} expanding folds`
-            : 'Cross-validation — expanding folds',
+          label: 'Model',
+          value: importFile
+            ? `Uploaded: ${importFile.fileName} (${formatBytes(importFile.sizeBytes)})`
+            : 'Uploaded model',
         }
       : {
-          label: 'Train / Test split',
-          value: `${trainTestSplit} / ${100 - trainTestSplit}`,
+          label: 'Algorithms',
+          value: algorithms.map(a => ALGORITHM_LABELS[a]).join(', ') || '—',
         },
-    {
-      label: 'Automated tuning',
-      value: findBestParams
-        ? algorithms.length > 1
-          ? 'Find best parameters — tuned the winning algorithm'
-          : 'Find best parameters'
-        : 'Off',
-    },
+    // MODEL-IMPORT-005. An uploaded model was not trained or tuned here, so the
+    // split and tuning rows would describe things that never happened; what
+    // matters instead is whether it may go live.
+    ...(uploaded
+      ? [
+          {
+            label: 'Approval',
+            value: importFile?.approvedAt ? 'Approved' : 'Waiting for approval',
+          },
+        ]
+      : [
+          // MODEL-FLOW-016-T12. A CV run has no single train/test cut, so
+          // printing one here would describe a split that never happened — the
+          // same "looks like success" class this feature keeps naming. k comes
+          // from the run's own cv_folds.json; if that has not loaded, the row
+          // still tells the truth, just without the number.
+          isCvRun
+            ? {
+                label: 'Validation',
+                value: run?.cvFolds
+                  ? `Cross-validation — ${run.cvFolds.n_splits} expanding folds`
+                  : 'Cross-validation — expanding folds',
+              }
+            : {
+                label: 'Train / Test split',
+                value: `${trainTestSplit} / ${100 - trainTestSplit}`,
+              },
+          {
+            label: 'Automated tuning',
+            value: findBestParams
+              ? algorithms.length > 1
+                ? 'Find best parameters — tuned the winning algorithm'
+                : 'Find best parameters'
+              : 'Off',
+          },
+        ]),
   ]
 
   return (
@@ -220,13 +272,18 @@ export function Phase6Deploy({ nav }: Props) {
       <div className="space-y-1">
         <h2 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
           <Save className="h-4 w-4 text-muted-foreground" />
-          Save model
+          {targetModel
+            ? `Save as a new version of ${targetModel.name}`
+            : 'Save model'}
         </h2>
         <p className="text-xs text-muted-foreground">
-          Review the configuration, then save — or save and start deploying in
-          one step.
+          {targetModel
+            ? 'It is added as the next version of this model, in staging. Promote it from the Versions tab once an administrator has approved the file.'
+            : 'Review the configuration, then save — or save and start deploying in one step.'}
         </p>
       </div>
+
+      <NewVersionComparison />
 
       <dl className="divide-y divide-border/60 overflow-hidden rounded-xl ring-1 ring-foreground/10">
         {rows.map(r => (
@@ -247,83 +304,87 @@ export function Phase6Deploy({ nav }: Props) {
           by InferenceSchedule under these exact names. Applies whether or
           not this save also deploys: a schedule already running picks up
           an edit-mode change to these values on its next enable. */}
-      <div className="space-y-3 rounded-xl px-4 py-3 ring-1 ring-foreground/10">
-        <h3 className="text-xs font-medium text-foreground">
-          Monitoring &amp; retrain
-        </h3>
+      {!targetModel && (
+        <div className="space-y-3 rounded-xl px-4 py-3 ring-1 ring-foreground/10">
+          <h3 className="text-xs font-medium text-foreground">
+            Monitoring &amp; retrain
+          </h3>
 
-        <div className="flex items-center justify-between gap-4">
-          <div className="space-y-0.5">
-            <Label htmlFor="drift-monitor" className="text-xs font-normal">
-              Drift monitor
-            </Label>
-            <p className="text-xs text-muted-foreground">
-              Flag when live input values fall outside the range the model was
-              trained on.
-            </p>
-          </div>
-          <Switch
-            id="drift-monitor"
-            checked={driftMonitor}
-            onCheckedChange={setDriftMonitor}
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-4">
-          <div className="space-y-0.5">
-            <Label htmlFor="auto-retrain" className="text-xs font-normal">
-              Auto-retrain
-            </Label>
-            <p className="text-xs text-muted-foreground">
-              Trigger a retrain automatically past the critical SD band.
-            </p>
-          </div>
-          <Switch
-            id="auto-retrain"
-            checked={autoRetrain}
-            onCheckedChange={setAutoRetrain}
-          />
-        </div>
-
-        {autoRetrain && (
-          <div className="grid grid-cols-2 gap-3 pl-4">
-            <div className="space-y-1">
-              <Label
-                htmlFor="warn-sd"
-                className="text-xs font-normal text-muted-foreground"
-              >
-                Warning beyond (× SD)
+          <div className="flex items-center justify-between gap-4">
+            <div className="space-y-0.5">
+              <Label htmlFor="drift-monitor" className="text-xs font-normal">
+                Drift monitor
               </Label>
-              <Input
-                id="warn-sd"
-                type="number"
-                min={0}
-                step={0.1}
-                value={warnSd}
-                onChange={e => setWarnSd(Number(e.target.value))}
-                className="h-8"
+              <p className="text-xs text-muted-foreground">
+                Flag when live input values fall outside the range the model was
+                trained on.
+              </p>
+            </div>
+            <Switch
+              id="drift-monitor"
+              checked={driftMonitor}
+              onCheckedChange={setDriftMonitor}
+            />
+          </div>
+
+          {!uploaded && (
+            <div className="flex items-center justify-between gap-4">
+              <div className="space-y-0.5">
+                <Label htmlFor="auto-retrain" className="text-xs font-normal">
+                  Auto-retrain
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Trigger a retrain automatically past the critical SD band.
+                </p>
+              </div>
+              <Switch
+                id="auto-retrain"
+                checked={autoRetrain}
+                onCheckedChange={setAutoRetrain}
               />
             </div>
-            <div className="space-y-1">
-              <Label
-                htmlFor="critical-sd"
-                className="text-xs font-normal text-muted-foreground"
-              >
-                Alert beyond (× SD)
-              </Label>
-              <Input
-                id="critical-sd"
-                type="number"
-                min={0}
-                step={0.1}
-                value={criticalSd}
-                onChange={e => setCriticalSd(Number(e.target.value))}
-                className="h-8"
-              />
+          )}
+
+          {autoRetrain && !uploaded && (
+            <div className="grid grid-cols-2 gap-3 pl-4">
+              <div className="space-y-1">
+                <Label
+                  htmlFor="warn-sd"
+                  className="text-xs font-normal text-muted-foreground"
+                >
+                  Warning beyond (× SD)
+                </Label>
+                <Input
+                  id="warn-sd"
+                  type="number"
+                  min={0}
+                  step={0.1}
+                  value={warnSd}
+                  onChange={e => setWarnSd(Number(e.target.value))}
+                  className="h-8"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label
+                  htmlFor="critical-sd"
+                  className="text-xs font-normal text-muted-foreground"
+                >
+                  Alert beyond (× SD)
+                </Label>
+                <Input
+                  id="critical-sd"
+                  type="number"
+                  min={0}
+                  step={0.1}
+                  value={criticalSd}
+                  onChange={e => setCriticalSd(Number(e.target.value))}
+                  className="h-8"
+                />
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {/* MODEL-FLOW-016-T12. Saving is one-way for scoring: the phase is
           draft-scoped (assertDraftWritable refuses a SAVED draft), so a CV
@@ -357,6 +418,30 @@ export function Phase6Deploy({ nav }: Props) {
         </div>
       )}
 
+      {deployBlock && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/50 px-4 py-3 ring-1 ring-foreground/10"
+        >
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+            {deployBlock}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={approval.checking}
+            onClick={() => void approval.refresh()}
+          >
+            {approval.checking ? 'Checking…' : 'Check again'}
+          </Button>
+        </div>
+      )}
+      {approval.error && (
+        <p role="alert" className="text-xs text-destructive">
+          {approval.error}
+        </p>
+      )}
+
       {limitNote && (
         <p className="text-right text-xs text-muted-foreground">
           {limitNote} Your draft is kept.
@@ -381,21 +466,27 @@ export function Phase6Deploy({ nav }: Props) {
             ? 'Saving…'
             : mode === 'edit'
               ? 'Save Changes'
-              : 'Save Model'}
+              : targetModel
+                ? 'Save as new version'
+                : 'Save Model'}
         </Button>
 
-        <Button
-          onClick={() => handleSave(true)}
-          disabled={busy !== null || limitNote !== null}
-          className="gap-2"
-        >
-          {busy === 'deploy' ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Rocket className="h-4 w-4" />
-          )}
-          {busy === 'deploy' ? 'Deploying…' : 'Save & Deploy'}
-        </Button>
+        {!targetModel && (
+          <Button
+            onClick={() => handleSave(true)}
+            disabled={
+              busy !== null || limitNote !== null || deployBlock !== null
+            }
+            className="gap-2"
+          >
+            {busy === 'deploy' ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Rocket className="h-4 w-4" />
+            )}
+            {busy === 'deploy' ? 'Deploying…' : 'Save & Deploy'}
+          </Button>
+        )}
       </div>
     </div>
   )

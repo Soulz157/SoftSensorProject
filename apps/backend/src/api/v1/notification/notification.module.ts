@@ -4,6 +4,11 @@ import { NotificationChannelAuthorizedController } from './authorized/notificati
 import { NotificationChannelAuthorizedService } from './authorized/notification-channel.authorized.service';
 import { NotificationFeedAuthorizedController } from './authorized/notification-feed.authorized.controller';
 import { NotificationFeedAuthorizedService } from './authorized/notification-feed.authorized.service';
+import { NotificationTimelineAuthorizedController } from './authorized/notification-timeline.authorized.controller';
+import { NotificationTimelineAuthorizedService } from './authorized/notification-timeline.authorized.service';
+import { ModelHealthAuthorizedController } from './authorized/model-health.authorized.controller';
+import { ModelHealthAuthorizedService } from './authorized/model-health.authorized.service';
+import { ModelEvaluationModule } from '../model-evaluation/model-evaluation.module';
 
 /**
  * MODEL-SERVE-022-T04/T07. The public API module — registered in
@@ -15,14 +20,18 @@ import { NotificationFeedAuthorizedService } from './authorized/notification-fee
  * (T02 addendum) needs nothing from this module directly.
  */
 @Module({
-  imports: [NotificationCoreModule],
+  imports: [NotificationCoreModule, ModelEvaluationModule],
   controllers: [
     NotificationChannelAuthorizedController,
     NotificationFeedAuthorizedController,
+    NotificationTimelineAuthorizedController,
+    ModelHealthAuthorizedController,
   ],
   providers: [
     NotificationChannelAuthorizedService,
     NotificationFeedAuthorizedService,
+    NotificationTimelineAuthorizedService,
+    ModelHealthAuthorizedService,
   ],
 })
 export class NotificationModule {}

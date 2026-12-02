@@ -1,4 +1,6 @@
+import { handlingMocks } from '@/api/v1/notification/core/notification-handling.test-helpers';
 import { NotificationEvaluatorService } from './notification-evaluator.service';
+import { deriveDeployStatuses } from '@/lib/deploy-status';
 
 jest.mock('@/lib/deploy-status', () => ({
   deriveDeployStatuses: jest.fn().mockResolvedValue({}),
@@ -24,8 +26,10 @@ function build(opts: {
   prevStatus: string | null;
   next: ReturnType<typeof health>;
   channels: unknown[];
+  handling?: Parameters<typeof handlingMocks>[0];
 }) {
   const upsert = jest.fn().mockResolvedValue({});
+  const hm = handlingMocks(opts.handling);
   const prisma = {
     inferenceSchedule: {
       findMany: jest.fn().mockResolvedValue([{ modelId: 'm1' }]),
@@ -71,7 +75,15 @@ function build(opts: {
       findMany: jest.fn().mockResolvedValue(opts.channels),
     },
     $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) =>
-      fn({ modelAlertState: { upsert } }),
+      fn({
+        modelAlertState: { upsert },
+        model: {
+          findUnique: jest
+            .fn()
+            .mockResolvedValue({ nodes: { planId: 'plant-1' } }),
+        },
+        ...hm,
+      }),
     ),
   };
   const monitoring = {
@@ -86,7 +98,7 @@ function build(opts: {
     monitoring as never,
     outbox as never,
   );
-  return { svc, outbox, upsert };
+  return { svc, outbox, upsert, hm };
 }
 
 const channel = (over: Record<string, unknown>) => ({
@@ -156,3 +168,121 @@ describe('NotificationEvaluatorService digest (MODEL-SERVE-031)', () => {
     expect(outbox.enqueueDigest).not.toHaveBeenCalled();
   });
 });
+
+describe('NotificationEvaluatorService rule B / silences (MODEL-HEALTH-V2)', () => {
+  // A running model, so status words read alert / warning, not offline.
+  beforeEach(() => runningDeploy(true));
+  afterEach(() => runningDeploy(false));
+
+  it('an acknowledged alert at the same level is not sent again', async () => {
+    const { svc, outbox } = build({
+      prevStatus: 'WARN',
+      next: health('ALERT', 'DRIFT_CRITICAL'),
+      channels: [channel({})],
+      handling: { ack: { severity: 'CRITICAL', reason: 'DRIFT_CRITICAL' } },
+    });
+    await svc.sweep();
+    expect(outbox.enqueueInTx).toHaveBeenCalled();
+    expect(outbox.enqueueDigest).not.toHaveBeenCalled();
+  });
+
+  it('an acknowledged alert that gets worse is sent', async () => {
+    const { svc, outbox } = build({
+      prevStatus: 'WARN',
+      next: health('ALERT', 'DRIFT_CRITICAL'),
+      channels: [channel({})],
+      handling: { ack: { severity: 'WARNING', reason: 'DRIFT_WARN' } },
+    });
+    await svc.sweep();
+    expect(outbox.enqueueDigest).toHaveBeenCalledTimes(1);
+  });
+
+  it('plant maintenance sends nothing but keeps the event', async () => {
+    const { svc, outbox } = build({
+      prevStatus: 'OK',
+      next: health('ALERT', 'DRIFT_CRITICAL'),
+      channels: [channel({})],
+      handling: { maintenance: { endsAt: new Date(Date.now() + 3_600_000) } },
+    });
+    await svc.sweep();
+    expect(outbox.enqueueInTx).toHaveBeenCalled();
+    expect(outbox.enqueueDigest).not.toHaveBeenCalled();
+  });
+});
+
+describe('NotificationEvaluatorService ack lifetime (MODEL-HEALTH-V2)', () => {
+  beforeEach(() => runningDeploy(true));
+  afterEach(() => runningDeploy(false));
+
+  it('an old acknowledgement never silences a NEW episode', async () => {
+    const { svc, outbox, hm } = build({
+      prevStatus: 'OK',
+      next: health('ALERT', 'DRIFT_CRITICAL'),
+      channels: [channel({})],
+      handling: { ack: { severity: 'CRITICAL', reason: 'DRIFT_CRITICAL' } },
+    });
+    await svc.sweep();
+    expect(hm.modelHealthAck.updateMany).toHaveBeenCalled();
+    expect(outbox.enqueueDigest).toHaveBeenCalledTimes(1);
+  });
+
+  it('a silent exit (stopped mid-alert) closes the acknowledgement', async () => {
+    const { svc, outbox, hm } = build({
+      prevStatus: 'ALERT',
+      next: health('OFF', null),
+      channels: [channel({})],
+      handling: { ack: { severity: 'CRITICAL', reason: 'DRIFT_CRITICAL' } },
+    });
+    await svc.sweep();
+    expect(hm.modelHealthAck.updateMany).toHaveBeenCalled();
+    expect(outbox.enqueueDigest).not.toHaveBeenCalled();
+  });
+});
+
+describe('NotificationEvaluatorService first evaluation (MODEL-HEALTH-TIMELINE)', () => {
+  beforeEach(() => runningDeploy(true));
+  afterEach(() => runningDeploy(false));
+
+  it('records the opening event of a baseline that is already a problem, but sends nothing', async () => {
+    const { svc, outbox, hm } = build({
+      prevStatus: null,
+      next: health('ALERT', 'DRIFT_CRITICAL'),
+      channels: [channel({})],
+    });
+    await svc.sweep();
+    expect(outbox.enqueueInTx).toHaveBeenCalledTimes(1);
+    const params = (outbox.enqueueInTx.mock.calls as unknown[][])[0][1] as {
+      event: string;
+      severity: string;
+      fromStatus: string | null;
+      toStatus: string;
+      deliver: boolean;
+    };
+    expect(params).toMatchObject({
+      event: 'MONITORING_ALERT',
+      severity: 'CRITICAL',
+      fromStatus: null,
+      toStatus: 'alert',
+      deliver: false,
+    });
+    expect(outbox.enqueueDigest).not.toHaveBeenCalled();
+    expect(hm.modelHealthAck.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('records nothing for a baseline that is healthy', async () => {
+    const { svc, outbox } = build({
+      prevStatus: null,
+      next: health('OK', null),
+      channels: [channel({})],
+    });
+    await svc.sweep();
+    expect(outbox.enqueueInTx).not.toHaveBeenCalled();
+    expect(outbox.enqueueDigest).not.toHaveBeenCalled();
+  });
+});
+
+function runningDeploy(on: boolean) {
+  (deriveDeployStatuses as jest.Mock).mockResolvedValue(
+    on ? { m1: { status: 'running' } } : {},
+  );
+}

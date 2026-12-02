@@ -255,6 +255,42 @@ class ArtifactPresignRequest(BaseModel):
     sidecars: list[str] = Field(default_factory=list)
 
 
+class RangeControl(BaseModel):
+    """MODEL-IMPORT-016. One tag's operating range, raw engineering units."""
+
+    model_config = {"extra": "forbid"}
+    min: float
+    max: float
+
+    @model_validator(mode="after")
+    def ordered(self) -> "RangeControl":
+        if not self.max > self.min:
+            raise ValueError("range max must be greater than min")
+        return self
+
+
+class IdentityFeatureSpecRequest(BaseModel):
+    """MODEL-IMPORT-002. Write the empty-recipe feature spec beside a RAW
+    committed artifact. Only the artifact key and the target are sent: the
+    spec's content is never caller-supplied."""
+
+    model_config = {"extra": "forbid"}
+
+    source_key: str = Field(
+        ..., description="The committed artifact's data key (any stage)."
+    )
+    target_y: str | None = Field(
+        None, description="The lab tag a downstream run predicts."
+    )
+    #: MODEL-IMPORT-016. Per-tag operating range replacing the reference edges.
+    ranges: dict[str, RangeControl] | None = Field(None, max_length=2000)
+
+
+class IdentityFeatureSpecResponse(BaseModel):
+    feature_spec_key: str
+    feature_hash: str
+
+
 class ArtifactPresignResponse(BaseModel):
     data_url: str
     #: Keyed by the sidecar filename that was asked for. Null value = that
@@ -263,7 +299,9 @@ class ArtifactPresignResponse(BaseModel):
     #: From the artifact's own bytes, so the container can verify what it
     #: downloaded against what NestJS recorded on the run row.
     checksum: str
-    row_count: int
+    #: Null only for the CSV export (`export.csv`), which is not a parquet
+    #: frame — every committed parquet artifact always reports its count.
+    row_count: int | None
     #: MODEL-SERVE-007-T06. The bucket `source_key` is relative to, so a run
     #: manifest can record a LOCATION rather than half of one. This service is
     #: the only component that knows the bucket name — NestJS has no S3
@@ -370,6 +408,10 @@ class ModelRunPredictionsResponse(BaseModel):
     #: Residual population SD, computed over the full frame — the number the
     #: Actual-vs-Predicted and Residual charts draw their ±k·SD bands around.
     residual_sd: float
+    #: Population SD of the lab values (y_true) over the full frame.
+    y_true_sd: float
+    #: Population SD of the predictions (y_pred) over the full frame.
+    y_pred_sd: float
     #: Cross-check only. The run's own `metrics.json` (`r2`/`rmse`, already
     #: on the `ModelTrainingRun` row) are the numbers the UI displays; this
     #: is recomputed from `predictions.parquet` so a divergence between the
@@ -426,6 +468,8 @@ class RunPredictionsBatchItem(BaseModel):
     source_key: str
     row_count: int | None = None
     residual_sd: float | None = None
+    y_true_sd: float | None = None
+    y_pred_sd: float | None = None
     residual_rmse_check: float | None = None
     y_true_min: float | None = None
     y_true_max: float | None = None
@@ -899,6 +943,47 @@ class SqlMaterializeSpec(BaseModel):
     tags: Optional[list[str]] = None
 
 
+class CsvMaterializeSpec(BaseModel):
+    """A stored CSV data-source file, averaged into time buckets (CSV-B3).
+
+    Not raw rows: every later stage holds its whole frame in memory, so a CSV
+    becomes a frame the way a PI summary does. `interval` is the bucket width
+    (`<number><s|m|h|d>`, the same grammar as `PIFetchRequest.summary_duration`).
+    `object_key` comes from the source's server-owned config, never from the
+    browser; the service re-checks its shape before reading.
+    """
+
+    object_key: str = Field(..., examples=["csv-sources/src-1/up-1/data.csv"])
+    #: Tags (file columns) to include, in this order.
+    tags: list[str] = Field(..., min_length=1)
+    timestamp_column: str = Field(..., examples=["timestamp"])
+    interval: str = Field("1m", examples=["1m"])
+    #: Naive Bangkok wall-clock, both inclusive. Omitted means the whole file.
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+
+
+#: MODEL-IMPORT-007. Upper bound on inline reference rows. The backend caps the
+#: same number before forwarding; this is the connector's own guard.
+INLINE_ROWS_MAX = 200_000
+
+
+class InlineRowsMaterializeSpec(BaseModel):
+    """MODEL-IMPORT-007. Rows the caller already holds (an uploaded model's
+    reference JSON), written as a raw artifact with no fetch.
+
+    Row-major like a SQL result, so it goes through the same
+    `frame_service.from_sql_response`: anything that parses as a number is
+    Good, anything else (null included) is a Bad hole. No credentials, no
+    source system: the rows are data, parsed, never executed.
+    """
+
+    timestamp_column: str = Field("timestamp", examples=["timestamp"])
+    #: Columns to keep as tags, in this order.
+    tags: list[str] = Field(..., min_length=1)
+    rows: list[dict[str, Any]] = Field(..., min_length=1, max_length=INLINE_ROWS_MAX)
+
+
 class HoldoutSplitRequest(BaseModel):
     """DS-LAKE-018-T03: the raw validation holdout window, selected at Step 2
     (`describeHoldoutSelection`, apps/client/lib/holdout.ts). Same string
@@ -929,6 +1014,10 @@ class MaterializeRequest(BaseModel):
     target_key: str = Field(..., examples=["ds-1/v1.parquet"])
     pi: Optional[PIFetchRequest] = None
     sql: Optional[SqlMaterializeSpec] = None
+    #: CSV-B3. A stored CSV source file, averaged into time buckets.
+    csv: Optional[CsvMaterializeSpec] = None
+    #: MODEL-IMPORT-007. Rows supplied inline (an uploaded model's reference).
+    rows: Optional[InlineRowsMaterializeSpec] = None
     #: Committed keys are immutable; only a retry writing a tmp key sets this.
     overwrite: bool = False
     #: DS-LAKE-018-T03. Absent means no holdout — behaves exactly as today.
@@ -936,10 +1025,13 @@ class MaterializeRequest(BaseModel):
 
     @model_validator(mode="after")
     def exactly_one_source(self) -> "MaterializeRequest":
-        if (self.pi is None) == (self.sql is None):
+        given = [
+            s for s in (self.pi, self.sql, self.csv, self.rows) if s is not None
+        ]
+        if len(given) != 1:
             raise ValueError(
-                "Provide exactly one of 'pi' or 'sql'. A materialize with both "
-                "is ambiguous, and one with neither has nothing to read."
+                "Provide exactly one of 'pi', 'sql', 'csv' or 'rows'. A materialize "
+                "with several is ambiguous, and one with none has nothing to read."
             )
         return self
 
@@ -1025,6 +1117,23 @@ class InferenceWindowMaterializeRequest(BaseModel):
                 "is ambiguous, and one with neither has nothing to read."
             )
         return self
+
+
+class ReferenceCompareRequest(BaseModel):
+    """MODEL-IMPORT-010. Line an uploaded new version's scored reference rows up
+    with the CURRENT version's own inputs, built from the same rows.
+
+    `source_key` is the upload's import dataset artifact (raw reference rows),
+    `predictions_key` the upload's check run predictions, `feature_spec_key`
+    the current version's pinned recipe. All three are resolved by NestJS off
+    database rows, never taken from a browser.
+    """
+
+    source_key: str
+    predictions_key: str
+    feature_spec_key: str
+    feature_columns: list[str] = Field(..., min_length=1)
+    max_rows: int = Field(20000, ge=1, le=20000)
 
 
 class InferenceEvalFrameRequest(BaseModel):
@@ -1236,6 +1345,9 @@ class InferenceWindowTruthJoinResponse(BaseModel):
     #: MODEL-SERVE-046. Largest |predicted - actual| over this window's
     #: pairs; 0.0 when `n == 0`. The per-point residual status reads it.
     max_abs_residual: float = 0.0
+    #: Every pair's |predicted - actual|, one per pair (`len == n`). The
+    #: share-of-points status rule counts these against each band.
+    abs_residuals: list[float] = Field(default_factory=list)
 
 
 class InferenceWindowTruthSeriesRequest(BaseModel):
@@ -1475,6 +1587,9 @@ class FeatureConfigRequest(BaseModel):
     expr: Optional[str] = None
     vars: Optional[dict[str, str]] = None
     display: Optional[str] = None
+    #: MODEL-IMPORT-015. The produced column's name for a generated kind,
+    #: in place of the platform's own (an uploaded model's column name).
+    output: Optional[str] = None
 
     def to_step(self) -> dict[str, Any]:
         """Plain dict for `feature_service.apply_features`/`build_feature_spec`.
@@ -1497,11 +1612,36 @@ class FeatureConfigRequest(BaseModel):
             "expr",
             "vars",
             "display",
+            "output",
         ):
             value = getattr(self, name)
             if value is not None:
                 payload[name] = value
         return payload
+
+
+class ImportFeaturesRequest(BaseModel):
+    """MODEL-IMPORT-014. An uploaded model whose inputs are engineered
+    features: compute them from the raw import artifact with the platform's
+    own recipe engine, write the result as a new committed artifact (raw
+    readings + derived columns, NO scaling, no column drop), and write the
+    raw-input feature spec beside it — the recipe recorded, so live inference
+    replays the same features, and PSI references over the model's inputs.
+
+    The recipe is caller-supplied but bounded to the generated kinds
+    (lag/rolling/delta/arith/ratio/log): no formula, no user-named columns.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    source_key: str
+    target_key: str
+    features: list[FeatureConfigRequest] = Field(..., min_length=1, max_length=500)
+    #: The model's input columns (raw tags and/or derived names), in order.
+    inputs: list[str] = Field(..., min_length=1, max_length=2000)
+    target_y: str
+    #: MODEL-IMPORT-016. Per-tag operating range replacing the reference edges.
+    ranges: dict[str, RangeControl] | None = Field(None, max_length=2000)
 
 
 class FeaturesRequest(BaseModel):

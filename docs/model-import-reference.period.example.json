@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "target": "LAB_TAG.lab",
+  "inputs": [
+    "INPUT_TAG_1.PV",
+    "INPUT_TAG_2.PV"
+  ],
+  "metrics": {
+    "r2": 0.91,
+    "rmse": 0.42,
+    "mae": 0.31
+  },
+  "evaluationPeriod": {
+    "start": "2026-09-01T00:00:00+07:00",
+    "end": "2026-10-01T00:00:00+07:00"
+  },
+  "interval": "5m",
+  "trainedWith": {
+    "scikit-learn": "1.9.0"
+  },
+  "description": "Evaluated on September 2026; the platform reads the tags from PI over that period."
+}

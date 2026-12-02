@@ -35,9 +35,12 @@ export const NOTIFICATION_TOASTER_ID = 'notifications'
 /** At most this many toasts per poll; the rest collapse into one summary. */
 export const MAX_TOASTS = 3
 
-/** "Model A · Monitoring: Alert". */
+/** The server's plain headline ("Model A is critical"); an event from an
+ *  older server falls back to "Model A · Monitoring: Alert". */
 export function notificationToastTitle(item: NotificationEventItem): string {
-  return `${item.modelName} · ${notificationEventLabel(item.kind)}`
+  return (
+    item.headline ?? `${item.modelName} · ${notificationEventLabel(item.kind)}`
+  )
 }
 
 /**

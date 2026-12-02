@@ -1,5 +1,6 @@
 'use client'
 
+import { useRef } from 'react'
 import {
   ArrowRight,
   Building2,
@@ -9,10 +10,12 @@ import {
   X,
   AlertTriangle,
   AlertCircle,
+  DatabaseZap,
   Settings,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { ScrollMoreHint } from '@/components/scroll-more-hint'
 import { cn } from '@/lib/utils'
 import { workspaceIcons } from '@/store/workspace'
 import { useModels } from '@/hooks/workspace/use-models'
@@ -24,7 +27,13 @@ import {
 } from '@/components/workspace/workspace-quota'
 import { failedDeploys, isModelAbnormal } from '@/lib/model-status'
 import { isAbnormal as isAbnormalStatus } from '@/lib/overview-status'
+import {
+  dataSourceProblemsForWorkspace,
+  sourcesByWorkspace,
+} from '@/lib/data-source-health'
+import { useDataSourceHealth } from '@/hooks/use-data-source-health'
 import { OverviewAssetTree } from './overview-asset-tree'
+import { OverviewDataSources, panelStatus } from './overview-data-sources'
 import type { Workspace } from '@/types'
 import type { CanvasNode } from '@/services/canvas'
 
@@ -97,15 +106,33 @@ function PanelContent({
   const IconComponent =
     workspaceIcons.find(i => i.id === workspace.icon)?.icon ?? Building2
 
-  const isAbnormal = abnormalCount > 0
-  const statusBadgeClass = isAbnormal
-    ? 'border-destructive/40 bg-destructive/10 text-destructive'
-    : 'border-green-500/40 bg-green-500/10 text-green-700 dark:text-green-400'
+  // This workspace's data sources (shared read: the map and sidebar use it
+  // too). A source that is not delivering wins the status line, as on the map.
+  const sourceRows = useDataSourceHealth()
+  // Holds the scrolling body, so the "More below" hint can watch it.
+  const scrollBoxRef = useRef<HTMLDivElement>(null)
+  const workspaceSources =
+    sourceRows === null
+      ? null
+      : (sourcesByWorkspace(sourceRows)[workspace.id] ?? [])
+  const dataIssueCount = dataSourceProblemsForWorkspace(
+    sourceRows ?? [],
+    workspace.id,
+  ).length
 
-  const statusBadgeText = isAbnormal ? 'Abnormal' : 'All Systems Normal'
+  const { status: panelState, text: statusBadgeText } = panelStatus(
+    abnormalCount,
+    dataIssueCount,
+  )
+  const statusBadgeClass = {
+    data: 'border-purple-500/40 bg-purple-500/10 text-purple-700 dark:text-purple-300',
+    abnormal: 'border-destructive/40 bg-destructive/10 text-destructive',
+    normal:
+      'border-green-500/40 bg-green-500/10 text-green-700 dark:text-green-400',
+  }[panelState]
 
   return (
-    <div className="flex h-full w-full flex-col border-t border-border bg-card sm:w-75 sm:shrink-0 sm:border-l sm:border-t-0">
+    <div className="flex h-full w-full min-w-0 flex-col overflow-hidden border-t border-border bg-card sm:w-75 sm:shrink-0 sm:border-l sm:border-t-0">
       {/* Header */}
       <div className="shrink-0 border-b border-border bg-muted/20 px-4 py-4">
         <div className="flex items-start justify-between gap-3">
@@ -135,73 +162,107 @@ function PanelContent({
         </div>
       </div>
 
-      {/* Scrollable content */}
-      <ScrollArea className="min-h-0 flex-1">
-        <div>
-          {/* Status badge */}
-          <div className="border-b border-border/50 px-4 py-3">
-            <div
-              className={cn(
-                'flex w-full items-center justify-center rounded-md border px-3 py-2 text-xs font-semibold',
-                statusBadgeClass,
+      {/* Scrollable content. On a short screen the asset tree sits below
+          the fold: `ScrollMoreHint` says so (a fade + "More below") until
+          the reader reaches the end. */}
+      <div ref={scrollBoxRef} className="relative flex min-h-0 flex-1 flex-col">
+        {/* Overflow guard. Radix wraps the scroll content in a
+            `display: table` box that grows to its widest child, so one long
+            unbroken name (a model, a plant, a source) widened the whole panel
+            and pushed its content out; forcing that box to `block` gives the
+            rows a definite width, and their `truncate` then holds. */}
+        <ScrollArea className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+          <div className="min-w-0 max-w-full">
+            {/* Status badge */}
+            <div className="border-b border-border/50 px-4 py-3">
+              <div
+                className={cn(
+                  'flex w-full items-center justify-center rounded-md border px-3 py-2 text-xs font-semibold',
+                  statusBadgeClass,
+                )}
+              >
+                {panelState === 'data' && (
+                  <DatabaseZap
+                    aria-hidden="true"
+                    className="mr-1.5 h-3.5 w-3.5"
+                  />
+                )}
+                {panelState === 'abnormal' && (
+                  <AlertCircle
+                    aria-hidden="true"
+                    className="mr-1.5 h-3.5 w-3.5"
+                  />
+                )}
+                {statusBadgeText}
+              </div>
+
+              {failedCount > 0 && (
+                <div className="mt-2 flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700 dark:text-amber-400">
+                  <AlertTriangle
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0"
+                  />
+                  {failedCount} model deploy{failedCount > 1 ? 's' : ''} failed
+                </div>
               )}
-            >
-              {isAbnormal && (
-                <AlertCircle
-                  aria-hidden="true"
-                  className="mr-1.5 h-3.5 w-3.5"
-                />
-              )}
-              {statusBadgeText}
             </div>
 
-            {failedCount > 0 && (
-              <div className="mt-2 flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700 dark:text-amber-400">
-                <AlertTriangle
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 shrink-0"
-                />
-                {failedCount} model deploy{failedCount > 1 ? 's' : ''} failed
-              </div>
-            )}
-          </div>
-
-          {/* One Summary (MODEL-SERVE-040 folded Quota into it). The one status
+            {/* One Summary (MODEL-SERVE-040 folded Quota into it). The one status
               figure keeps the full-width cell on top (Von Restorff); under it
               the counts share one list — Equipment, then Models and Members
               against their cap (Proximity: all "what is in this workspace"). */}
-          <div className="border-b border-border/50 px-4 py-4">
-            <div className="mb-3 text-xs font-medium text-muted-foreground">
-              Summary
+            <div className="border-b border-border/50 px-4 py-4">
+              <div className="mb-3 text-xs font-medium text-muted-foreground">
+                Summary
+              </div>
+              <StatCell
+                label="Abnormal"
+                value={abnormalCount}
+                valueClass={
+                  abnormalCount > 0
+                    ? 'text-destructive'
+                    : 'text-green-700 dark:text-green-400'
+                }
+              />
+              <div className="mt-4">
+                <WorkspaceQuota
+                  quota={detail?.quota}
+                  owner={detail?.owner}
+                  loading={detailLoading}
+                >
+                  <div className="space-y-2">
+                    <CountRow
+                      label="Equipment"
+                      icon={Cpu}
+                      value={equipmentCount}
+                    />
+                    {workspaceSources !== null &&
+                      workspaceSources.length > 0 && (
+                        <CountRow
+                          label="Data sources not delivering"
+                          icon={DatabaseZap}
+                          value={dataIssueCount}
+                        />
+                      )}
+                  </div>
+                </WorkspaceQuota>
+              </div>
             </div>
-            <StatCell
-              label="Abnormal"
-              value={abnormalCount}
-              valueClass={
-                abnormalCount > 0
-                  ? 'text-destructive'
-                  : 'text-green-700 dark:text-green-400'
-              }
-            />
-            <div className="mt-4">
-              <WorkspaceQuota
-                quota={detail?.quota}
-                owner={detail?.owner}
-                loading={detailLoading}
-              >
-                <CountRow label="Equipment" icon={Cpu} value={equipmentCount} />
-              </WorkspaceQuota>
-            </div>
-          </div>
 
-          <OverviewAssetTree
-            plants={plants ?? []}
-            equipmentList={equipmentList}
-            models={models}
-            loading={modelsLoading}
-          />
-        </div>
-      </ScrollArea>
+            {/* Right under the Summary: with a source down, the equipment
+              and model statuses below cannot be trusted. */}
+            <OverviewDataSources sources={workspaceSources} />
+
+            <OverviewAssetTree
+              plants={plants ?? []}
+              equipmentList={equipmentList}
+              models={models}
+              loading={modelsLoading}
+            />
+          </div>
+        </ScrollArea>
+        <ScrollMoreHint boxRef={scrollBoxRef} />
+      </div>
 
       {/* Sticky actions footer, ordered by Laws of UX:
           - Von Restorff: the alert action is the one destructive control,
@@ -214,7 +275,7 @@ function PanelContent({
             workspace links (Overview → Data Management → Settings). */}
       <div className="shrink-0 space-y-3 border-t border-border bg-card/80 px-4 py-4">
         <div className="space-y-2">
-          {alarmCount > 0 && (
+          {(alarmCount > 0 || dataIssueCount > 0) && (
             <Button
               variant="destructive"
               size="sm"

@@ -86,7 +86,7 @@ function EvaluationBody({ model }: { model: AIModel }) {
           />
         </div>
         <Button
-          className="h-8 gap-2"
+          size="sm"
           onClick={() => void ev.importRange()}
           disabled={ev.loading || ev.rangeError !== null}
         >

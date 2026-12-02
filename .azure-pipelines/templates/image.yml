@@ -7,14 +7,29 @@ parameters:
     type: string
   - name: serviceConnection
     type: string
+  # Space-separated `--build-arg KEY=value` flags.
+  - name: buildArgs
+    type: string
+    default: ''
+  # Run before the build, e.g. to set a variable that buildArgs reads.
+  - name: preSteps
+    type: stepList
+    default: []
 
 jobs:
   - job: image_${{ parameters.name }}
     displayName: Image ${{ parameters.name }}
-    timeoutInMinutes: 45
+    timeoutInMinutes: 60
     steps:
-      # Build context is the repo root: both images need packages/py-scaling.
-      - script: docker build -f ${{ parameters.dockerfile }} -t "$(ACR_NAME).azurecr.io/${{ parameters.repository }}:$(Build.SourceVersion)" .
+      - ${{ each step in parameters.preSteps }}:
+          - ${{ step }}
+      # Build context is the repo root for every image (workspace packages and
+      # packages/py-scaling live outside the app folders).
+      - script: >
+          DOCKER_BUILDKIT=1 docker build
+          -f ${{ parameters.dockerfile }}
+          ${{ parameters.buildArgs }}
+          -t "$(ACR_NAME).azurecr.io/${{ parameters.repository }}:$(Build.SourceVersion)" .
         displayName: Build
       - task: AzureCLI@2
         displayName: Push

@@ -1,7 +1,8 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
-import { format } from 'date-fns'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { format, formatDistanceStrict } from 'date-fns'
+import { compressTimeline } from '@/lib/time-gap-compress'
 import { Activity } from 'lucide-react'
 import type { AIModel } from '@/types'
 import { useLiveError } from '@/hooks/model/use-live-error'
@@ -30,6 +31,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { ChartZoomControls } from '@/components/charts/chart-zoom-controls'
 import { computeMetrics } from '@/lib/model-evaluation'
 import { MonitoringRangeBar } from './monitoring-range-bar'
+import { ModelHealthSection } from './model-health-section'
+import { rangeCovering } from '@/lib/model-health-timeline'
 import { ActualVsPredictChart } from './actual-vs-predict-chart'
 import {
   ResidualChart,
@@ -165,6 +168,10 @@ interface Props {
   /** The serving version's test-split residual SD, for the Residual chart's
    *  bands while the range is too thin for its own. */
   referenceSd?: number | null
+  /** MODEL-IMPORT-020. Column -> equation of calculated inputs. */
+  equations?: Record<string, string>
+  /** The live version was uploaded (equations shown as input names). */
+  uploaded?: boolean
 }
 
 /**
@@ -189,6 +196,8 @@ export function ModelMonitoringTab({
   model,
   refreshKey = 0,
   referenceSd = null,
+  equations,
+  uploaded = false,
 }: Props) {
   const [range, setRange] = useState<TimeRange>('24h')
   const [brush, setBrush] = useState<BrushWindow>({})
@@ -245,9 +254,15 @@ export function ModelMonitoringTab({
   )
   const stats = useMemo(() => windowStats(visible), [visible])
 
+  // The SD the bands are drawn from on BOTH charts: the version's own
+  // test-split SD whenever it has one, the same one the status pill grades
+  // against. This range's SD only for a version without one.
+  const bandSd =
+    referenceSd !== null && referenceSd > 0 ? referenceSd : stats.sd
+
   const rows = useMemo(
-    () => buildMonitoringRows(points, stats.sd),
-    [points, stats.sd],
+    () => buildMonitoringRows(points, bandSd),
+    [points, bandSd],
   )
 
   // MODEL-SERVE-008-T04. The dense serving-plane series joins the SAME time
@@ -403,6 +418,30 @@ export function ModelMonitoringTab({
     [],
   )
 
+  // Long silences (a stopped schedule, deleted history) squeezed out of the
+  // time axis of BOTH charts, so two bursts of data do not sit at opposite
+  // edges. The charts draw on the compressed position; every label and
+  // tooltip maps it back to the real time, and each silence is marked.
+  const timeline = useMemo(
+    () => compressTimeline(rowsWithBand.map(r => r.t)),
+    [rowsWithBand],
+  )
+  const chartRows = useMemo(
+    () =>
+      timeline.gaps.length === 0
+        ? rowsWithBand
+        : rowsWithBand.map(r => ({ ...r, t: timeline.toX(r.t) })),
+    [rowsWithBand, timeline],
+  )
+  const chartTick = useCallback(
+    (x: number) => tickFormatter(timeline.fromX(x)),
+    [tickFormatter, timeline],
+  )
+  const chartTooltip = useCallback(
+    (x: number) => tooltipFormatter(timeline.fromX(x)),
+    [tooltipFormatter, timeline],
+  )
+
   const yDomain = useMemo<[number, number]>(() => {
     // MODEL-SERVE-011-T19. EVERY SERIES THE CHART ACTUALLY DRAWS, read off
     // the rows it is actually handed.
@@ -423,7 +462,7 @@ export function ModelMonitoringTab({
     const lo = Math.min(...values)
     const hi = Math.max(...values)
 
-    const effectiveSd = stats.sd > 0 ? stats.sd : unpairedSd
+    const effectiveSd = bandSd > 0 ? bandSd : unpairedSd
     const bandSpan = effectiveSd * 2
     const dataSpan = hi - lo
     const span = Math.max(dataSpan, bandSpan * 3)
@@ -431,15 +470,31 @@ export function ModelMonitoringTab({
     const mid = (lo + hi) / 2
 
     return [mid - span / 2 - pad, mid + span / 2 + pad]
-  }, [rowsWithBand, stats.sd, unpairedSd])
+  }, [rowsWithBand, bandSd, unpairedSd])
 
   const changeRange = (r: TimeRange) => {
     setRange(r)
     setBrush({})
   }
 
+  // MODEL-HEALTH-TIMELINE. "Show on chart" from the Health section: the
+  // smallest range that still shows the episode, then scroll to the charts.
+  const chartsRef = useRef<HTMLDivElement>(null)
+  const showOnChart = (fromIso: string) => {
+    changeRange(rangeCovering(fromIso, Date.now()))
+    chartsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   return (
     <div className="flex flex-col gap-5">
+      <ModelHealthSection
+        modelId={model.id}
+        modelName={model.name}
+        refreshKey={refreshKey}
+        onShowOnChart={showOnChart}
+      />
+
+      <div ref={chartsRef} className="scroll-mt-4" />
       <MonitoringRangeBar
         range={range}
         onRange={changeRange}
@@ -641,13 +696,27 @@ export function ModelMonitoringTab({
             // that is the limit MODEL-SERVE-008-T05's own sentence states.
             <EmptyTruth error={truthError} coverage={coverage} />
           ) : (
-            <ActualVsPredictChart
-              rows={rowsWithBand}
-              brush={brush}
-              tickFormatter={tickFormatter}
-              tooltipFormatter={tooltipFormatter}
-              yDomain={yDomain}
-            />
+            <>
+              {timeline.gaps.length > 0 && (
+                <p className="mb-2 text-xs text-muted-foreground">
+                  {timeline.gaps
+                    .map(
+                      g =>
+                        `No data ${format(g.start, 'd MMM HH:mm')} → ${format(g.end, 'd MMM HH:mm')} (${formatDistanceStrict(g.start, g.end)})`,
+                    )
+                    .join(' · ')}{' '}
+                  — shortened on the time axis of both charts.
+                </p>
+              )}
+              <ActualVsPredictChart
+                rows={chartRows}
+                brush={brush}
+                tickFormatter={chartTick}
+                tooltipFormatter={chartTooltip}
+                yDomain={yDomain}
+                gaps={timeline.gaps}
+              />
+            </>
           )}
         </div>
       </div>
@@ -748,10 +817,11 @@ export function ModelMonitoringTab({
             <EmptyTruth error={truthError} coverage={coverage} />
           ) : (
             <ResidualChart
-              rows={rowsWithBand}
+              rows={chartRows}
               brush={brush}
-              tickFormatter={tickFormatter}
-              tooltipFormatter={tooltipFormatter}
+              tickFormatter={chartTick}
+              tooltipFormatter={chartTooltip}
+              gaps={timeline.gaps}
               // MODEL-SERVE-011-T16. The guardlines had nothing to draw with
               // before the lab joins: `stats.sd` is the residual SD, which is
               // 0 until there are at least two measured pairs. Fall back to
@@ -793,6 +863,8 @@ export function ModelMonitoringTab({
           report={inputDrift}
           loading={inputDriftLoading}
           unavailableReason={inputDriftUnavailableReason}
+          equations={equations}
+          equationAsName={uploaded}
         />
       </div>
     </div>

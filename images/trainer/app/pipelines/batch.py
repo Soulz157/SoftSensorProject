@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
-from softsensor_scaling import assert_scaling_coverage, to_model_ready
+from softsensor_scaling import assert_model_input_coverage, to_model_input
 
 from api import RunApi
 from artifacts import ArtifactSet, PARQUET_CONTENT_TYPE
@@ -106,7 +106,14 @@ def run_batch_scoring(context: RunContext, api: RunApi) -> int:
     # the same guard apps/serving's rows_to_predictions applies, shared via
     # softsensor_scaling so the two implementations cannot disagree about
     # which tags need recorded fit state (the empty-scaling-array trap).
-    assert_scaling_coverage(feature_columns, scalers, scaling_params)
+    # MODEL-IMPORT-001: an imported model records no scaling params and takes
+    # raw values, so there is nothing to cover for it.
+    assert_model_input_coverage(
+        feature_columns,
+        scalers,
+        scaling_params,
+        algorithm=spec.get("algorithm"),
+    )
 
     parquet_file = pq.ParquetFile(input_path)
     _assert_columns_present(parquet_file, feature_columns)
@@ -134,8 +141,12 @@ def run_batch_scoring(context: RunContext, api: RunApi) -> int:
             # states the identical requirement).
             frame = frame[feature_columns]
 
-            scaled, _ = to_model_ready(
-                frame, feature_columns, scalers, fitted_params=scaling_params
+            scaled, _ = to_model_input(
+                frame,
+                feature_columns,
+                scalers,
+                fitted_params=scaling_params,
+                algorithm=spec.get("algorithm"),
             )
             if sequence:
                 predictions, carry = _score_sequence_chunk(

@@ -4,6 +4,12 @@ import { useModels } from '@/hooks/workspace/use-models'
 import { useWorkspaceModelLimit } from '@/hooks/workspace/use-workspace-model-limit'
 import type { SavedDataset } from '@/store/datasets'
 import {
+  mpImportFileAtom,
+  mpPathAtom,
+  mpTargetModelAtom,
+  clearImportDraftAtom,
+} from '@/store/model-import'
+import {
   MP_TOTAL_STEPS,
   mpAcceptanceCriteriaAtom,
   mpCurrentStepAtom,
@@ -143,6 +149,13 @@ export function useModelPipelineNav(): UsePipelineNavResult {
   const [criticalSd, setCriticalSdAtom] = useAtom(mpRetrainCriticalSdAtom)
   const [driftMonitor, setDriftMonitorAtom] = useAtom(mpDriftMonitorAtom)
   const trainState = useAtomValue(mpTrainStateAtom)
+  // MODEL-IMPORT-005. On the upload path Step 1 also needs the model file.
+  const path = useAtomValue(mpPathAtom)
+  const importFile = useAtomValue(mpImportFileAtom)
+  // MODEL-IMPORT-006-T04. A new version keeps its model's name and takes no new
+  // model slot, so neither the name clash nor the model limit applies.
+  const newVersion = useAtomValue(mpTargetModelAtom) !== null
+  const clearImportDraft = useSetAtom(clearImportDraftAtom)
   const setTrainState = useSetAtom(mpTrainStateAtom)
   const setCreatedModelId = useSetAtom(mpCreatedModelIdAtom)
   const setSelectedMetrics = useSetAtom(mpSelectedMetricsAtom)
@@ -162,9 +175,10 @@ export function useModelPipelineNav(): UsePipelineNavResult {
             workspaceId !== '' &&
             plantId !== '' &&
             equipmentId !== '' &&
-            !nameConflict &&
-            modelLimitNote === null &&
-            selectedDataset !== null
+            (newVersion || !nameConflict) &&
+            (newVersion || modelLimitNote === null) &&
+            selectedDataset !== null &&
+            (path !== 'upload' || importFile !== null)
           )
         case 2:
           // Dataset Review configures nothing of its own — it only requires
@@ -201,6 +215,9 @@ export function useModelPipelineNav(): UsePipelineNavResult {
       modelLimitNote,
       selectedDataset,
       trainState,
+      path,
+      importFile,
+      newVersion,
     ],
   )
 
@@ -304,6 +321,10 @@ export function useModelPipelineNav(): UsePipelineNavResult {
     // (use-create-model.ts), so a draft keyed to the OLD workspace must
     // not survive; the next meaningful edit creates a fresh one.
     setServerDraftId(null)
+    // The upload belongs to that dropped draft, so it goes too — but the
+    // Train / Upload choice stays: picking a workspace or plant after
+    // choosing Upload must not flip the wizard back to Train.
+    clearImportDraft()
     // Added rows now always train (2026-10-14) — a workspace change must not
     // carry one model's rows into the next.
     setExtraVariants({})
@@ -331,6 +352,7 @@ export function useModelPipelineNav(): UsePipelineNavResult {
     setCurrentStep,
     setServerDraftId,
     setExtraVariants,
+    clearImportDraft,
   ])
 
   return {

@@ -53,12 +53,18 @@ from intergrations.object_store import (
     status_column,
 )
 from intergrations.object_store import missing_pct as _missing_pct
+from intergrations.object_store import (
+    is_committed_artifact_key,
+    is_draft_run_key,
+    is_model_run_key,
+)
 from schemas.preprocess import (
     EvalFrameCell,
     EvalFrameRow,
     FeatureConfigRequest,
     InferenceEvalFrameRequest,
     InferenceWindowMaterializeRequest,
+    ReferenceCompareRequest,
 )
 from services.boxplot_service import good_values
 from services.data_service import parse_interval
@@ -198,6 +204,15 @@ def _scaled_feature_stats(
     uncovered tag must not fail the whole window), so a bug in this
     partition itself raises loudly rather than silently re-fitting.
     """
+    # MODEL-IMPORT-004. An imported model's artifact is raw and nothing scaled
+    # it, so its live window is summarised in raw units — the same units its
+    # `column_stats.json` baseline was built in. (Without this the function
+    # found no scalingParams, covered nothing, and returned None: live drift
+    # was silently blind for every imported model.)
+    if spec.get("rawInput"):
+        raw_covered = [c for c in feature_columns if c in frame.columns]
+        return {c: _column_aggregate(frame[c]) for c in raw_covered} or None
+
     scalers = {entry["tag"]: entry["method"] for entry in (spec.get("scaling") or [])}
     fitted_params = spec.get("scalingParams") or {}
 
@@ -325,6 +340,18 @@ def _tag_observations(
     return out
 
 
+def _recipe_steps(spec: Mapping[str, Any]) -> list:
+    """A pinned feature spec's recipe as the steps `apply_features` runs."""
+    return [
+        FeatureConfigRequest(
+            id=entry.get("name") or f"f{i}",
+            name=entry.get("name"),
+            **entry.get("config", {}),
+        ).to_step()
+        for i, entry in enumerate(spec.get("features", []))
+    ]
+
+
 def _build_window_frame(store, request) -> tuple[pd.DataFrame, dict, pd.Timestamp, pd.Timestamp]:
     """Fetch -> apply the pinned recipe's features -> trim to the window.
 
@@ -339,14 +366,7 @@ def _build_window_frame(store, request) -> tuple[pd.DataFrame, dict, pd.Timestam
     `__status` sidecar and the computed feature columns.
     """
     spec = store.get_json(request.feature_spec_key)
-    step_configs = [
-        FeatureConfigRequest(
-            id=entry.get("name") or f"f{i}",
-            name=entry.get("name"),
-            **entry.get("config", {}),
-        ).to_step()
-        for i, entry in enumerate(spec.get("features", []))
-    ]
+    step_configs = _recipe_steps(spec)
 
     # T04: the recipe's own compound lookback, in ROWS (packages/py-scaling
     # softsensor_scaling.features.max_replay_lookback) — converted to a
@@ -675,4 +695,74 @@ def evaluation_frame(store, request: InferenceEvalFrameRequest) -> dict[str, Any
         "feature_columns": list(request.feature_columns),
         "display_tags": list(request.display_tags),
         "unusable_rows": unusable,
+    }
+
+
+def reference_compare_frame(store, request: ReferenceCompareRequest) -> dict[str, Any]:
+    """MODEL-IMPORT-010. The rows on which an uploaded new version and the
+    version it would replace can BOTH be scored, from the upload's own
+    reference rows.
+
+    The current version's recipe is replayed over the raw reference frame
+    exactly as for an inference window (same `apply_features`), then joined on
+    time with the upload's scored rows. A row is kept only when every one of
+    the current version's inputs is Good there, so both models are judged on
+    the identical rows and lab values. Nothing is written.
+
+    A reference that lacks a raw tag the current version needs is refused by
+    name: the comparison would otherwise be on a different row set than the
+    one it claims.
+    """
+    if not is_committed_artifact_key(request.source_key):
+        raise ValueError(f"'{request.source_key}' is not a committed artifact data key.")
+    key = request.predictions_key
+    if not (is_draft_run_key(key) or is_model_run_key(key)):
+        raise ValueError(f"'{key}' is not a well-formed training-run output key.")
+
+    spec = store.get_json(request.feature_spec_key)
+    steps = _recipe_steps(spec)
+    frame = store.get_frame(request.source_key)
+    try:
+        frame = apply_features(frame, steps)
+    except (KeyError, ValueError) as err:
+        raise ValueError(
+            "The current version's features could not be built from the "
+            f"reference rows ({err}). Add the tags it reads to the reference file."
+        ) from err
+    missing = [c for c in request.feature_columns if c not in frame.columns]
+    if missing:
+        raise ValueError(
+            "The reference rows do not carry what the current version reads: "
+            f"{', '.join(sorted(missing)[:8])}. Add those tags to the reference "
+            "file to compare on the same rows."
+        )
+
+    predictions = store.get_frame(key)
+    if set(predictions.columns) != {TIMESTAMP_COLUMN, "y_true", "y_pred"}:
+        raise ValueError(f"'{key}' is not a predictions frame.")
+
+    joined = predictions.merge(frame, on=TIMESTAMP_COLUMN, how="inner")
+    usable = pd.Series(True, index=joined.index)
+    for column in request.feature_columns:
+        status = status_column(column)
+        if status in joined.columns:
+            usable &= joined[status] == STATUS_GOOD
+        usable &= joined[column].notna()
+    kept = joined.loc[usable].sort_values(TIMESTAMP_COLUMN)
+    if len(kept) > request.max_rows:
+        kept = kept.iloc[: request.max_rows]
+
+    rows = [
+        {
+            "timestamp": utc_iso(rec[TIMESTAMP_COLUMN]),
+            "y_true": float(rec["y_true"]),
+            "y_pred_upload": float(rec["y_pred"]),
+            "features": {c: float(rec[c]) for c in request.feature_columns},
+        }
+        for rec in kept.to_dict("records")
+    ]
+    return {
+        "rows": rows,
+        "upload_rows": int(len(predictions)),
+        "skipped_rows": int(len(predictions) - len(rows)),
     }

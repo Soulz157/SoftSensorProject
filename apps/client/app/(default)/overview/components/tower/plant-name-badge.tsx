@@ -1,4 +1,4 @@
-import { CheckCircle2, AlertCircle } from 'lucide-react'
+import { CheckCircle2, AlertCircle, DatabaseZap } from 'lucide-react'
 import { DEFAULT_SQUASH, GRID, SLAB, U } from '@/lib/iso-tower'
 import {
   toBinaryStatus,
@@ -6,6 +6,7 @@ import {
   type EquipmentAlertChip,
 } from '@/lib/overview-status'
 import { type NodeStatus } from '@/store/status-colors'
+import { DATA_ISSUE_META } from '@/lib/data-source-health'
 import { skinFor } from './tower-skin'
 
 const BADGE_PAD = 8
@@ -24,6 +25,8 @@ interface PlantNameBadgeProps {
   cx: number
   cy: number
   status: NodeStatus
+  /** A data source problem: purple dot, ring and a database icon. */
+  dataIssue?: boolean
   /** Abnormal / total equipment; null when every equipment is Normal. */
   chip: EquipmentAlertChip | null
   name: string
@@ -45,15 +48,23 @@ export function PlantNameBadge({
   cx,
   cy,
   status,
+  dataIssue = false,
   chip,
   name,
   isDark,
   squash = DEFAULT_SQUASH,
 }: PlantNameBadgeProps) {
   const bin = toBinaryStatus(status)
-  const statusColor = BINARY_STATUS_META[bin].color
-  const StatusIcon = bin === 'abnormal' ? AlertCircle : CheckCircle2
-  const sk = skinFor(status)
+  // Colour is never alone (DESIGN.md): the data issue swaps the icon too.
+  const statusColor = dataIssue
+    ? DATA_ISSUE_META.color
+    : BINARY_STATUS_META[bin].color
+  const StatusIcon = dataIssue
+    ? DatabaseZap
+    : bin === 'abnormal'
+      ? AlertCircle
+      : CheckCircle2
+  const sk = skinFor(status, dataIssue)
 
   const displayName = name.length > 12 ? `${name.slice(0, 11)}…` : name
   const nameW = Math.max(24, displayName.length * CHAR_W)
@@ -115,7 +126,7 @@ export function PlantNameBadge({
         width={ICON}
         height={ICON}
         color={statusColor}
-        data-status-icon={bin}
+        data-status-icon={dataIssue ? 'data' : bin}
       />
       {countText && (
         <text

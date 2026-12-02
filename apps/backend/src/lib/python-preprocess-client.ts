@@ -62,6 +62,76 @@ export async function presignArtifact(input: {
   return PresignArtifactSchema.parse(res);
 }
 
+const PresignModelImportSchema = z.object({
+  data_url: z.string().url(),
+  /** sha256, hex, re-hashed by the connector from the stored bytes. */
+  checksum: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
+/**
+ * MODEL-IMPORT-004. A short-lived read URL for ONE uploaded model, for the
+ * sandbox container that loads it. Only the prefix is sent; the connector
+ * derives the key and refuses anything that is not an import prefix.
+ */
+export async function presignModelImport(input: {
+  key_prefix: string;
+}): Promise<z.infer<typeof PresignModelImportSchema>> {
+  const res = await postToPython<unknown>(
+    '/v1/model-imports/presign',
+    input,
+    PYTHON_TIMEOUT.metadata,
+  );
+  return PresignModelImportSchema.parse(res);
+}
+
+const IdentityFeatureSpecSchema = z.object({
+  feature_spec_key: z.string().min(1),
+  feature_hash: z.string().min(1),
+});
+
+/**
+ * MODEL-IMPORT-002. Writes the empty-recipe `feature_spec.json` beside a RAW
+ * artifact (no features, nothing scaled). The spec's content is decided by the
+ * connector, never by the caller — only the artifact key and the target go up.
+ */
+export async function writeIdentityFeatureSpec(input: {
+  source_key: string;
+  target_y: string;
+  /** MODEL-IMPORT-016. Per-tag operating range. */
+  ranges?: Record<string, { min: number; max: number }>;
+}): Promise<z.infer<typeof IdentityFeatureSpecSchema>> {
+  const res = await postToPython<unknown>(
+    '/v1/preprocess/artifacts/identity-spec',
+    input,
+    PYTHON_TIMEOUT.metadata,
+  );
+  return IdentityFeatureSpecSchema.parse(res);
+}
+
+/**
+ * The CSV EXPORT artifact through the same `/artifacts/presign` endpoint.
+ * `row_count` is `null` for it — `export.csv` is not a parquet frame, so the
+ * connector does not read a footer off it — which `PresignArtifactSchema`
+ * rightly refuses for every parquet caller. A separate schema, the same
+ * reasoning as `PresignRunObjectSchema` below: the export download only needs
+ * the URL, and loosening the shared schema would weaken the training path's
+ * guarantee to accommodate it.
+ */
+const PresignExportSchema = PresignArtifactSchema.extend({
+  row_count: z.number().int().nonnegative().nullable(),
+});
+
+export async function presignExportArtifact(input: {
+  source_key: string;
+}): Promise<z.infer<typeof PresignExportSchema>> {
+  const res = await postToPython<unknown>(
+    '/v1/preprocess/artifacts/presign',
+    { source_key: input.source_key, sidecars: [] },
+    PYTHON_TIMEOUT.metadata,
+  );
+  return PresignExportSchema.parse(res);
+}
+
 /**
  * EXACTLY ONE of `model_id` / `draft_id` — mirrors the Python schema's own
  * `exactly_one_owner` validator. A run started from the wizard has no
@@ -312,6 +382,9 @@ const InferenceWindowTruthJoinSchema = z.object({
   // MODEL-SERVE-046. Worst single |residual| in the window; python from before
   // this field omits it, and 0 is its "nothing paired" value.
   max_abs_residual: z.number().nonnegative().default(0),
+  // Every pair's |residual|, one per pair. Python from before this field
+  // omits it: [] then, and the window counts as unrecorded (no evidence).
+  abs_residuals: z.array(z.number().nonnegative()).default([]),
 });
 
 export type InferenceWindowTruthJoinResult = z.infer<
@@ -747,6 +820,9 @@ const RunPredictionsSchema = z.object({
   source_key: z.string().min(1),
   row_count: z.number().int().nonnegative(),
   residual_sd: z.number(),
+  // Optional so an older python mid-deploy still parses.
+  y_true_sd: z.number().nullable().optional(),
+  y_pred_sd: z.number().nullable().optional(),
   residual_rmse_check: z.number(),
   y_true_min: z.number(),
   y_true_max: z.number(),
@@ -835,6 +911,8 @@ const RunPredictionsBatchItemSchema = z.object({
   source_key: z.string().min(1),
   row_count: z.number().int().nonnegative().nullable(),
   residual_sd: z.number().nullable(),
+  y_true_sd: z.number().nullable().optional(),
+  y_pred_sd: z.number().nullable().optional(),
   residual_rmse_check: z.number().nullable(),
   y_true_min: z.number().nullable(),
   y_true_max: z.number().nullable(),
@@ -1390,4 +1468,38 @@ export async function readArtifactRows(input: {
     PYTHON_TIMEOUT.serving,
   );
   return ArtifactRowsSchema.parse(res);
+}
+
+/**
+ * MODEL-IMPORT-010. The rows an uploaded new version and the current version
+ * can both be scored on, built from the upload's reference rows. Every key is
+ * resolved by the caller off database rows.
+ */
+const ReferenceCompareSchema = z.object({
+  rows: z.array(
+    z.object({
+      timestamp: z.string(),
+      y_true: z.number(),
+      y_pred_upload: z.number(),
+      features: z.record(z.string(), z.number()),
+    }),
+  ),
+  upload_rows: z.number().int().nonnegative(),
+  skipped_rows: z.number().int().nonnegative(),
+});
+
+export type ReferenceCompare = z.infer<typeof ReferenceCompareSchema>;
+
+export async function referenceCompare(input: {
+  source_key: string;
+  predictions_key: string;
+  feature_spec_key: string;
+  feature_columns: string[];
+}): Promise<ReferenceCompare> {
+  const res = await postToPython<unknown>(
+    '/v1/preprocess/reference-compare',
+    input,
+    PYTHON_TIMEOUT.preprocess,
+  );
+  return ReferenceCompareSchema.parse(res);
 }

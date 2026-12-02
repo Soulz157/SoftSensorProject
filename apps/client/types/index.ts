@@ -239,29 +239,6 @@ export interface WorkspaceModel {
   updatedAt: string
 }
 
-export type WorkspaceAction =
-  | 'CREATED'
-  | 'UPDATED'
-  | 'DELETED'
-  | 'MODEL_ADDED'
-  | 'MODEL_REMOVED'
-  | 'MODEL_UPDATED'
-
-export interface WorkspaceLog {
-  id: string
-  workspaceId: string
-  userId: string
-  action: WorkspaceAction
-  details: unknown | null
-  createdAt: string
-  user: {
-    id: string
-    firstName: string | null
-    lastName: string | null
-    email: string
-  }
-}
-
 export interface WorkspaceDetail {
   id: string
   name: string
@@ -351,6 +328,19 @@ export interface ActivityLog {
   user: { id: string; firstName: string; lastName: string; email: string }
 }
 
+/** A user's place in one workspace: membership and 7 days of work there. */
+export interface UserWorkspace {
+  id: string
+  name: string
+  icon: string
+  color: string
+  /** Null: worked there without being a member (an admin, a removed member). */
+  role: 'OWNER' | 'STAFF' | 'VIEWER' | null
+  /** Actions in this workspace's activity log over the last 7 days. */
+  actions7d: number
+  lastActionAt: string | null
+}
+
 export interface UserActivityStats {
   id: string
   firstName: string
@@ -359,6 +349,27 @@ export interface UserActivityStats {
   role: string
   createdAt: string
   logins7d: number
+  /** Active workspaces first (most actions), then by name. */
+  workspaces: UserWorkspace[]
+}
+
+/** Platform totals for the Activity Log page, last 7 days. */
+export interface ActivitySummary {
+  signedInUsers7d: number
+  logins7d: number
+  activeUsers7d: number
+  activeWorkspaces7d: number
+  actions7d: number
+  /** The busiest workspaces, most actions first. */
+  workspaces: {
+    id: string
+    name: string
+    icon: string
+    color: string
+    activeUsers: number
+    actions7d: number
+    lastActionAt: string | null
+  }[]
 }
 
 export interface Paginated<T> {
@@ -402,7 +413,27 @@ export interface AdminUser {
   blockedAt: string | null
   deletedAt: string | null
   _count: { workspaces: number }
-  subscriptions: Array<{ plan: { id: string; name: string } }>
+  /** One entry: the current plan, or the latest that ended. None if never. */
+  subscriptions: AdminUserPlan[]
+}
+
+/** A user's plan with its period (the admin Users page). */
+export interface AdminUserPlan {
+  status: 'ACTIVE' | 'TRIALING' | 'EXPIRED'
+  startDate: string
+  endDate: string
+  plan: { id: string; name: string }
+}
+
+/** Platform plan totals for the Users page header. */
+export interface UsersSummary {
+  totalUsers: number
+  /** Paid plans still running (FREE never expires, so it is not counted). */
+  paidRunning: number
+  /** Of those, ending within 30 days. */
+  endingSoon: number
+  /** People whose paid plan ended and who have not renewed. */
+  expired: number
 }
 
 export type WorkspaceRole = 'OWNER' | 'VIEWER' | 'STAFF'
@@ -504,6 +535,20 @@ export interface NotificationEventItem {
    * `modelName` + `notificationEventDetail`.
    */
   title?: string | null
+  /** Plain-sentence headline ("TS-101 is critical"), worded server-side
+   *  (`apps/backend/src/lib/notification-headline.ts`) — the same words the
+   *  Teams / e-mail alert uses. */
+  headline?: string | null
+  /** "What to do next" for events that need someone to act; null otherwise. */
+  hint?: string | null
+  /** MODEL-HEALTH-V2. Someone owns or silenced this model's open problem
+   *  (acknowledged, shelved, plant maintenance) — the bell lists it under
+   *  Activity with that label instead of under Needs attention. */
+  handled?: {
+    kind: 'ack' | 'shelved' | 'maintenance'
+    by: string | null
+    until: string | null
+  } | null
   workspaceName?: string | null
   detailText?: string | null
   reasonText?: string | null

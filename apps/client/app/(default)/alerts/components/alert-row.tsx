@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Cpu,
   CpuIcon,
+  DatabaseZap,
   FlaskConical,
   Network,
   Thermometer,
@@ -25,12 +26,16 @@ import { cn } from '@/lib/utils'
 import { locationBreadcrumb, type AlertRow as AlertRowData } from '@/lib/alerts'
 import { formatHealthReason } from '@/lib/health-status-style'
 import { AlertStatusBadge } from './alert-status-badge'
+import { DataSourceImpactDialog } from '@/components/data-source/data-source-impact-dialog'
 
 const COLUMN_COUNT = 8
 
 function getTypeIcon(row: AlertRowData, className?: string) {
   const iconClassName = cn('h-3.5 w-3.5 shrink-0', className)
   if (row.kind === 'model') return <Box className={iconClassName} />
+  if (row.kind === 'data-source') {
+    return <DatabaseZap className={iconClassName} />
+  }
   const label = row.typeLabel.toLowerCase()
   if (label.startsWith('sensor'))
     return <Thermometer className={iconClassName} />
@@ -88,10 +93,17 @@ function TruncatedText({
 
 export function AlertRow({ row }: { row: AlertRowData }) {
   const [expanded, setExpanded] = useState(false)
+  const [detailOpen, setDetailOpen] = useState(false)
   const Icon = getTypeIcon(row)
 
   const canExpand = hasExpandableDetail(row)
-  const title = row.kind === 'model' ? row.modelName : row.equipmentName
+  const isSource = row.kind === 'data-source'
+  const title =
+    row.kind === 'model'
+      ? row.modelName
+      : isSource
+        ? row.sourceName
+        : row.equipmentName
 
   return (
     <Fragment>
@@ -120,13 +132,17 @@ export function AlertRow({ row }: { row: AlertRowData }) {
         <TableCell className="w-24">
           <div className="flex items-center gap-1.5 text-muted-foreground">
             {Icon}
-            <span className="truncate text-xs">{row.equipmentName}</span>
+            <span className="truncate text-xs">
+              {isSource ? row.typeName : row.equipmentName}
+            </span>
           </div>
         </TableCell>
 
         <TableCell className="w-56 max-w-56">
           <span className="block truncate text-sm font-semibold text-foreground">
-            <CpuIcon className="mr-1 inline h-3 w-3 text-muted-foreground" />
+            {!isSource && (
+              <CpuIcon className="mr-1 inline h-3 w-3 text-muted-foreground" />
+            )}
             {title}
           </span>
         </TableCell>
@@ -165,17 +181,39 @@ export function AlertRow({ row }: { row: AlertRowData }) {
           className="w-28 text-right"
           onClick={e => e.stopPropagation()}
         >
-          <Link href={row.href}>
+          {isSource && row.sourceId ? (
+            // A data source's detail is the tags it supplies and the models
+            // behind each, not another page.
             <Button
               variant="outline"
               size="sm"
               className="rounded-lg shadow-none ring-1 ring-foreground/10"
+              onClick={() => setDetailOpen(true)}
             >
               View Details
             </Button>
-          </Link>
+          ) : (
+            <Link href={row.href}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="rounded-lg shadow-none ring-1 ring-foreground/10"
+              >
+                View Details
+              </Button>
+            </Link>
+          )}
         </TableCell>
       </TableRow>
+
+      {detailOpen && isSource && row.sourceId && (
+        <DataSourceImpactDialog
+          sourceId={row.sourceId}
+          onOpenChange={open => {
+            if (!open) setDetailOpen(false)
+          }}
+        />
+      )}
 
       {canExpand && expanded && (
         <TableRow className="hover:bg-transparent">

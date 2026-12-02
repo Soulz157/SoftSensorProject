@@ -73,8 +73,8 @@ export function OverviewSearch({
         type="search"
         value={query}
         onChange={e => onQueryChange(e.target.value)}
-        placeholder="Search plants…"
-        aria-label="Search plants by name"
+        placeholder="Search workspaces…"
+        aria-label="Search workspaces by name"
         className={cn(
           'min-w-0 flex-1 bg-transparent text-[12px] outline-none placeholder:opacity-50',
           isDark ? 'text-white' : 'text-foreground',

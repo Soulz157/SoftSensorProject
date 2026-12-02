@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { deriveNodeSummary, type NodeSummary } from '@/lib/node-summary';
 import { AppException } from '@softsensor/common';
+import { logEntry } from '@/lib/workspace-log';
 import { PrismaService } from '@softsensor/prisma';
 import type {
   CreateWorkspacePlantDto,
@@ -145,8 +146,17 @@ export class WorkspacePlantAuthorizedService {
   ) {
     await this.assertIsOwnerOrStaff(workspaceId, userId);
 
-    const plan = await this.prisma.workspacePlant.create({
-      data: { workspaceId, ...dto },
+    const plan = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.workspacePlant.create({
+        data: { workspaceId, ...dto },
+      });
+      await logEntry(tx, {
+        workspaceId,
+        userId,
+        action: 'PLANT_CREATED',
+        details: { subject: created.name },
+      });
+      return created;
     });
 
     return {
@@ -171,7 +181,7 @@ export class WorkspacePlantAuthorizedService {
   ) {
     const plan = await this.prisma.workspacePlant.findUnique({
       where: { id: planId },
-      select: { workspaceId: true },
+      select: { workspaceId: true, name: true },
     });
 
     if (!plan) {
@@ -184,10 +194,24 @@ export class WorkspacePlantAuthorizedService {
 
     await this.assertIsOwnerOrStaff(plan.workspaceId, userId);
 
-    const updated = await this.prisma.workspacePlant.update({
-      where: { id: planId },
-      data: dto,
-      include: { nodes: { select: { data: true } } },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const next = await tx.workspacePlant.update({
+        where: { id: planId },
+        data: dto,
+        include: { nodes: { select: { data: true } } },
+      });
+      await logEntry(tx, {
+        workspaceId: plan.workspaceId,
+        userId,
+        action: 'PLANT_UPDATED',
+        details: {
+          subject: next.name,
+          ...(next.name !== plan.name
+            ? { changed: [{ field: 'name', from: plan.name, to: next.name }] }
+            : {}),
+        },
+      });
+      return next;
     });
 
     const { nodes, ...rest } = updated;
@@ -202,7 +226,7 @@ export class WorkspacePlantAuthorizedService {
   async deletePlant(dto: DeleteWorkspacePlantDto, userId: string) {
     const plan = await this.prisma.workspacePlant.findUnique({
       where: { id: dto.plantId },
-      select: { workspaceId: true },
+      select: { workspaceId: true, name: true },
     });
 
     if (!plan) {
@@ -215,7 +239,15 @@ export class WorkspacePlantAuthorizedService {
 
     await this.assertIsOwner(plan.workspaceId, userId);
 
-    await this.prisma.workspacePlant.delete({ where: { id: dto.plantId } });
+    await this.prisma.$transaction([
+      this.prisma.workspacePlant.delete({ where: { id: dto.plantId } }),
+      logEntry(this.prisma, {
+        workspaceId: plan.workspaceId,
+        userId,
+        action: 'PLANT_DELETED',
+        details: { subject: plan.name },
+      }),
+    ]);
 
     return {
       statusCode: 200,

@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useUserStats } from '@/hooks/admin/use-activity'
+import { UserWorkspacesCell } from './user-workspaces-cell'
 import { cn } from '@/lib/utils'
 
 const LIMIT = 10
@@ -31,6 +32,9 @@ function UserStatsRowsSkeleton() {
           </TableCell>
           <TableCell>
             <Skeleton className="h-5 w-16 rounded-full" />
+          </TableCell>
+          <TableCell>
+            <Skeleton className="h-5 w-56 rounded-md" />
           </TableCell>
           <TableCell>
             <Skeleton className="h-4 w-24" />
@@ -60,6 +64,7 @@ export function UserStatsTable() {
             <TableHead>User</TableHead>
             <TableHead>Email</TableHead>
             <TableHead>Role</TableHead>
+            <TableHead>Workspaces</TableHead>
             <TableHead>Joined</TableHead>
             <TableHead className="text-right">Logins (7d)</TableHead>
           </TableRow>
@@ -75,7 +80,7 @@ export function UserStatsTable() {
           ) : items.length === 0 ? (
             <TableRow>
               <TableCell
-                colSpan={5}
+                colSpan={6}
                 className="py-8 text-center text-sm text-muted-foreground"
               >
                 No users found.
@@ -96,6 +101,9 @@ export function UserStatsTable() {
                 </TableCell>
                 <TableCell>
                   <Badge variant="secondary">{row.role}</Badge>
+                </TableCell>
+                <TableCell className="max-w-md whitespace-normal">
+                  <UserWorkspacesCell workspaces={row.workspaces ?? []} />
                 </TableCell>
                 <TableCell>
                   <span className="text-sm text-muted-foreground">

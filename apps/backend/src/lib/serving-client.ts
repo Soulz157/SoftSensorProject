@@ -39,6 +39,31 @@ const PredictResponseSchema = z.object({
 
 export type PredictResult = z.infer<typeof PredictResponseSchema>;
 
+/**
+ * MODEL-IMPORT-004. Which serving instance scores a model. A model uploaded from
+ * outside the platform goes ONLY to the isolated instance built for it; if that
+ * is not configured the call is refused — never sent to the shared instance,
+ * which would have to unpickle the upload in a process every other model shares.
+ * (The shared instance refuses it anyway; this is the first of two locks.)
+ */
+export function servingBaseUrlFor(algorithm?: string): string {
+  if (algorithm === 'imported') {
+    const url = env.SERVING_IMPORTED_API_URL;
+    if (!url) {
+      throw new AppException({
+        statusCode: 503,
+        message:
+          'Models uploaded from outside the platform are served by a ' +
+          'dedicated, isolated instance, and it is not configured ' +
+          '(SERVING_IMPORTED_API_URL). They cannot be run until it is.',
+        type: 'ERROR',
+      });
+    }
+    return url.replace(/\/+$/, '');
+  }
+  return servingBaseUrl();
+}
+
 function servingBaseUrl(): string {
   const url = env.SERVING_API_URL;
   if (!url) {
@@ -62,6 +87,9 @@ function servingBaseUrl(): string {
  */
 export async function predictRows(input: {
   modelId: string;
+  /** The model's algorithm, from its descriptor. `imported` routes to the
+   *  isolated instance; omitted (every trained model) is the shared one. */
+  algorithm?: string;
   rows: Array<Record<string, number>>;
   /** MODEL-SERVE-045, lstm/gru: each row's time (oldest first) and the
    *  sampling step, so serving can refuse to score across a gap. */
@@ -76,7 +104,7 @@ export async function predictRows(input: {
   );
   try {
     const res = await fetch(
-      `${servingBaseUrl()}/v1/models/${encodeURIComponent(input.modelId)}/predict`,
+      `${servingBaseUrlFor(input.algorithm)}/v1/models/${encodeURIComponent(input.modelId)}/predict`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

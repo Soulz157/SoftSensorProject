@@ -11,6 +11,10 @@ jobs:
           version: 24.x
       - script: corepack enable && pnpm install --frozen-lockfile
         displayName: Install
+      # Lint and type-check resolve types through the generated Prisma client
+      # and the built shared packages; a fresh agent has neither.
+      - script: pnpm --filter @softsensor/prisma --filter @softsensor/common build
+        displayName: Build shared packages
       - script: pnpm lint
         displayName: Lint
       - script: pnpm check-types
@@ -30,11 +34,13 @@ jobs:
     variables:
       SYS_USER: ci
       SYS_PASS: ci
-      PI_NAME: ci
     steps:
       - task: UsePythonVersion@0
         inputs:
           versionSpec: '3.13'
+      # gssapi/krb5 in requirements.txt build from source and need krb5-config.
+      - script: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libkrb5-dev
+        displayName: Kerberos headers
       - script: docker run -d -p 127.0.0.1:10000:10000 mcr.microsoft.com/azure-storage/azurite azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
         displayName: Start Azurite
       - script: |

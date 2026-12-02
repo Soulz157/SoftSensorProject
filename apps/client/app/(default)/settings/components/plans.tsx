@@ -17,6 +17,8 @@ import {
 import { Check, X, CreditCard, AlertTriangle } from 'lucide-react'
 
 import { usePlans } from '@/hooks/user/use-plan'
+import { SubscriptionEmailToggle } from './subscription-email-toggle'
+import { EXPIRY_BANNER_DAYS, daysUntil } from '@/lib/user-notification'
 import {
   FEATURES,
   PLAN_META,
@@ -70,6 +72,7 @@ function PlansSkeleton() {
 export default function PlansPage() {
   const {
     plans,
+    subscription,
     loading,
     isDowngrading,
     currentPlanName,
@@ -79,6 +82,17 @@ export default function PlansPage() {
   } = usePlans()
 
   if (loading) return <PlansSkeleton />
+
+  // A live paid plan within a week of its end. FREE never ends, and an
+  // already-expired plan has its own banner below.
+  const isLive =
+    subscription?.status === 'ACTIVE' || subscription?.status === 'TRIALING'
+  const daysLeft =
+    isLive && currentPlanName !== 'FREE' && subscription
+      ? daysUntil(subscription.endDate)
+      : null
+  const endingSoon =
+    daysLeft !== null && daysLeft > 0 && daysLeft <= EXPIRY_BANNER_DAYS
 
   return (
     <div className="flex flex-col gap-8 p-6 max-w-5xl mx-auto w-full">
@@ -115,6 +129,18 @@ export default function PlansPage() {
         </div>
       )}
 
+      {/* Ending-soon banner */}
+      {endingSoon && subscription && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 flex items-center gap-3">
+          <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+          <p className="text-sm font-medium text-amber-400">
+            Your {currentPlanName} plan ends in {daysLeft} day
+            {daysLeft === 1 ? '' : 's'} ({subscription.endDate.slice(0, 10)}).
+            After that your account moves to the Free plan limits.
+          </p>
+        </div>
+      )}
+
       {/* Pricing cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 items-stretch">
         {plans.map(plan => {
@@ -135,7 +161,7 @@ export default function PlansPage() {
               )}
             >
               {meta.badge && (
-                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 rounded-full bg-blue-500 px-3 py-1 text-[11px] font-semibold text-white whitespace-nowrap">
+                <div className="absolute -top-3 left-1/2 flex h-5 -translate-x-1/2 items-center rounded-full bg-primary px-2 text-xs font-medium whitespace-nowrap text-primary-foreground">
                   {meta.badge}
                 </div>
               )}
@@ -175,12 +201,7 @@ export default function PlansPage() {
                 variant={isCurrent ? 'outline' : meta.ctaVariant}
                 disabled={isCurrent}
                 onClick={() => handleSelectPlan(plan)}
-                className={cn(
-                  'w-full text-sm',
-                  meta.highlighted &&
-                    !isCurrent &&
-                    'bg-blue-500 hover:bg-blue-600 text-white border-0',
-                )}
+                className="w-full"
               >
                 {isCurrent ? 'Current Plan' : meta.cta}
               </Button>
@@ -244,6 +265,10 @@ export default function PlansPage() {
           </div>
         ))}
       </div>
+
+      {currentPlanName && currentPlanName !== 'FREE' && (
+        <SubscriptionEmailToggle />
+      )}
 
       {/* Downgrade link */}
       {currentPlanName && currentPlanName !== 'FREE' && !isExpired && (

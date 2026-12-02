@@ -9,6 +9,7 @@ import {
   summarizeDrift,
   type DigestStateInput,
   type DigestThresholds,
+  buildMetrics,
 } from './notification-digest';
 import type { RangeDriftReport } from './input-range-drift';
 
@@ -322,5 +323,40 @@ describe('status since / longest (MODEL-SERVE-031)', () => {
       states: [state({ status: 'WARN' })],
     });
     expect(d.longest).toBeNull();
+  });
+});
+
+describe('residual band follows the stored verdict (share of points)', () => {
+  it('uses the verdict when there is one, whatever the worst point says', () => {
+    // Worst point 3.5 SD, but only 1 of 24 beyond 3 SD: the verdict is OK.
+    expect(sdBandFor(3.5, 2, 3, 'OK')).toBe('ok');
+    // Worst point 2.4 SD, yet more than 5% beyond 3 SD is impossible here,
+    // so a WARN verdict stays warn rather than being re-graded.
+    expect(sdBandFor(2.4, 2, 3, 'WARN')).toBe('warn');
+    expect(sdBandFor(3.9, 2, 3, 'ALERT')).toBe('crit');
+    expect(sdBandFor(3.9, 2, 3, 'UNKNOWN')).toBeNull();
+  });
+
+  it('falls back to the worst point only for rows stored before the verdict', () => {
+    expect(sdBandFor(3.1, 2, 3, null)).toBe('crit');
+    expect(sdBandFor(3.1, 2, 3)).toBe('crit');
+  });
+
+  it('stores the verdict and its counts, and reads them back', () => {
+    const m = buildMetrics({
+      driftSummary: null,
+      sdRatio: 3.84,
+      thresholds: { warnSd: 2, criticalSd: 3 },
+      residual: { status: 'ALERT', n: 25, overWarn: 5, overCritical: 3 },
+      statusWord: 'alert',
+      statusSince: null,
+    });
+    expect(parseMetrics(JSON.parse(JSON.stringify(m)))).toMatchObject({
+      sdStatus: 'ALERT',
+      sdPoints: 25,
+      sdOverWarn: 5,
+      sdOverCritical: 3,
+    });
+    expect(parseMetrics({ sdRatio: 1, sdStatus: 'NOPE' })?.sdStatus).toBeNull();
   });
 });

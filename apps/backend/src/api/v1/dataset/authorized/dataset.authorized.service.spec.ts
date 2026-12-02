@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- jest mocks are `any` by design */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return -- jest mocks are `any` by design */
 import { DatasetAuthorizedService } from './dataset.authorized.service';
 
 const USER = { id: 'user-1', role: 'USER' } as Auth.UserPayload;
@@ -106,6 +106,44 @@ describe('DatasetAuthorizedService — workspace-wide read access', () => {
     });
   });
 
+  it('list leaves out datasets built for an uploaded model, and keeps every other', async () => {
+    const row = (id: string, pipelineConfig: unknown) => ({
+      id,
+      name: id,
+      description: null,
+      workspaceId: 'ws-1',
+      sourceIds: [],
+      tags: [],
+      pipelineConfig,
+      fileUrl: null,
+      rowCount: 1,
+      missingPct: 0,
+      currentVersionId: null,
+      currentArtifactId: null,
+      currentArtifact: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      createdById: 'user-1',
+      artifacts: [],
+      createdBy: { firstName: 'Ada', lastName: 'Lovelace' },
+      workspace: { members: [] },
+    });
+    const findMany = jest
+      .fn()
+      .mockResolvedValue([
+        row('plain', { tags: ['a'] }),
+        row('import', { origin: 'model-import' }),
+        row('studio', { origin: 'data-studio' }),
+      ]);
+    const service = new DatasetAuthorizedService({
+      dataset: { findMany },
+    } as never);
+
+    const res = await service.listDatasetService(USER, 'ws-1');
+
+    expect(res.data.map((d) => d.id)).toEqual(['plain', 'studio']);
+  });
+
   it('ADMIN bypasses membership but still excludes deleted workspaces', async () => {
     const prisma = makePrisma();
     const service = new DatasetAuthorizedService(prisma as never);
@@ -176,15 +214,27 @@ describe('DatasetAuthorizedService — write access (creator or OWNER/STAFF)', (
   });
 
   function makeWritePrisma(row: unknown) {
-    return {
+    const prisma = {
       dataset: {
         findFirst: jest.fn().mockResolvedValue(row),
+        // The name and workspace, read before a rename or delete.
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ name: 'Plant Dataset', workspaceId: 'ws-1' }),
         update: jest.fn().mockResolvedValue({
           ...(makeUpdated() as object),
         }),
         delete: jest.fn().mockResolvedValue({}),
       },
+      // The workspace-log row is written in the same transaction.
+      workspaceLog: { create: jest.fn().mockResolvedValue({}) },
+      $transaction: jest.fn((arg: unknown) =>
+        typeof arg === 'function'
+          ? (arg as (t: unknown) => unknown)(prisma)
+          : Promise.all(arg as unknown[]),
+      ),
     };
+    return prisma;
   }
 
   function makeUpdated() {
@@ -232,6 +282,32 @@ describe('DatasetAuthorizedService — write access (creator or OWNER/STAFF)', (
     });
   });
 
+  it('a rename is on the record, before to after; a delete keeps the name it had', async () => {
+    const prisma = makeWritePrisma(manageRow());
+    const service = new DatasetAuthorizedService(prisma as never);
+
+    await service.updateDatasetService(USER, 'ds-1', { name: 'renamed' });
+    await service.deleteDatasetService(USER, 'ds-1');
+
+    const written = prisma.workspaceLog.create.mock.calls.map(
+      (c) => (c[0] as { data: Record<string, unknown> }).data,
+    );
+    expect(written[0]).toMatchObject({
+      workspaceId: 'ws-1',
+      action: 'DATASET_UPDATED',
+      details: {
+        subject: 'renamed',
+        changed: [{ field: 'name', from: 'Plant Dataset', to: 'renamed' }],
+      },
+    });
+    // The row is gone after the delete, so the trail must hold its name.
+    expect(written[1]).toMatchObject({
+      workspaceId: 'ws-1',
+      action: 'DATASET_DELETED',
+      details: { subject: 'Plant Dataset' },
+    });
+  });
+
   it('a VIEWER who did not create it gets 403 on update and delete, nothing written', async () => {
     const row = manageRow({
       workspace: { ownerId: 'ws-owner', members: [{ role: 'VIEWER' }] },
@@ -247,6 +323,7 @@ describe('DatasetAuthorizedService — write access (creator or OWNER/STAFF)', (
     ).rejects.toMatchObject({ statusCode: 403 });
     expect(prisma.dataset.update).not.toHaveBeenCalled();
     expect(prisma.dataset.delete).not.toHaveBeenCalled();
+    expect(prisma.workspaceLog.create).not.toHaveBeenCalled();
   });
 
   it('a caller outside the workspace gets 404, not 403', async () => {

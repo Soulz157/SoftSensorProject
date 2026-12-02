@@ -184,9 +184,34 @@ export function residualSdOf(
     return { value: null, source, absence: 'unreadable', errorText: item.error }
   }
 
-  if (item.residualSd === null) {
+  // The SD column and the SD criteria read the ERROR SD — the spread of the
+  // residuals (y_pred - y_true), the same figure the charts' ±k·SD bands use.
+  // `item.yPredSd` (spread of the predictions) is still on the wire but not
+  // shown; the lab values' spread is `labSdOf` below.
+  const value = item.residualSd ?? null
+  if (value === null) {
     return { value: null, source, absence: 'not-recorded' }
   }
 
-  return { value: item.residualSd, source, absence: null }
+  return { value, source, absence: null }
+}
+
+/**
+ * The SD of the LAB VALUES (y_true) over a run's test split — the figure
+ * "Test RMSE < Test SD" means something against (RMSE < SD(y) is R² > 0).
+ * Test split only: every absence reason is `residualSdOf`'s own for that
+ * population (a CV run has `no-test-split`), so one decider owns why an SD is
+ * missing; only the value differs.
+ */
+export function labSdOf(
+  run: ResidualSdRun,
+  item: RunPredictionsBatchItem | undefined,
+  loading: boolean,
+): ResidualSdCell {
+  const base = residualSdOf(run, item, loading, 'test-split')
+  if (base.value === null) return base
+  const value = item?.yTrueSd ?? null
+  return value === null
+    ? { value: null, source: base.source, absence: 'not-recorded' }
+    : { value, source: base.source, absence: null }
 }

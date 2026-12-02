@@ -9,7 +9,8 @@
 
 import { configuredNanoCpus } from './trainer-cpu';
 
-export type ContainerMode = 'train' | 'score' | 'batch' | 'infer';
+/** `inspect` (MODEL-IMPORT-005): read an uploaded model file's inputs. */
+export type ContainerMode = 'train' | 'score' | 'batch' | 'infer' | 'inspect';
 
 export interface ContainerResources {
   cpus: number;
@@ -64,6 +65,12 @@ export function containerProfiles(): Record<ContainerMode, ContainerResources> {
     infer: {
       cpus: read('CONTAINER_INFER_CPUS', 1),
       memoryBytes: read('CONTAINER_INFER_MEMORY_BYTES', GIB),
+    },
+    // MODEL-IMPORT-005. Loads one model file and reads two attributes: the
+    // library load the profile note above measures at 0.33 GiB, plus the model.
+    inspect: {
+      cpus: read('CONTAINER_INSPECT_CPUS', 1),
+      memoryBytes: read('CONTAINER_INSPECT_MEMORY_BYTES', GIB),
     },
   };
 }
@@ -184,6 +191,8 @@ export function hostTotal(input: {
  */
 export function jobPriority(mode: ContainerMode, live: boolean): number {
   if (mode === 'infer') return live ? 1 : 5;
+  // MODEL-IMPORT-005. Someone is on Step 1 waiting for it, and it is short.
+  if (mode === 'inspect') return 1;
   if (mode === 'score') return 2;
   if (mode === 'batch') return 3;
   return 4;
@@ -195,4 +204,5 @@ export const MODE_BY_ROLE: Readonly<Record<string, ContainerMode>> = {
   scoring: 'score',
   'batch-predict': 'batch',
   'scheduled-inference': 'infer',
+  'model-inspection': 'inspect',
 };

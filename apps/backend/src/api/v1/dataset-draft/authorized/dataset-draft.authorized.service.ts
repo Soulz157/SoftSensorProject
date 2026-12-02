@@ -1,3 +1,4 @@
+import { logEntry } from '@/lib/workspace-log';
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
@@ -848,10 +849,153 @@ export class DatasetDraftAuthorizedService {
             holdout: { from_time: dto.holdout.from, to_time: dto.holdout.to },
           }),
         },
+        // A CSV source scans its whole stored file, which can be gigabytes.
+        source.type === 'csv'
+          ? PYTHON_TIMEOUT.csvRead
+          : PYTHON_TIMEOUT.preprocess,
+      ),
+    );
+
+    return this.recordDraftBronze(user, draftId, {
+      artifactId,
+      runId,
+      startedAt,
+      stats,
+    });
+  }
+
+  /**
+   * MODEL-IMPORT-007. Materialize the draft's BRONZE artifact from rows the
+   * caller already holds (an uploaded model's reference file) instead of a
+   * fetch. The source still has to be one of the draft's own — it is where the
+   * deployed model's live inputs are read from — but nothing is read from it
+   * here. The rows are parsed by the connector as data, the same row-major
+   * path a SQL result takes.
+   */
+  async materializeDraftRowsArtifactService(
+    user: Auth.UserPayload,
+    draftId: string,
+    dto: { sourceId: string; tags: string[]; rows: Record<string, unknown>[] },
+  ) {
+    const draft = await this.assertDraftAccess(draftId, user);
+    if (!draft.sourceIds.includes(dto.sourceId)) {
+      throw new AppException({
+        statusCode: 404,
+        message: 'Data source not found',
+        type: 'ERROR',
+      });
+    }
+
+    const artifactId = randomUUID();
+    const runId = randomUUID();
+    const startedAt = Date.now();
+    const scope = `drafts/${draftId}`;
+
+    const stats = ArtifactStatsSchema.parse(
+      await postToPython(
+        '/v1/preprocess/materialize',
+        {
+          target_key: artifactKey(scope, artifactId, 'BRONZE'),
+          rows: {
+            timestamp_column: 'timestamp',
+            tags: dto.tags,
+            rows: dto.rows,
+          },
+        },
         PYTHON_TIMEOUT.preprocess,
       ),
     );
 
+    return this.recordDraftBronze(user, draftId, {
+      artifactId,
+      runId,
+      startedAt,
+      stats,
+    });
+  }
+
+  /**
+   * MODEL-IMPORT-014. An uploaded model whose inputs are engineered features:
+   * the connector computes them from this draft's BRONZE with the platform's
+   * recipe engine and commits a SILVER child (raw readings + derived columns,
+   * unscaled) with the raw-input spec beside it; this records that child as
+   * the draft's current artifact.
+   */
+  async deriveDraftImportFeaturesService(
+    user: Auth.UserPayload,
+    draftId: string,
+    dto: {
+      bronzeId: string;
+      features: Record<string, unknown>[];
+      inputs: string[];
+      targetY: string;
+      ranges?: Record<string, { min: number; max: number }>;
+    },
+  ) {
+    await this.assertDraftAccess(draftId, user);
+    const bronze = await this.prisma.datasetArtifact.findFirst({
+      where: { id: dto.bronzeId, draftId, type: 'BRONZE' },
+      select: { id: true, runId: true, objectKey: true },
+    });
+    if (!bronze) {
+      throw new AppException({
+        statusCode: 404,
+        message: 'Raw import artifact not found.',
+        type: 'ERROR',
+      });
+    }
+    const artifactId = randomUUID();
+    const startedAt = Date.now();
+    const raw = await postToPython<Record<string, unknown>>(
+      '/v1/preprocess/artifacts/import-features',
+      {
+        source_key: bronze.objectKey,
+        target_key: artifactKey(`drafts/${draftId}`, artifactId, 'SILVER'),
+        features: dto.features,
+        inputs: dto.inputs,
+        target_y: dto.targetY,
+        ...(dto.ranges ? { ranges: dto.ranges } : {}),
+      },
+      PYTHON_TIMEOUT.preprocess,
+    );
+    const stats = ArtifactStatsSchema.parse(raw);
+    const featureSpecKey =
+      typeof raw.feature_spec_key === 'string' ? raw.feature_spec_key : null;
+    return this.recordDraftBronze(user, draftId, {
+      artifactId,
+      runId: bronze.runId,
+      startedAt,
+      stats,
+      type: 'SILVER',
+      parentArtifactId: bronze.id,
+      featureSpecKey,
+    });
+  }
+
+  /** The BRONZE row a materialize just committed bytes for, plus the draft's
+   *  pointer to it. Shared by the fetch and the inline-rows paths. */
+  private async recordDraftBronze(
+    user: Auth.UserPayload,
+    draftId: string,
+    {
+      artifactId,
+      runId,
+      startedAt,
+      stats,
+      type = 'BRONZE',
+      parentArtifactId = null,
+      featureSpecKey = null,
+    }: {
+      artifactId: string;
+      runId: string;
+      startedAt: number;
+      stats: ReturnType<typeof ArtifactStatsSchema.parse>;
+      /** MODEL-IMPORT-014: a derived (SILVER) child of the BRONZE. */
+      type?: 'BRONZE' | 'SILVER';
+      parentArtifactId?: string | null;
+      featureSpecKey?: string | null;
+    },
+  ) {
     // Same shape as the saved-dataset path: artifact row + owner's pointer,
     // together, so a committed artifact the draft does not point at is never
     // invisible to a read. `datasetId` stays null — adoption at Save sets it
@@ -862,8 +1006,8 @@ export class DatasetDraftAuthorizedService {
           id: artifactId,
           draftId,
           runId,
-          parentArtifactId: null,
-          type: 'BRONZE',
+          parentArtifactId,
+          type,
           objectKey: stats.object_key,
           checksum: stats.checksum,
           rowCount: stats.row_count,
@@ -872,6 +1016,7 @@ export class DatasetDraftAuthorizedService {
           sizeBytes: BigInt(stats.size_bytes),
           operations: [],
           columnStatsKey: stats.column_stats_key,
+          ...(featureSpecKey ? { featureSpecKey } : {}),
           // DS-LAKE-018-T03. null when no holdout was requested — matches
           // Python's own None default, never defaulted to 0 (0 would claim
           // an empty holdout was written, which is a different fact).
@@ -1917,6 +2062,15 @@ export class DatasetDraftAuthorizedService {
           await tx.datasetDraft.update({
             where: { id: draftId },
             data: { savedDatasetId: dataset.id, status: 'SAVED' },
+          });
+
+          // The workspace log, in the same transaction: the dataset and its
+          // version exist only if the row saying who made them does.
+          await logEntry(tx, {
+            workspaceId: dataset.workspaceId,
+            userId: user.id,
+            action: isEditSave ? 'DATASET_UPDATED' : 'DATASET_CREATED',
+            details: { subject: dataset.name, version: versionNumber },
           });
 
           return { dataset, version };

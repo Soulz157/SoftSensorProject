@@ -13,6 +13,14 @@ function optionalNumber(raw: string | undefined): number | undefined {
   return raw === undefined || raw === '' ? undefined : Number(raw);
 }
 
+function containerRuntime(raw: string | undefined): 'docker' | 'aca' {
+  const value = raw?.trim() || 'docker';
+  if (value !== 'docker' && value !== 'aca') {
+    throw new Error(`CONTAINER_RUNTIME="${value}" must be "docker" or "aca".`);
+  }
+  return value;
+}
+
 /** Access-token lifetime from JWT_ACCESS_EXPIRES (e.g. "30m", "1h"),
  * defaulting to 30 minutes. A malformed value fails at boot rather than at
  * the first login, where jsonwebtoken would throw on every sign. */
@@ -160,6 +168,13 @@ export const env = {
   // base URL and not a credential — nothing here fails closed, because
   // there is nothing to fail closed ON.
   SERVING_API_URL: process.env.SERVING_API_URL ?? 'http://localhost:8100',
+  // MODEL-IMPORT-004. The dedicated, isolated serving instance for models a
+  // user uploaded (apps/serving with SERVING_MODE=imported). DELIBERATELY NO
+  // DEFAULT and no fallback to SERVING_API_URL: loading an uploaded pickle
+  // executes its author's code in the process that loads it, so when this is
+  // unset an uploaded model is REFUSED rather than quietly served by the
+  // shared instance.
+  SERVING_IMPORTED_API_URL: process.env.SERVING_IMPORTED_API_URL ?? '',
 
   // How often the driver WAKES, which is not how often a model is scored:
   // each schedule carries its own `livePredictCadenceMinutes` (default 10,
@@ -203,6 +218,29 @@ export const env = {
   INFERENCE_TICK_INTERVAL_MS: Number(
     process.env.INFERENCE_TICK_INTERVAL_MS ?? 300_000,
   ),
+  // Data source health probe: how often DataSourceHealthService runs Test
+  // Connection against every source shared to a workspace. 15 min keeps the
+  // load on a plant's PI server to ~4 calls/hour per source. `<= 0` disables
+  // it, same shape as the ticks above.
+  DATA_SOURCE_PROBE_INTERVAL_MS: Number(
+    process.env.DATA_SOURCE_PROBE_INTERVAL_MS ?? 900_000,
+  ),
+  // CSV data sources: the largest file one upload may carry (10 GiB). The
+  // python connector reads the SAME variable as its backstop. The file is
+  // streamed to a temp file here and on to python, never held in memory, so
+  // the real bound is free disk in os.tmpdir() (and python's temp dir), plus
+  // whatever the proxy in front allows (nginx client_max_body_size, ingress
+  // timeouts) — those live outside this repo.
+  CSV_MAX_UPLOAD_BYTES: Number(
+    process.env.CSV_MAX_UPLOAD_BYTES ?? 10 * 1024 * 1024 * 1024,
+  ),
+  // MODEL-IMPORT-003. The largest model file (.joblib / .pkl) one upload may
+  // carry, in MB. A fitted scikit-learn Pipeline is normally a few MB to a few
+  // hundred; a random forest on wide data can reach more. The python connector
+  // keeps its own, larger ceiling (MODEL_IMPORT_MAX_UPLOAD_BYTES, 1 GiB) as a
+  // backstop. Streamed to a temp file, never held in memory.
+  MODEL_IMPORT_MAX_UPLOAD_BYTES:
+    Number(process.env.MODEL_IMPORT_MAX_UPLOAD_MB ?? 256) * 1024 * 1024,
   // Per-model defaults when a schedule doesn't set its own — T04's own
   // ingestion lag is NEVER zero and NEVER derived from the cadence; 15 is a
   // CHOSEN default (PI unreachable from dev to measure worst-case tag
@@ -227,6 +265,18 @@ export const env = {
   ),
   // CONTAINER-QUEUE-001. Server-only: the URL carries the Redis password.
   REDIS_URL: process.env.REDIS_URL ?? 'redis://localhost:6379',
+  // AZURE-HOST-001. Where train/score/batch/infer containers run: the local
+  // Docker socket, or Azure Container Apps Job executions.
+  CONTAINER_RUNTIME: containerRuntime(process.env.CONTAINER_RUNTIME),
+  // Full resource id of the trainer job. Required when CONTAINER_RUNTIME=aca.
+  ACA_JOB_RESOURCE_ID: process.env.ACA_JOB_RESOURCE_ID ?? '',
+  // The admission ceiling on ACA, where there is no host to measure. Keeps
+  // concurrent executions, and the bill, bounded.
+  ACA_MAX_CPUS: Number(process.env.ACA_MAX_CPUS ?? 8),
+  ACA_MAX_MEMORY_BYTES: Number(
+    process.env.ACA_MAX_MEMORY_BYTES ?? 16 * 1024 ** 3,
+  ),
+  ACA_POLL_INTERVAL_MS: Number(process.env.ACA_POLL_INTERVAL_MS ?? 15_000),
   // Set either to override what Docker reports for the host.
   CONTAINER_BUDGET_CPUS: optionalNumber(process.env.CONTAINER_BUDGET_CPUS),
   CONTAINER_BUDGET_MEMORY_BYTES: optionalNumber(
@@ -331,6 +381,10 @@ export const env = {
     process.env.NOTIFY_DELIVERY_MAX_ATTEMPTS ?? 5,
   ),
   NOTIFY_SEND_TIMEOUT_MS: Number(process.env.NOTIFY_SEND_TIMEOUT_MS ?? 10_000),
+  // Daily summary (Teams / e-mail): the plant-local hour (Bangkok, +07:00 —
+  // lib/plant-time.ts) after which each subscribed channel gets its one
+  // summary of the last 24 h. `< 0` disables the sweep.
+  NOTIFY_DAILY_SUMMARY_HOUR: Number(process.env.NOTIFY_DAILY_SUMMARY_HOUR ?? 8),
 
   // The link a notification points at (models/[id]) — the first env var this
   // codebase has needed for "where does the frontend live", since every
@@ -344,7 +398,25 @@ export const env = {
   NOTIFY_EVENT_RETENTION_DAYS: Number(
     process.env.NOTIFY_EVENT_RETENTION_DAYS ?? 90,
   ),
+  // The workspace Activity log is evidence of who did what, so it is kept far
+  // longer than the notification history above. Same safety: `<= 0` skips the
+  // delete rather than wiping the table.
+  WORKSPACE_LOG_RETENTION_DAYS: Number(
+    process.env.WORKSPACE_LOG_RETENTION_DAYS ?? 365,
+  ),
+  // The Summary tab reads up to a calendar year back, so its daily snapshots
+  // outlive the 90-day notification history. `<= 0` keeps them forever.
+  DAILY_SUMMARY_RETENTION_DAYS: Number(
+    process.env.DAILY_SUMMARY_RETENTION_DAYS ?? 400,
+  ),
   NOTIFY_RETENTION_SWEEP_INTERVAL_MS: Number(
     process.env.NOTIFY_RETENTION_SWEEP_INTERVAL_MS ?? 6 * 60 * 60 * 1000,
+  ),
+
+  // Subscription expiry: how often the sweep looks for plans that are close
+  // to, or past, their endDate. Hourly is plenty — thresholds are in days.
+  // `<= 0` disables the sweep (nothing is notified or expired).
+  SUBSCRIPTION_SWEEP_INTERVAL_MS: Number(
+    process.env.SUBSCRIPTION_SWEEP_INTERVAL_MS ?? 60 * 60 * 1000,
   ),
 };

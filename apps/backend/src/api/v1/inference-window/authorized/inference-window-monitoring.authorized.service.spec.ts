@@ -123,6 +123,10 @@ describe('InferenceWindowMonitoringService.getHealthStatus (MODEL-SERVE-001-T21)
         ratio: null,
         baselineSd: null,
         n: 0,
+        overWarn: 0,
+        overCritical: 0,
+        shareOverWarn: null,
+        shareOverCritical: null,
       },
     });
     expect(mockedPostToPython).not.toHaveBeenCalled();
@@ -176,6 +180,10 @@ describe('InferenceWindowMonitoringService.getHealthStatus (MODEL-SERVE-001-T21)
         ratio: null,
         baselineSd: null,
         n: 0,
+        overWarn: 0,
+        overCritical: 0,
+        shareOverWarn: null,
+        shareOverCritical: null,
       },
     });
     expect(mockedPostToPython).not.toHaveBeenCalled();

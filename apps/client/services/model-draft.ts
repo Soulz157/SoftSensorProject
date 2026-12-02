@@ -51,6 +51,9 @@ export interface ModelDraft {
    *  before it renders. */
   selectedRunId: string | null
   savedModelId: string | null
+  /** MODEL-IMPORT-006-T04. Set when this draft is a new version of an existing
+   *  uploaded model; Save then adds the next version to it. */
+  targetModelId?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -61,6 +64,8 @@ export interface CreateModelDraftInput {
   plantId?: string
   nodeId?: string
   datasetId?: string
+  /** MODEL-IMPORT-006-T04. Draft a new version of this uploaded model. */
+  targetModelId?: string
 }
 
 /**
@@ -601,6 +606,12 @@ export interface RunPredictionsBatchItem {
   sourceKey: string
   rowCount: number | null
   residualSd: number | null
+  /** SD of the lab values (y_true) over the full frame; null when absent
+   *  (older python, or an unreadable run). */
+  yTrueSd?: number | null
+  /** SD of the predictions (y_pred) over the full frame — the figure the
+   *  compare table's SD column and the SD criteria read. */
+  yPredSd?: number | null
   residualRmseCheck: number | null
   yTrueMin: number | null
   yTrueMax: number | null
@@ -622,6 +633,8 @@ interface RunPredictionsBatchItemWire {
   source_key: string
   row_count: number | null
   residual_sd: number | null
+  y_true_sd?: number | null
+  y_pred_sd?: number | null
   residual_rmse_check: number | null
   y_true_min: number | null
   y_true_max: number | null
@@ -646,6 +659,8 @@ function toRunPredictionsBatch(
       sourceKey: item.source_key,
       rowCount: item.row_count,
       residualSd: item.residual_sd,
+      yTrueSd: item.y_true_sd ?? null,
+      yPredSd: item.y_pred_sd ?? null,
       residualRmseCheck: item.residual_rmse_check,
       yTrueMin: item.y_true_min,
       yTrueMax: item.y_true_max,

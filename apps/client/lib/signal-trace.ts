@@ -70,21 +70,90 @@ function labOffset(k: number, shape: TraceShape): number {
 }
 
 /**
- * The actual (process) value at position p, for drawing an Actual line: the
- * prediction plus an error that eases from one lab sample's error to the
- * next, so every sample from `labSamplesBetween` sits exactly on it.
+ * One standard deviation of (actual − predicted): lab offsets are uniform in
+ * ±0.15 × amplitude, whose SD is that half-width / √3. What the green ±1 SD
+ * band around the Actual line shows.
+ */
+export function residualSd(shape: TraceShape = DEFAULT_TRACE): number {
+  return (0.15 * shape.amplitude) / Math.sqrt(3)
+}
+
+/** Turning points per lab interval: with a lab sample every "6 hours", the
+ *  Actual line turns every 2. */
+const ACTUAL_KNOTS_PER_LAB = 3
+
+/**
+ * The x positions to draw a sliding line at: a fixed screen grid every
+ * `stepPx` from `startX` to just past `width`, plus every point where the line
+ * turns (every `knot` positions, `offset` being the position at x = 0), in
+ * order and without duplicates. The data slides under a fixed grid; a corner
+ * falling between grid points would be cut off and shimmer as it moves.
+ */
+export function drawXs(input: {
+  startX: number
+  width: number
+  stepPx: number
+  offset: number
+  pxPerSample: number
+  knot: number
+}): number[] {
+  const { startX, width, stepPx, offset, pxPerSample, knot } = input
+  const xs: number[] = []
+  for (let x = startX; x <= width + stepPx; x += stepPx) xs.push(x)
+  for (
+    let p = Math.ceil((offset + startX / pxPerSample) / knot) * knot;
+    (p - offset) * pxPerSample <= width + stepPx;
+    p += knot
+  ) {
+    xs.push((p - offset) * pxPerSample)
+  }
+  xs.sort((a, b) => a - b)
+  return xs.filter((x, i) => i === 0 || x - (xs[i - 1] ?? x) > 1e-6)
+}
+
+/** Positions apart of the Actual line's turning points, for a lab sample
+ *  every `every` positions — a drawer adds these as exact vertices so the
+ *  corners never fall between its own sample points. */
+export function actualKnotEvery(every: number): number {
+  return every / ACTUAL_KNOTS_PER_LAB
+}
+
+/** The Actual value at the j-th turning point: the prediction there, plus the
+ *  lab error interpolated in a straight line between the samples on either
+ *  side, plus a small fixed drift — zero at the lab samples themselves. */
+function actualKnot(j: number, every: number, shape: TraceShape): number {
+  const p = (j * every) / ACTUAL_KNOTS_PER_LAB
+  const u = j / ACTUAL_KNOTS_PER_LAB
+  const k = Math.floor(u)
+  const a = labOffset(k, shape)
+  const b = labOffset(k + 1, shape)
+  const atLab =
+    ((j % ACTUAL_KNOTS_PER_LAB) + ACTUAL_KNOTS_PER_LAB) %
+      ACTUAL_KNOTS_PER_LAB ===
+    0
+  const wander = atLab
+    ? 0
+    : (hash01(shape.seed + 7, j) * 2 - 1) * 0.06 * shape.amplitude
+  return traceValue(p, shape) + a + (b - a) * (u - k) + wander
+}
+
+/**
+ * The actual (process) value at position p, for drawing an Actual line:
+ * straight between turning points (three per lab interval) — mostly linear, as
+ * a plant value holds or ramps, never a smooth curve. Every sample from
+ * `labSamplesBetween` sits exactly on it (the lab positions are turning points
+ * with no drift).
  */
 export function actualValue(
   p: number,
   every: number,
   shape: TraceShape = DEFAULT_TRACE,
 ): number {
-  const u = p / every
-  const k = Math.floor(u)
-  const a = labOffset(k, shape)
-  const b = labOffset(k + 1, shape)
-  const ease = (1 - Math.cos(Math.PI * (u - k))) / 2
-  return traceValue(p, shape) + a + (b - a) * ease
+  const knot = every / ACTUAL_KNOTS_PER_LAB
+  const j = Math.floor(p / knot)
+  const f = p / knot - j
+  const v0 = actualKnot(j, every, shape)
+  return v0 + (actualKnot(j + 1, every, shape) - v0) * f
 }
 
 /**

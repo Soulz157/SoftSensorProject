@@ -113,6 +113,7 @@ def _empty_result(prediction_rows: int, truth_rows: int = 0) -> dict[str, Any]:
         "sum_actual": 0.0,
         "sum_actual_sq": 0.0,
         "max_abs_residual": 0.0,
+        "abs_residuals": [],
     }
 
 
@@ -383,6 +384,10 @@ def join_window_truth(
         # cannot say whether one point fell beyond k x SD — only a pooled
         # spread — and the per-point status rule needs exactly that.
         "max_abs_residual": float(residual.abs().max()),
+        # Every pair's magnitude, so the status rule can count how many points
+        # fall beyond each band (a share), not just whether the worst one did.
+        # One per pair: `len == n` is what marks a window as fully recorded.
+        "abs_residuals": [float(v) for v in residual.abs().tolist()],
     }
 
 

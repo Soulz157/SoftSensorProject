@@ -23,6 +23,7 @@ const VALUES: WizardSnapshotValues = {
   tagConstants: { T9: 4.5 },
   tagUnits: { T1: null, T2: 'degC' },
   tagUnitOverrides: {},
+  presetTagUnits: { T1: 't/h' },
   presetRange: [],
   presetRangeStale: false,
   fetchTags: ['T1', 'T2'],
@@ -83,6 +84,7 @@ describe('dataset wizard snapshot (DS-LAKE-037)', () => {
   })
 
   it('refuses a snapshot with a missing field and a non-object payload', () => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- omit-by-destructure
     const { currentStep: _omit, ...rest } = buildWizardSnapshot(VALUES)
     expect(parseWizardSnapshot(rest, WIZARD_SNAPSHOT_VERSION)).toMatchObject({
       ok: false,
@@ -93,11 +95,22 @@ describe('dataset wizard snapshot (DS-LAKE-037)', () => {
   })
 
   it('resumes a snapshot written before critical tags existed, with none', () => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- omit-by-destructure
     const { criticalTags: _omit, ...older } = buildWizardSnapshot(VALUES)
     const parsed = parseWizardSnapshot(older, WIZARD_SNAPSHOT_VERSION)
     expect(parsed).toEqual({
       ok: true,
       values: { ...VALUES, criticalTags: [] },
+    })
+  })
+
+  it('resumes a snapshot written before preset PI units were kept, with none', () => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- omit-by-destructure
+    const { presetTagUnits: _omit, ...older } = buildWizardSnapshot(VALUES)
+    const parsed = parseWizardSnapshot(older, WIZARD_SNAPSHOT_VERSION)
+    expect(parsed).toEqual({
+      ok: true,
+      values: { ...VALUES, presetTagUnits: {} },
     })
   })
 

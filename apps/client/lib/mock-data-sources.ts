@@ -20,6 +20,17 @@ export interface DataSourceConfig {
   apiKeyName?: string
   apiKeyLocation?: string
   headers?: Record<string, string>
+  // CSV — written by the server when the file is uploaded; never sent from
+  // here. `columns` are the tags (every column except the time column).
+  fileName?: string
+  columns?: string[]
+  timestampColumn?: string | null
+  rowCount?: number
+  /** Time span of the file, naive Bangkok wall-clock ISO strings. */
+  from?: string | null
+  to?: string | null
+  sizeBytes?: number
+  warnings?: string[]
 }
 
 export interface SavedDataSource {

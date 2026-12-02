@@ -3,7 +3,7 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import { BarChart3, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { chartColorVar, resolveTagMeta } from '@/lib/mock-readings'
+import { useTagColor } from '@/hooks/use-tag-color'
 import type { DraftHistogramResult } from '@/services/dataset-draft'
 
 /**
@@ -121,6 +121,7 @@ function computeLayerOpacities(layerCount: number) {
 }
 
 export function TagHistogramChart({ data, tags, status, seriesStyle }: Props) {
+  const { colorOf, dashOf } = useTagColor()
   const [zoom, setZoom] = useState(1)
   const [yZoom, setYZoom] = useState(1)
   const [center, setCenter] = useState(0.5)
@@ -170,15 +171,15 @@ export function TagHistogramChart({ data, tags, status, seriesStyle }: Props) {
       return [
         {
           tag,
-          color: style?.color ?? chartColorVar(resolveTagMeta(tag).chartIndex),
-          dashed: style?.dashed ?? false,
+          color: style?.color ?? colorOf(tag),
+          dashed: style?.dashed ?? dashOf(tag) !== undefined,
           mean: t.mean,
           median: t.median,
           kdeCounts: t.kde,
         },
       ]
     })
-  }, [data, domain, tags, seriesStyle])
+  }, [data, domain, tags, seriesStyle, colorOf, dashOf])
 
   if (status === 'no-tags') {
     return (

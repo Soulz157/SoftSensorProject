@@ -24,7 +24,7 @@ export type Skin = {
   deckSide: string
 }
 
-const SKIN: Record<'normal' | 'abnormal' | 'offline', Skin> = {
+const SKIN: Record<'normal' | 'abnormal' | 'offline' | 'data', Skin> = {
   normal: {
     line: '#22c55e',
     dim: '#166534',
@@ -45,6 +45,18 @@ const SKIN: Record<'normal' | 'abnormal' | 'offline', Skin> = {
     deck: '#2a0e16',
     deckSide: '#18070c',
   },
+  // A data source problem (lib/data-source-health.ts): purple, and it wins
+  // over every equipment status — their colours are unreliable without data.
+  data: {
+    line: '#a855f7',
+    dim: '#6b21a8',
+    glow: '#d8b4fe',
+    f0: '#24123a',
+    f1: '#1a0d2b',
+    f2: '#10071b',
+    deck: '#1f1033',
+    deckSide: '#12081f',
+  },
   offline: {
     line: '#94a3b8',
     dim: '#3f4c5f',
@@ -57,7 +69,9 @@ const SKIN: Record<'normal' | 'abnormal' | 'offline', Skin> = {
   },
 }
 
-/** Offline keeps its own grey skin; everything else follows the binary rule. */
-export function skinFor(status: NodeStatus): Skin {
+/** A data issue wins; offline keeps its own grey skin; everything else
+ *  follows the binary rule. */
+export function skinFor(status: NodeStatus, dataIssue = false): Skin {
+  if (dataIssue) return SKIN.data
   return SKIN[status === 'offline' ? 'offline' : toBinaryStatus(status)]
 }

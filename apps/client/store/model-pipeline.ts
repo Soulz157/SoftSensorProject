@@ -9,6 +9,7 @@ import type {
 } from '@/lib/precleanse'
 import type { SavedDataset } from '@/store/datasets'
 import { nanoid } from 'nanoid'
+import { resetModelImportAtom } from '@/store/model-import'
 
 export type FetchPeriod = '1min' | '5min' | '10min' | '1h' | '1d'
 
@@ -522,6 +523,8 @@ export const resetWizardAtom = atom(null, (_get, set) => {
   // previous run's draft, the same reasoning the dataset wizard's own
   // resetDatasetWizardAtom states for dwDraftIdAtom.
   set(mpServerDraftIdAtom, null)
+  // MODEL-IMPORT-005. The upload path's picks belong to the draft just cleared.
+  set(resetModelImportAtom)
   set(mpAutoRetrainAtom, false)
   set(mpRetrainWarnSdAtom, 1.5)
   set(mpRetrainCriticalSdAtom, 3.0)

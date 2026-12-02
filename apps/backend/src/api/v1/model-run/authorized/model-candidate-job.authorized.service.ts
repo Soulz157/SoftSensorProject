@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { readGridSearch } from '@/lib/grid-search-results';
+import { notificationHeadline } from '@/lib/notification-headline';
 import { PrismaService, PrismaTypes, PrismaModels } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
 import {
@@ -185,7 +186,11 @@ export class ModelCandidateJobAuthorizedService {
         axis: null,
         event: outcome,
         severity: outcome === 'RETRAIN_FAILED' ? 'WARNING' : 'INFO',
-        title: `${model.name}: retrain ${outcome === 'RETRAIN_SUCCEEDED' ? 'succeeded' : 'failed'}${versionNumber ? ` — v${versionNumber} staged` : ''}`,
+        title: notificationHeadline({
+          kind: outcome,
+          modelName: model.name,
+          versionNumber: versionNumber ?? null,
+        }).headline,
         detail,
         at: now,
         eventKeySeed: `${outcome}:${now.getTime()}`,

@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { Check, Plus, Signal, X } from 'lucide-react'
+import { Plus, Signal, X } from 'lucide-react'
+import { TagOptionItem, useKeyboardCue } from '@/components/tag-option-item'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -17,11 +18,11 @@ import {
   Command,
   CommandEmpty,
   CommandInput,
-  CommandItem,
   CommandList,
 } from '@/components/ui/command'
 import { cn } from '@/lib/utils'
-import { chartColorVar, resolveTagMeta } from '@/lib/mock-readings'
+import { resolveTagMeta } from '@/lib/mock-readings'
+import { useTagColor } from '@/hooks/use-tag-color'
 
 const MAX_VISIBLE_PILLS = 5
 
@@ -38,8 +39,10 @@ function toOverride(next: string[], available: string[]): string[] | null {
 }
 
 export function TagsSelector({ available, active, onChange, disabled }: Props) {
+  const { colorOf } = useTagColor()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState<string[]>(active)
+  const keyboardCue = useKeyboardCue()
 
   const visible = active.slice(0, MAX_VISIBLE_PILLS)
   const overflow = active.length - visible.length
@@ -126,48 +129,26 @@ export function TagsSelector({ available, active, onChange, disabled }: Props) {
               </div>
             </div>
 
-            <Command className="rounded-lg ring-1 ring-foreground/10 gap-2">
+            <Command
+              className="gap-2 rounded-lg ring-1 ring-foreground/10"
+              {...keyboardCue}
+            >
               <CommandInput placeholder="Search signals…" />
               <CommandList className="max-h-60 overflow-y-auto px-1.5 py-1.5 ">
                 <CommandEmpty>No signals found.</CommandEmpty>
                 {available.map(tag => {
                   const meta = resolveTagMeta(tag)
-                  const selected = draft.includes(tag)
                   return (
-                    <CommandItem
+                    <TagOptionItem
                       key={tag}
-                      value={`${tag} ${meta.label}`}
+                      tag={tag}
+                      label={meta.label}
+                      unit={meta.unit}
+                      dotColor={colorOf(tag)}
+                      mode="multi"
+                      checked={draft.includes(tag)}
                       onSelect={() => toggleDraft(tag)}
-                      className={cn(
-                        'mb-2 last:mb-0',
-                        'flex items-center gap-3',
-                        'gap-5 rounded-lg border border-transparent px-3 py-2.5 text-sm text-foreground',
-                        'transition-colors',
-                        selected
-                          ? 'border-primary/20 bg-primary/10'
-                          : 'hover:bg-muted',
-                      )}
-                    >
-                      <Check
-                        className={cn(
-                          'h-4 w-4 shrink-0 text-primary transition-opacity',
-                          selected ? 'opacity-100' : 'opacity-0',
-                        )}
-                      />
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{
-                          backgroundColor: chartColorVar(meta.chartIndex),
-                        }}
-                      />
-                      <div className="grid flex-1 grid-cols-2 items-center gap-4">
-                        <span className="truncate font-medium">{tag}</span>
-                        <span className="truncate text-left text-xs text-muted-foreground">
-                          {meta.label}
-                          {meta.unit ? ` · ${meta.unit}` : ''}
-                        </span>
-                      </div>
-                    </CommandItem>
+                    />
                   )
                 })}
               </CommandList>
@@ -192,12 +173,11 @@ export function TagsSelector({ available, active, onChange, disabled }: Props) {
       ) : (
         <div className="flex flex-wrap items-center gap-1.5">
           {visible.map(tag => {
-            const meta = resolveTagMeta(tag)
             return (
               <Badge key={tag} variant="secondary" className="gap-1.5 pr-1">
                 <span
                   className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: chartColorVar(meta.chartIndex) }}
+                  style={{ backgroundColor: colorOf(tag) }}
                 />
                 {tag}
                 <button

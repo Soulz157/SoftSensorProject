@@ -12,6 +12,8 @@ interface PlantTowerProps {
   cy: number
   equipmentCount: number
   status: NodeStatus
+  /** A data source problem: the plant is drawn purple. */
+  dataIssue?: boolean
   /** Abnormal / total equipment, for the accessible name; null when all Normal. */
   chip?: EquipmentAlertChip | null
   workspaceColor: string
@@ -35,6 +37,7 @@ export function PlantTower({
   cy,
   equipmentCount,
   status,
+  dataIssue = false,
   chip = null,
   workspaceColor,
   name,
@@ -57,7 +60,9 @@ export function PlantTower({
       className="cursor-pointer motion-safe:transition-transform motion-safe:hover:-translate-y-1"
       tabIndex={0}
       role="button"
-      aria-label={`${name} plant — status: ${status}, ${equipmentCount} nodes${
+      aria-label={`${name} plant — status: ${status}${
+        dataIssue ? ', data source issue' : ''
+      }, ${equipmentCount} nodes${
         chip ? `, ${chip.abnormal} of ${chip.total} equipment abnormal` : ''
       }`}
       onFocus={() => setIsFocused(true)}
@@ -108,6 +113,7 @@ export function PlantTower({
         squash={squash}
         equipmentCount={equipmentCount}
         status={status}
+        dataIssue={dataIssue}
         lod={lod}
       />
     </g>

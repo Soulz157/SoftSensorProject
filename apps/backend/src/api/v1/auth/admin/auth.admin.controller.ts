@@ -25,6 +25,8 @@ import {
   PaginationQueryDto,
   UpdateUserRoleDto,
   UserStatsResponseDto,
+  ActivitySummaryResponseDto,
+  UsersSummaryResponseDto,
 } from './dto/auth.admin.dto';
 import { Users } from '@/common/decorators/user.decorator';
 import { ResponseFailedDto } from '@/lib/dto';
@@ -66,6 +68,32 @@ export class AuthAdminController {
   })
   async getUserStats(@Query() query: PaginationQueryDto) {
     return this.authAdminService.listUserStats(query);
+  }
+
+  @Get('activity-summary')
+  @ApiOperation({
+    summary:
+      'Sign-ins and workspace activity across the platform, last 7 days (ADMIN)',
+  })
+  @ApiOkResponse({
+    type: ActivitySummaryResponseDto,
+    description: 'Activity summary fetched successfully',
+  })
+  async getActivitySummary() {
+    return this.authAdminService.activitySummary();
+  }
+
+  @Get('users-summary')
+  @ApiOperation({
+    summary:
+      'Paid plans running, ending soon and expired, platform-wide (ADMIN)',
+  })
+  @ApiOkResponse({
+    type: UsersSummaryResponseDto,
+    description: 'Users summary fetched successfully',
+  })
+  async getUsersSummary() {
+    return this.authAdminService.usersSummary();
   }
 
   @Get('users')

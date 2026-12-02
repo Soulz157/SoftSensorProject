@@ -228,6 +228,7 @@ export function useRetrainPredictions({
     currentRunId,
     currentLabel,
     dataSet,
+    attemptNewDataOverlay,
   ])
 
   if (!key) {

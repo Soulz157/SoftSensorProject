@@ -15,6 +15,9 @@ export const CreateModelDraftSchema = z.object({
   plantId: z.string().optional(),
   nodeId: z.string().optional(),
   datasetId: z.string().uuid().optional(),
+  /** MODEL-IMPORT-006-T04. Draft a NEW VERSION of this uploaded model instead
+   *  of a new model. */
+  targetModelId: z.string().uuid().optional(),
 });
 
 export class CreateModelDraftDto extends createZodDto(CreateModelDraftSchema) {}

@@ -79,3 +79,67 @@ describe('buildSourceBlock — PI summary parameters', () => {
     ]);
   });
 });
+
+describe('buildSourceBlock — CSV source (CSV-B3)', () => {
+  const file = {
+    objectKey: 'csv-sources/src-1/up-1/data.csv',
+    checksum: 'c'.repeat(64),
+    sizeBytes: 10,
+    fileName: 'readings.csv',
+    columns: ['TI-101'],
+    timestampColumn: 'timestamp',
+    rowCount: 3,
+    from: '2026-01-01T00:00:00',
+    to: '2026-01-02T00:00:00',
+    numericColumns: ['TI-101'],
+    nonNumericColumns: [],
+    warnings: [],
+    uploadId: 'up-1',
+    uploadedAt: '2026-01-03T00:00:00.000Z',
+  };
+  const source = (config: object) => ({
+    type: 'csv',
+    host: '',
+    username: '',
+    dbName: '',
+    secretCiphertext: 'enc',
+    config: config as never,
+  });
+  const dto = {
+    tags: ['TI-101'],
+    startTime: '2026-01-01 00:00:00',
+    endTime: '2026-01-02 00:00:00',
+  };
+
+  it('names the stored object from the source config, never from the caller', () => {
+    const block = buildSourceBlock(source(file), dto);
+    expect(block).toEqual({
+      csv: {
+        object_key: 'csv-sources/src-1/up-1/data.csv',
+        tags: ['TI-101'],
+        timestamp_column: 'timestamp',
+        interval: '1m',
+        start_time: '2026-01-01 00:00:00',
+        end_time: '2026-01-02 00:00:00',
+      },
+    });
+  });
+
+  it('takes the bucket width from the fetch settings interval', () => {
+    const block = buildSourceBlock(source(file), {
+      ...dto,
+      summaryDuration: '1h',
+    }) as { csv: { interval: string } };
+    expect(block.csv.interval).toBe('1h');
+  });
+
+  it('refuses a source with no file', () => {
+    expect(() => buildSourceBlock(source({}), dto)).toThrow(/no file yet/);
+  });
+
+  it('refuses a file with no time column', () => {
+    expect(() =>
+      buildSourceBlock(source({ ...file, timestampColumn: null }), dto),
+    ).toThrow(/no time column/);
+  });
+});

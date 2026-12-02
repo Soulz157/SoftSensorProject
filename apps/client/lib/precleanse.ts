@@ -19,7 +19,6 @@ import {
   brandBoundedSample,
   cloneRow,
   type BoundedSample,
-  type Cell,
   type DataRow,
   type Dataset,
 } from '@/lib/preprocessing'
@@ -382,15 +381,6 @@ export function nearestTimestampIndex(
     }
   }
   return best
-}
-
-function cloneRows(rows: DataRow[]): DataRow[] {
-  return rows.map(r => ({
-    timestamp: r.timestamp,
-    cells: Object.fromEntries(
-      Object.entries(r.cells).map(([k, v]) => [k, { ...v }]),
-    ),
-  }))
 }
 
 /** Mean + sample std-dev over a tag's `Good` cells (outlier basis). */

@@ -1,8 +1,11 @@
+import { logEntry } from '@/lib/workspace-log';
+import { assertImportedModelApproved } from '@/lib/model-import-approval';
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
 import { verifyModelObject } from '@/lib/python-preprocess-client';
 import { isPromotable } from '@/lib/model-version-transitions';
+import { notificationHeadline } from '@/lib/notification-headline';
 import { NotificationOutboxService } from '@/api/v1/notification/core/notification-outbox.service';
 import type {
   PromoteVersionDto,
@@ -80,7 +83,11 @@ export class ModelVersionAuthorizedService {
         axis: null,
         event,
         severity: 'INFO',
-        title: `${model.name}: v${versionNumber} ${event === 'VERSION_PROMOTED' ? 'promoted' : 'rolled back'}`,
+        title: notificationHeadline({
+          kind: event,
+          modelName: model.name,
+          versionNumber,
+        }).headline,
         detail:
           event === 'VERSION_PROMOTED'
             ? `Promoted to PRODUCTION: v${versionNumber}`
@@ -113,7 +120,7 @@ export class ModelVersionAuthorizedService {
   ) {
     const model = await this.prisma.model.findUnique({
       where: { id: modelId },
-      select: { id: true, workspaceId: true },
+      select: { id: true, workspaceId: true, name: true },
     });
     if (!model) {
       throw new AppException({
@@ -176,13 +183,22 @@ export class ModelVersionAuthorizedService {
     modelId: string,
     version: {
       id: string;
+      version: number;
       stage: 'STAGING' | 'PRODUCTION' | 'ARCHIVED';
+      algorithm: string;
+      hyperparameters: unknown;
       modelObjectKey: string;
       modelChecksum: string | null;
       metrics: unknown;
     },
     user: Auth.UserPayload,
     override: { reason: string } | undefined,
+    // For the workspace log, written in the same transaction as the move.
+    trail: {
+      workspaceId: string;
+      subject: string;
+      action: 'VERSION_PROMOTED' | 'VERSION_ROLLED_BACK';
+    },
   ) {
     if (version.stage === 'PRODUCTION') {
       // Idempotent no-op — same policy split `isLegalTransition`'s own doc
@@ -202,6 +218,14 @@ export class ModelVersionAuthorizedService {
         type: 'ERROR',
       });
     }
+
+    // MODEL-IMPORT-005. An uploaded model cannot become PRODUCTION before an
+    // administrator has approved its file. Serving would refuse it anyway
+    // (the descriptor is gated), but a PRODUCTION version that cannot serve is
+    // an outage the first request finds; refuse here, where the cause is
+    // visible. Rollback funnels through this method too, so a revoked file is
+    // not brought back by rolling back to it. Other algorithms pass untouched.
+    await assertImportedModelApproved(this.prisma, version, modelId);
 
     // T05. Verified BEFORE flipping the stage — a promote that succeeds
     // against a missing or altered object turns a deploy into an outage
@@ -278,7 +302,7 @@ export class ModelVersionAuthorizedService {
             data: { stage: 'ARCHIVED', archivedAt: now },
           });
         }
-        return tx.modelVersion.update({
+        const next = await tx.modelVersion.update({
           where: { id: version.id },
           data: {
             stage: 'PRODUCTION',
@@ -292,6 +316,20 @@ export class ModelVersionAuthorizedService {
             }),
           },
         });
+        await logEntry(tx, {
+          workspaceId: trail.workspaceId,
+          userId: user.id,
+          action: trail.action,
+          details: {
+            subject: trail.subject,
+            version: version.version,
+            // An override (r2 at or below zero) is on the record, by reason.
+            ...(promotionOverride && override?.reason
+              ? { detail: `(override: ${override.reason})` }
+              : {}),
+          },
+        });
+        return next;
       });
     } catch (err) {
       // Two concurrent promotes racing past the read above both reach this
@@ -378,7 +416,7 @@ export class ModelVersionAuthorizedService {
     versionNumber: number,
     dto: PromoteVersionDto,
   ) {
-    await this.assertModelAccess(modelId, user);
+    const model = await this.assertModelAccess(modelId, user);
     const version = await this.prisma.modelVersion.findFirst({
       where: { modelId, version: versionNumber },
     });
@@ -390,7 +428,11 @@ export class ModelVersionAuthorizedService {
       });
     }
 
-    const promoted = await this.promote(modelId, version, user, dto.override);
+    const promoted = await this.promote(modelId, version, user, dto.override, {
+      workspaceId: model.workspaceId,
+      subject: model.name,
+      action: 'VERSION_PROMOTED',
+    });
     const wasNoOp =
       promoted.stage === version.stage && version.stage === 'PRODUCTION';
     if (!wasNoOp) {
@@ -451,7 +493,7 @@ export class ModelVersionAuthorizedService {
     modelId: string,
     versionNumber: number,
   ) {
-    await this.assertModelAccess(modelId, user);
+    const model = await this.assertModelAccess(modelId, user);
 
     const version = await this.prisma.modelVersion.findFirst({
       where: { modelId, version: versionNumber },
@@ -516,7 +558,15 @@ export class ModelVersionAuthorizedService {
     // stays, which is the safe outcome, and the client sees a refusal
     // rather than a phantom success.
     try {
-      await this.prisma.modelVersion.delete({ where: { id: version.id } });
+      await this.prisma.$transaction([
+        this.prisma.modelVersion.delete({ where: { id: version.id } }),
+        logEntry(this.prisma, {
+          workspaceId: model.workspaceId,
+          userId: user.id,
+          action: 'VERSION_REMOVED',
+          details: { subject: model.name, version: version.version },
+        }),
+      ]);
     } catch (err) {
       if (
         err instanceof PrismaTypes.PrismaClientKnownRequestError &&
@@ -561,7 +611,7 @@ export class ModelVersionAuthorizedService {
     versionNumber: number,
     dto: RenameVersionDto,
   ) {
-    await this.assertModelAccess(modelId, user);
+    const model = await this.assertModelAccess(modelId, user);
 
     const version = await this.prisma.modelVersion.findFirst({
       where: { modelId, version: versionNumber },
@@ -585,11 +635,20 @@ export class ModelVersionAuthorizedService {
 
     // Blank clears the label back to the bare `v{version}`.
     const name = dto.name ? dto.name : null;
-    const { count } = await this.prisma.modelVersion.updateMany({
-      where: { id: version.id, stage: 'STAGING' },
-      data: { name },
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.modelVersion.updateMany({
+        where: { id: version.id, stage: 'STAGING' },
+        data: { name },
+      });
+      // Throwing here rolls the rename back: no row, no log.
+      if (count === 0) throw notStaging();
+      await logEntry(tx, {
+        workspaceId: model.workspaceId,
+        userId: user.id,
+        action: 'VERSION_RENAMED',
+        details: { subject: model.name, version: version.version, to: name },
+      });
     });
-    if (count === 0) throw notStaging();
 
     return {
       statusCode: 200,
@@ -610,7 +669,7 @@ export class ModelVersionAuthorizedService {
     modelId: string,
     dto: RollbackModelDto,
   ) {
-    await this.assertModelAccess(modelId, user);
+    const model = await this.assertModelAccess(modelId, user);
     // `promotedAt: { not: null }`, not just `stage: 'ARCHIVED'` — the
     // invariant this method's name promises ("the PREVIOUS PRODUCTION
     // version") must hold by construction, not by the accident that only
@@ -636,7 +695,11 @@ export class ModelVersionAuthorizedService {
       });
     }
 
-    const promoted = await this.promote(modelId, previous, user, dto.override);
+    const promoted = await this.promote(modelId, previous, user, dto.override, {
+      workspaceId: model.workspaceId,
+      subject: model.name,
+      action: 'VERSION_ROLLED_BACK',
+    });
     // `previous` is always ARCHIVED going in (the query above filters on
     // it), so `promote()`'s "already PRODUCTION" no-op branch is
     // unreachable here — every rollback that reaches this line is real.

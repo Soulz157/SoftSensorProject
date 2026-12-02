@@ -3,6 +3,12 @@
 import { useState } from 'react'
 import { format } from 'date-fns'
 import { ChevronRight } from 'lucide-react'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import type {
   ColumnRangeDrift,
@@ -29,6 +35,12 @@ interface Props {
   report: InputDriftReport | null
   loading: boolean
   unavailableReason: string | null
+  /** MODEL-IMPORT-020. Column -> equation of a calculated input (formula,
+   *  or a lag / rolling of one), from the version's feature spec. */
+  equations?: Record<string, string>
+  /** The live version was uploaded: a calculated input is named by its
+   *  equation, not the model's description name. */
+  equationAsName?: boolean
 }
 
 const ROW_GRID =
@@ -52,7 +64,13 @@ function formatSpan(fromIso: string, toIso: string): string {
  * BESIDE it, never inside — the badge is itself a button for its tooltip,
  * and a button inside a button is invalid.
  */
-export function InputDriftPanel({ report, loading, unavailableReason }: Props) {
+export function InputDriftPanel({
+  report,
+  loading,
+  unavailableReason,
+  equations,
+  equationAsName = false,
+}: Props) {
   const [open, setOpen] = useState<Set<string>>(new Set())
 
   if (loading) {
@@ -118,9 +136,8 @@ export function InputDriftPanel({ report, loading, unavailableReason }: Props) {
       )}
       {basis.truncated && (
         <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-          Too many logged requests in this range — only part of them were
-          read, so these figures cover a sample. Narrow the range for all of
-          them.
+          Too many logged requests in this range — only part of them were read,
+          so these figures cover a sample. Narrow the range for all of them.
         </p>
       )}
 
@@ -156,6 +173,8 @@ export function InputDriftPanel({ report, loading, unavailableReason }: Props) {
                 isOpen={open.has(key)}
                 onToggle={() => toggle(key)}
                 report={report}
+                equation={equations?.[col.column] ?? null}
+                equationAsName={equationAsName}
               />
             )
           })}
@@ -182,6 +201,8 @@ function DriftRow({
   isOpen,
   onToggle,
   report,
+  equation,
+  equationAsName,
 }: {
   id: string
   col: ColumnRangeDrift
@@ -189,6 +210,8 @@ function DriftRow({
   isOpen: boolean
   onToggle: () => void
   report: InputDriftReport
+  equation: string | null
+  equationAsName: boolean
 }) {
   const series = report.series[col.column]
   const panelId = `input-drift-detail-${id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
@@ -215,7 +238,11 @@ function DriftRow({
                 isOpen && 'rotate-90',
               )}
             />
-            <span className="truncate">{col.column}</span>
+            <ColumnLabel
+              column={col.column}
+              equation={equation}
+              equationAsName={equationAsName}
+            />
             {isTarget && <TargetBadge />}
           </span>
           <span className="col-span-2 row-start-2 md:col-span-1 md:row-start-auto">
@@ -261,9 +288,58 @@ function DriftRow({
             series={series}
             plane={report.basis.plane}
             isTarget={isTarget}
+            equation={equation}
           />
         </div>
       )}
     </li>
+  )
+}
+
+/**
+ * MODEL-IMPORT-020. A drift row's name. For an uploaded model a calculated
+ * input shows its equation instead of the model's description name; any
+ * label that may be cut short (an equation, a long name) opens its full text
+ * in a tooltip, with the model's own column name beside an equation.
+ */
+function ColumnLabel({
+  column,
+  equation,
+  equationAsName,
+}: {
+  column: string
+  equation: string | null
+  equationAsName: boolean
+}) {
+  const shown = equationAsName && equation ? equation : column
+  return (
+    <TooltipProvider delayDuration={300}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="min-w-0 truncate">
+            {shown !== column && <span className="sr-only">{column}: </span>}
+            {shown}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent
+          side="top"
+          align="start"
+          className="max-w-md flex-col items-start gap-1"
+        >
+          {equation ? (
+            <>
+              <span className="font-mono [overflow-wrap:anywhere]">
+                {equation}
+              </span>
+              <span className="text-[11px] opacity-70">
+                Model column: <span className="font-mono">{column}</span>
+              </span>
+            </>
+          ) : (
+            <span className="font-mono [overflow-wrap:anywhere]">{column}</span>
+          )}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   )
 }

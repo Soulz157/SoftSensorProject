@@ -22,6 +22,7 @@ import { buildPiCredentials } from '@/lib/source-block';
 import { nextTagObservation, type FetchOutcome } from '@/lib/tag-observation';
 import { readLiveSourceOverride } from '@/lib/live-source-override';
 import { contextRowsFor } from '@/lib/sequence-model';
+import { FETCH_FAILURE_REASON_PREFIX } from '@/lib/data-source-health';
 import { ContainerDispatchService } from '../../trainning-container/authorized/container-dispatch.service';
 import { TrainningContainerAuthorizedService } from '../../trainning-container/authorized/trainning-container.authorized.service';
 import { ModelServingAuthorizedService } from '../../model-serving/authorized/model-serving.authorized.service';
@@ -299,7 +300,18 @@ export class InferenceWindowSchedulerService
       return;
     }
 
-    let materialized: InferenceWindowMaterializeResult;
+    // Two steps, two reasons. Prep (descriptor, feature recipe) failing is
+    // the model's problem; only the fetch step below says anything about the
+    // data source, and DataSourceHealthService counts only that prefix
+    // (FETCH_FAILURE_REASON_PREFIX) toward "Cannot fetch data".
+    let prep: {
+      d: Awaited<
+        ReturnType<
+          ModelServingAuthorizedService['getDescriptorByVersionIdService']
+        >
+      >['data'];
+      featureSpecKey: string;
+    };
     try {
       const descriptorResult =
         await this.descriptor.getDescriptorByVersionIdService(
@@ -320,12 +332,24 @@ export class InferenceWindowSchedulerService
           `ModelVersion ${window.modelVersionId} has no featureSpecKey — cannot resolve its feature recipe.`,
         );
       }
+      prep = { d, featureSpecKey: version.featureSpecKey };
+    } catch (err) {
+      await this.fail(window.id, `Inference prep failed: ${msg(err)}`);
+      return;
+    }
+
+    let materialized: InferenceWindowMaterializeResult;
+    try {
+      const { d, featureSpecKey } = prep;
       const { dt, hour } = formatDtHour(window.windowStart);
-      const fetchConfig = this.asFetchConfig(schedule.fetchConfig);
+      const fetchConfig = withTargetTag(
+        this.asFetchConfig(schedule.fetchConfig),
+        d.targetY,
+      );
       const source = await this.resolveSource(schedule.sourceId, fetchConfig);
 
       materialized = await materializeInferenceWindow({
-        feature_spec_key: version.featureSpecKey,
+        feature_spec_key: featureSpecKey,
         feature_columns: d.featureColumns,
         // MODEL-SERVE-009-T05. The descriptor already resolves the target
         // through sourceRun, so no extra read. It is NOT added to
@@ -344,7 +368,7 @@ export class InferenceWindowSchedulerService
         ...source,
       });
     } catch (err) {
-      await this.fail(window.id, `Materialize failed: ${msg(err)}`);
+      await this.fail(window.id, `${FETCH_FAILURE_REASON_PREFIX} ${msg(err)}`);
       return;
     }
 
@@ -655,4 +679,24 @@ export class InferenceWindowSchedulerService
       `DataSource ${sourceId} has unsupported type '${row.type}' for scheduled inference.`,
     );
   }
+}
+
+/**
+ * MODEL-IMPORT-021. The lab target is read on every window beside the inputs:
+ * its held value is the "Actual" line on Monitoring (MODEL-SERVE-009-T05) and
+ * the tag-observation row behind it. A platform dataset has it in
+ * `baseTags`; an uploaded model's schedule, enabled before this fix, did not,
+ * so its Monitoring showed Predict only. Added here when missing, so those
+ * schedules need no re-enable. Not under a live source override, whose tags
+ * are mapped PI names the target is not one of. Never a model input: the
+ * scored frame is `feature_columns`.
+ */
+export function withTargetTag<
+  T extends { tags?: string[]; columnTagMap?: Record<string, string> },
+>(fetchConfig: T, targetY: string | null | undefined): T {
+  const tags = fetchConfig.tags;
+  if (!targetY || !tags || fetchConfig.columnTagMap || tags.includes(targetY)) {
+    return fetchConfig;
+  }
+  return { ...fetchConfig, tags: [...tags, targetY] };
 }

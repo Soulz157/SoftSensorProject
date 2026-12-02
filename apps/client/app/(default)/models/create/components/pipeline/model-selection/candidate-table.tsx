@@ -33,12 +33,13 @@ import {
   type OperandAbsence,
 } from '@/lib/acceptance-criteria'
 import {
+  labSdOf,
   residualSdOf,
   type ResidualSdAbsence,
   type ResidualSdCell,
 } from '@/lib/residual-sd'
 import { cvScoringPhaseOf } from '@/hooks/model/use-draft-run-evaluation'
-import { METRIC_META, type MetricKey } from '@/lib/model-metrics'
+import { METRIC_META, formatMetric, type MetricKey } from '@/lib/model-metrics'
 import {
   METRIC_SOURCE_LABELS,
   OOF_LOAD_FAILED_TEXT,
@@ -137,10 +138,15 @@ export function isRankMetricKey(key: MetricKey): key is RankMetricKey {
   return key in RANK_DIRECTION
 }
 
+/** Test | Validate for every metric except SD, which is a Test-only column:
+ *  the compare page no longer computes a Validate SD (a CV run, with no test
+ *  split, therefore has none). */
+const columnsOf = (key: MetricKey): number => (key === 'sd' ? 1 : 2)
+
 /** MODEL-FLOW-019-T10. Fixed column order so `sd` renders beside `rmse` —
- *  `residual_SD <= RMSE` always, and the gap between them IS the model's
- *  bias, readable by eye only when the two are adjacent rather than
- *  separated by `mae`. Independent of pick order in `mpSelectedMetricsAtom`. */
+ *  readable against the error figure when the two are adjacent rather than
+ *  separated by `mae`. The SD column is the error SD (spread of the residuals)
+ *  on the test split. Independent of pick order in `mpSelectedMetricsAtom`. */
 export const STEP4_COLUMN_ORDER: readonly MetricKey[] = [
   'r2',
   'rmse',
@@ -219,7 +225,7 @@ export function MetricSourceCell({
       className={cn('text-right', highlighted && VALIDATE_COLUMN_CLASS)}
     >
       <p className="font-mono text-xs tabular-nums text-foreground">
-        {value === null ? '—' : value.toFixed(3)}
+        {value === null ? '—' : formatMetric(value)}
       </p>
     </TableCell>
   )
@@ -264,7 +270,7 @@ function SdCellBody({ cell }: { cell: ResidualSdCell }) {
   if (cell.value !== null) {
     return (
       <p className="font-mono text-xs tabular-nums text-foreground">
-        {cell.value.toFixed(3)}
+        {formatMetric(cell.value)}
       </p>
     )
   }
@@ -429,7 +435,7 @@ function CriteriaDetail({
               <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                 {evaluation.left.value !== null &&
                 evaluation.right.value !== null
-                  ? `${evaluation.left.value.toFixed(3)} / ${evaluation.right.value.toFixed(3)}`
+                  ? `${formatMetric(evaluation.left.value)} / ${formatMetric(evaluation.right.value)}`
                   : ''}
               </span>{' '}
               <span className="text-[11px] text-muted-foreground">
@@ -468,7 +474,7 @@ function CvEstimateCell({
   return (
     <TableCell className="border-l text-right">
       <p className="font-mono text-xs tabular-nums text-foreground">
-        {mean === null ? '—' : mean.toFixed(3)}
+        {mean === null ? '—' : formatMetric(mean)}
       </p>
       <p className="text-[9px] text-muted-foreground">
         {METRIC_SOURCE_LABELS['cv-fold-estimate']}
@@ -589,7 +595,11 @@ export function CandidateTable({
   // rank + algorithm (status folded in) + two columns per selected metric +
   // an optional criteria column + actions — the chart row spans every column
   // so it reads as one panel, not a cell.
-  const totalCols = 2 + visibleMetrics.length * 2 + (hasCriteria ? 1 : 0) + 1
+  const totalCols =
+    2 +
+    visibleMetrics.reduce((n, key) => n + columnsOf(key), 0) +
+    (hasCriteria ? 1 : 0) +
+    1
 
   return (
     <div className="space-y-2">
@@ -616,7 +626,7 @@ export function CandidateTable({
                 return (
                   <TableHead
                     key={key}
-                    colSpan={2}
+                    colSpan={columnsOf(key)}
                     aria-sort={
                       !active ? 'none' : RANK_ARIA[key as RankMetricKey]
                     }
@@ -661,14 +671,16 @@ export function CandidateTable({
                   <TableHead className="border-l text-right text-[10px] font-normal">
                     {testColumnLabel}
                   </TableHead>
-                  <TableHead
-                    className={cn(
-                      'text-right text-[10px] font-normal',
-                      VALIDATE_COLUMN_CLASS,
-                    )}
-                  >
-                    Validate
-                  </TableHead>
+                  {key !== 'sd' && (
+                    <TableHead
+                      className={cn(
+                        'text-right text-[10px] font-normal',
+                        VALIDATE_COLUMN_CLASS,
+                      )}
+                    >
+                      Validate
+                    </TableHead>
+                  )}
                 </Fragment>
               ))}
             </TableRow>
@@ -705,39 +717,28 @@ export function CandidateTable({
               // though comparable is `StandaloneRunRow`'s own "drop the
               // pre-scoring note once scored" rule, inherited here.
               const cvPhase = cvScoringPhaseOf(candidate)
-              // MODEL-FLOW-019-T10. Computed once per row and reused for
-              // both the SD column and the Criteria column's ratio
-              // evaluation, so the two never disagree about which
-              // population this run's SD is a figure of.
-              // MODEL-FLOW-019-T33. TWO cells, one per column, each read
-              // from the batch its own column belongs to — no third fetch,
-              // since T20 already issues both and T28 already passes both
-              // down. Before this, ONE cell was derived and routed to
-              // whichever column its own source happened to name, leaving
-              // the other column a bare dash that explained nothing: a
-              // non-CV run's Validate SD and a scored CV run's Test SD were
-              // equally silent, though only one of them is definitional.
+              // The error SD, computed once per row and reused by the SD
+              // column and the Criteria column so they never disagree. Test
+              // split only: a CV run has no test split, so its cell says so.
               const sdTest = residualSdOf(
                 candidate,
                 candidate.runId ? byRunId.get(candidate.runId) : undefined,
                 predictionsLoading,
                 'test-split',
               )
-              const sdValidate = residualSdOf(
-                candidate,
-                candidate.runId
-                  ? holdoutByRunId.get(candidate.runId)
-                  : undefined,
-                holdoutLoading,
-                'holdout',
-              )
               const comparisonFigures: ComparisonFigures = {
                 sourcedMetrics: candidate.sourcedMetrics,
-                // Both, so a criterion comparing a Validate SD against a Test
-                // SD reads the same two numbers the row displays. Passing one
-                // cell for both operands is the conflation this feature
-                // exists to prevent, arriving through the criteria path.
-                residualSd: { 'test-split': sdTest, holdout: sdValidate },
+                // The same two Test-split SDs the row can show: the errors'
+                // spread (the SD column) and the lab values' spread, both from
+                // the one test-split batch — no extra fetch.
+                sd: {
+                  error: sdTest,
+                  lab: labSdOf(
+                    candidate,
+                    candidate.runId ? byRunId.get(candidate.runId) : undefined,
+                    predictionsLoading,
+                  ),
+                },
                 holdoutAbsence: candidate.holdoutAbsence,
               }
               const canChart =
@@ -847,11 +848,6 @@ export function CandidateTable({
                         <Fragment key={key}>
                           <TableCell className="border-l text-right">
                             <SdCellBody cell={sdTest} />
-                          </TableCell>
-                          <TableCell
-                            className={cn('text-right', VALIDATE_COLUMN_CLASS)}
-                          >
-                            <SdCellBody cell={sdValidate} />
                           </TableCell>
                         </Fragment>
                       ),

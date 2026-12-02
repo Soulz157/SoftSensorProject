@@ -104,6 +104,28 @@ describe('NotificationChannelAuthorizedService — read access', () => {
   );
 });
 
+describe('NotificationChannelAuthorizedService — global ADMIN is read-only', () => {
+  const admin = { ...user, role: 'ADMIN' as const };
+
+  it('lets an ADMIN who is not a member list channels and history', async () => {
+    const { service } = build(null);
+    await expect(
+      service.listChannelsService('ws-1', admin as never),
+    ).resolves.toMatchObject({ statusCode: 200 });
+    await expect(
+      service.listDeliveriesService('ws-1', 'ch-1', admin as never, 1, 20),
+    ).resolves.toMatchObject({ statusCode: 200 });
+  });
+
+  it('still refuses an ADMIN deleting a channel', async () => {
+    const { service, prisma } = build(null);
+    await expect(
+      service.deleteChannelService('ws-1', 'ch-1', admin as never),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(prisma.notificationChannel.delete).not.toHaveBeenCalled();
+  });
+});
+
 describe('NotificationChannelAuthorizedService — writes stay owner-only', () => {
   it('refuses a STAFF member deleting a channel', async () => {
     const { service, prisma } = build('STAFF');
@@ -141,6 +163,11 @@ describe('NotificationChannelAuthorizedService — focus models (MODEL-SERVE-022
         } as never,
         user as never,
       ),
-    ).rejects.toMatchObject({ statusCode: 422 });
+    ).rejects.toMatchObject({
+      statusCode: 422,
+      message: expect.stringContaining(
+        '1 selected model is no longer in this workspace',
+      ) as unknown,
+    });
   });
 });

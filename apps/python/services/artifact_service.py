@@ -26,6 +26,7 @@ from fastapi import Response
 
 from intergrations.object_store import (
     GRID_SEARCH_RESULTS_FILENAME,
+    EXPORT_CSV_FILENAME,
     COLUMN_STATS_FILENAME,
     FEATURE_SPEC_FILENAME,
     MANIFEST_FILENAME,
@@ -116,10 +117,12 @@ from services.feature_service import (
 from softsensor_scaling import assert_scaling_coverage
 from services.downsample import lttb_indices
 from services.feature_spec_service import (
+    apply_range_control,
     build_feature_spec,
     compute_psi_ref_edges,
     max_replay_lookback,
 )
+from services.csv_source_service import CsvBronzeSpec, aggregate_to_frame
 from services.frame_service import from_pi_response, from_sql_response
 from services.preview_service import _finite, sample_rows
 from services.validation_service import run_validation
@@ -464,6 +467,33 @@ def materialize(store: ObjectStore, request: MaterializeRequest) -> dict[str, An
             _pi.fetch(request.pi, interval=request.pi.summary_duration or "1m")
         )
         frame = from_pi_response(_as_mapping(response))
+    elif request.csv is not None:
+        # CSV-B3. Read in chunks and averaged into time buckets, so memory
+        # follows the bucket count, not the file size. The result is already
+        # the canonical frame, so everything below is source-agnostic.
+        frame = aggregate_to_frame(
+            store,
+            CsvBronzeSpec(
+                object_key=request.csv.object_key,
+                columns=request.csv.tags,
+                timestamp_column=request.csv.timestamp_column,
+                start_time=request.csv.start_time,
+                end_time=request.csv.end_time,
+                interval=request.csv.interval,
+            ),
+        )
+    elif request.rows is not None:
+        # MODEL-IMPORT-007. Rows the caller already holds — row-major and
+        # aligned exactly like a SQL result, so the same converter applies.
+        inline = request.rows
+        frame = from_sql_response(
+            {
+                "columns": [inline.timestamp_column, *inline.tags],
+                "rows": inline.rows,
+            },
+            timestamp_column=inline.timestamp_column,
+            tags=inline.tags,
+        )
     else:
         spec = request.sql
         assert spec is not None  # guaranteed by MaterializeRequest's validator
@@ -2003,7 +2033,16 @@ def presign_artifact(store: ObjectStore, body) -> dict:
         sidecar_urls[filename] = store.presigned_get(
             key) if store.exists(key) else None
 
-    meta = store.get_frame_metadata(body.source_key)
+    # The EXPORT artifact is a CSV rendering, not a parquet frame: reading a
+    # parquet footer off it fails ("not a parquet file"), which made every
+    # Export CSV download 500. Its row count is the FINAL's own, which every
+    # caller already has, so it is reported as unknown rather than re-parsed.
+    split = split_data_key(body.source_key)
+    is_csv_export = split is not None and split[1] == EXPORT_CSV_FILENAME
+    row_count = (
+        None if is_csv_export
+        else store.get_frame_metadata(body.source_key)["row_count"]
+    )
 
     return {
         "data_url": data_url,
@@ -2012,7 +2051,7 @@ def presign_artifact(store: ObjectStore, body) -> dict:
         # exists so the container can detect a mismatch against what NestJS
         # recorded, and reading both from the same place would prove nothing.
         "checksum": store.checksum_of(body.source_key),
-        "row_count": meta["row_count"],
+        "row_count": row_count,
         # MODEL-SERVE-007-T06. The bucket this key is relative to. NestJS has
         # no S3 configuration of its own — this service is the only component
         # that knows the bucket name — so a manifest that wants to be
@@ -2023,6 +2062,114 @@ def presign_artifact(store: ObjectStore, body) -> dict:
             datetime.now(timezone.utc) + store.PRESIGN_READ_TTL
         ).isoformat(),
     }
+
+
+def write_identity_feature_spec(store: ObjectStore, body) -> dict:
+    """MODEL-IMPORT-002. Write the "nothing was done to this frame" spec beside
+    a RAW artifact, so it can be scored like any other.
+
+    An imported model is scored on raw values (`softsensor_scaling.
+    takes_raw_input`), but the training/scoring plumbing keys on a feature spec
+    existing at all (`model-run-score` refuses a run without one). An honest
+    spec says exactly what happened to these bytes: no features, no scaling, the
+    target not scaled — which `build_feature_spec` already produces for an empty
+    recipe, so nothing here is special-cased.
+
+    A sidecar, never the data: the artifact's bytes and checksum are untouched.
+    Overwrites like every other sidecar, so a retried call converges.
+    """
+    if not is_committed_artifact_key(body.source_key):
+        raise ValueError(
+            f"'{body.source_key}' is not a committed artifact data key."
+        )
+    # MODEL-IMPORT-004. The input-drift reference. A trained model freezes PSI
+    # edges over its train split's Good RAW values before scaling; an imported
+    # model's inputs ARE raw, so the same call over this window's raw values is
+    # in exactly the units a live `/predict` payload carries. The target is left
+    # out: its drift is graded separately (`_target_aggregates`), never as an
+    # input.
+    frame = store.get_frame(body.source_key)
+    inputs = [tag for tag in tag_columns(frame) if tag != body.target_y]
+    psi_ref_edges = compute_psi_ref_edges(frame, inputs)
+    ranges = {k: v.model_dump() for k, v in (getattr(body, "ranges", None) or {}).items()}
+    psi_ref_edges = apply_range_control(frame, psi_ref_edges, ranges)
+    spec = build_feature_spec(
+        [], None, {}, target_y=body.target_y, psi_ref_edges=psi_ref_edges
+    )
+    # Not part of `featureHash`. Says "no platform transform was applied or may
+    # be", so live aggregates are taken in raw units (inference_window_service).
+    spec["rawInput"] = True
+    key = sidecar_key(body.source_key, FEATURE_SPEC_FILENAME)
+    store.put_json(key, spec)
+    return {"feature_spec_key": key, "feature_hash": spec["featureHash"]}
+
+
+#: MODEL-IMPORT-017. `formula` too: the backend rewrites the reference file's
+#: expression over real tag names into the platform's own formula config
+#: (name = the model's column, alias expr, vars), evaluated by
+#: formula_service's whitelist evaluator.
+_IMPORT_FEATURE_KINDS = frozenset({"lag", "rolling", "delta", "arith", "ratio", "log", "formula"})
+
+
+def write_import_features(store: ObjectStore, body) -> dict[str, Any]:
+    """MODEL-IMPORT-014. See `ImportFeaturesRequest`. The child artifact keeps
+    every raw column (the same rows, so a later same-rows comparison can rebuild
+    another version's inputs from it) and adds the recipe's columns; the model
+    reads only `inputs`. Every input must exist after the recipe ran, or the
+    model would be scored on columns it was never given.
+    """
+    if not is_committed_artifact_key(body.source_key):
+        raise ValueError(f"'{body.source_key}' is not a committed artifact data key.")
+    started = time.perf_counter()
+    steps = [f.to_step() for f in body.features]
+    bad = sorted({s["kind"] for s in steps if s["kind"] not in _IMPORT_FEATURE_KINDS})
+    if bad:
+        raise ValueError(
+            f"Feature kind(s) {bad} are not available for an uploaded model; "
+            f"use {sorted(_IMPORT_FEATURE_KINDS)}."
+        )
+    source = store.get_frame(body.source_key)
+    already = [feature_column_name(s) for s in steps if feature_column_name(s) in source.columns]
+    if already:
+        raise ValueError(
+            f"The raw data already holds {', '.join(already[:5])}; features "
+            "are computed from raw readings only."
+        )
+    skipped: list[str] = []
+    result = apply_features(source, steps, skipped=skipped)
+    if skipped:
+        raise ValueError(f"These features could not be computed: {', '.join(skipped[:8])}.")
+    missing = [c for c in body.inputs if c not in result.columns]
+    if missing:
+        raise ValueError(
+            "The model needs input(s) neither read from PI nor produced by the "
+            f"recipe: {', '.join(missing[:8])}."
+        )
+    assert_frame_is_usable(result)
+    stats = store.put_frame(result, body.target_key)
+    column_stats = build_column_stats(result, operations=[])
+    ranges = {k: v.model_dump() for k, v in (getattr(body, "ranges", None) or {}).items()}
+    # A range may name a base tag as well as an input: grade it too.
+    graded = list(dict.fromkeys([*body.inputs, *ranges]))
+    psi_ref_edges = compute_psi_ref_edges(result, graded)
+    psi_ref_edges = apply_range_control(result, psi_ref_edges, ranges)
+    spec = build_feature_spec(
+        steps, None, {}, target_y=body.target_y, psi_ref_edges=psi_ref_edges
+    )
+    # Same marker as the identity spec: no platform scaling, live aggregates in
+    # raw units — but here the recipe is NOT empty, so live inference computes
+    # these features before the model sees a row.
+    spec["rawInput"] = True
+    out = _commit(
+        store,
+        stats,
+        started,
+        parent_key=body.source_key,
+        column_stats=column_stats,
+        feature_spec=spec,
+    )
+    out["feature_hash"] = spec["featureHash"]
+    return out
 
 
 def presign_model_run_upload(store: ObjectStore, body) -> dict:
@@ -2135,6 +2282,15 @@ def run_predictions(store: ObjectStore, body) -> dict[str, Any]:
     frame = frame.sort_values(TIMESTAMP_COLUMN).reset_index(drop=True)
     residual = frame["y_true"] - frame["y_pred"]
     sd = float(residual.std(ddof=0)) if row_count > 1 else 0.0
+    # SD of the lab values themselves (population SD, full frame): RMSE <
+    # this is exactly R^2 > 0.
+    y_true_sd = (
+        float(frame["y_true"].std(ddof=0)) if row_count > 1 else 0.0
+    )
+    # SD of the model's predictions (population SD, full frame).
+    y_pred_sd = (
+        float(frame["y_pred"].std(ddof=0)) if row_count > 1 else 0.0
+    )
     rmse = float((residual ** 2).mean()) ** 0.5 if row_count else 0.0
 
     points = [
@@ -2166,6 +2322,8 @@ def run_predictions(store: ObjectStore, body) -> dict[str, Any]:
         "source_key": key,
         "row_count": row_count,
         "residual_sd": round(sd, 6),
+        "y_true_sd": round(y_true_sd, 6),
+        "y_pred_sd": round(y_pred_sd, 6),
         "residual_rmse_check": round(rmse, 6),
         "y_true_min": _finite(frame["y_true"].min()) or 0.0,
         "y_true_max": _finite(frame["y_true"].max()) or 0.0,
@@ -2257,6 +2415,15 @@ def _decimated_run_predictions(
     frame = frame.sort_values(TIMESTAMP_COLUMN).reset_index(drop=True)
     residual = frame["y_true"] - frame["y_pred"]
     sd = float(residual.std(ddof=0)) if row_count > 1 else 0.0
+    # SD of the lab values themselves (population SD, full frame): RMSE <
+    # this is exactly R^2 > 0.
+    y_true_sd = (
+        float(frame["y_true"].std(ddof=0)) if row_count > 1 else 0.0
+    )
+    # SD of the model's predictions (population SD, full frame).
+    y_pred_sd = (
+        float(frame["y_pred"].std(ddof=0)) if row_count > 1 else 0.0
+    )
     rmse = float((residual ** 2).mean()) ** 0.5 if row_count else 0.0
 
     timestamps = frame[TIMESTAMP_COLUMN].to_numpy()
@@ -2281,6 +2448,8 @@ def _decimated_run_predictions(
         "source_key": key,
         "row_count": row_count,
         "residual_sd": round(sd, 6),
+        "y_true_sd": round(y_true_sd, 6),
+        "y_pred_sd": round(y_pred_sd, 6),
         "residual_rmse_check": round(rmse, 6),
         "y_true_min": _finite(frame["y_true"].min()) or 0.0,
         "y_true_max": _finite(frame["y_true"].max()) or 0.0,
@@ -2388,6 +2557,8 @@ def run_predictions_batch(store: ObjectStore, body) -> dict[str, Any]:
                     "source_key": key,
                     "row_count": None,
                     "residual_sd": None,
+                    "y_true_sd": None,
+                    "y_pred_sd": None,
                     "residual_rmse_check": None,
                     "y_true_min": None,
                     "y_true_max": None,

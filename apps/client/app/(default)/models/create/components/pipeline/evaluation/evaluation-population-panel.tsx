@@ -5,6 +5,7 @@ import { Loader2, PlayCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import {
+  formatMetric,
   buildFitRows,
   METRIC_KEYS,
   METRIC_META,
@@ -12,11 +13,7 @@ import {
 } from '@/lib/model-metrics'
 import { pickTimeFormat, type BrushWindow } from '@/lib/monitoring'
 import { residualHistogram, qqPoints } from '@/lib/model-evaluation'
-import {
-  populationAxisLabel,
-  populationLabel,
-  populationTitle,
-} from '@/lib/metric-source'
+import { populationLabel, populationTitle } from '@/lib/metric-source'
 import { foldCutXs } from '@/lib/cv-oof'
 import type {
   PopulationAbsence,
@@ -187,14 +184,14 @@ export function EvaluationPopulationPanel({
   }, [fit, isOof, residuals])
 
   const valueFor = (key: MetricKey): string => {
-    if (key === 'sd') return fit && fit.n >= 2 ? fit.sd.toFixed(3) : '—'
+    if (key === 'sd') return fit && fit.n >= 2 ? formatMetric(fit.sd) : '—'
     if (!metrics) return '—'
     if (key === 'r2' && !isR2Meaningful(metrics.targetDistinct)) {
       return R2_NOT_MEANINGFUL
     }
     // A CV run's tile is the fold mean alone; the ± std is no longer
     // printed beside it (2026-10-19).
-    return metrics[key].toFixed(3)
+    return formatMetric(metrics[key])
   }
   const accentFor = (key: MetricKey): string | undefined => {
     if (key === 'sd' || !metrics) return undefined
@@ -289,11 +286,11 @@ export function EvaluationPopulationPanel({
               ? 'Each fold’s model predicting rows it never trained on — these describe the configuration, not the refit that gets saved. '
               : ''}
             {isOof ? 'Pooled out-of-fold RMSE' : 'RMSE'}{' '}
-            {(captionRmse ?? fit.rmse).toFixed(3)} vs SD {fit.sd.toFixed(3)} —
-            this population&apos;s bias is{' '}
-            {(
-              residuals.reduce((sum, r) => sum + r, 0) / residuals.length
-            ).toFixed(3)}
+            {formatMetric(captionRmse ?? fit.rmse)} vs SD {formatMetric(fit.sd)}{' '}
+            — this population&apos;s bias is{' '}
+            {formatMetric(
+              residuals.reduce((sum, r) => sum + r, 0) / residuals.length,
+            )}
             , the same figure the ±1 SD band below is centred against.
           </p>
 
@@ -351,11 +348,7 @@ export function EvaluationPopulationPanel({
                 <div className="mx-auto w-full max-w-md space-y-2">
                   <ChartLegend items={PARITY_LEGEND} />
                   <div className="aspect-square w-full">
-                    <ParityScatterChart
-                      rows={rows}
-                      domain={parityDomain}
-                      population={populationAxisLabel(population)}
-                    />
+                    <ParityScatterChart rows={rows} domain={parityDomain} />
                   </div>
                 </div>
               </section>

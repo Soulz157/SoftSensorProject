@@ -44,6 +44,7 @@ import {
   MP_TOTAL_STEPS,
   type WizardMode,
 } from '@/store/model-pipeline'
+import { mpPathAtom, mpTargetModelAtom } from '@/store/model-import'
 
 export interface UseModelWizardModeResult {
   mode: WizardMode
@@ -95,6 +96,8 @@ export function useModelWizardMode(): UseModelWizardModeResult {
   const setWarnSd = useSetAtom(mpRetrainWarnSdAtom)
   const setCriticalSd = useSetAtom(mpRetrainCriticalSdAtom)
   const setDriftMonitor = useSetAtom(mpDriftMonitorAtom)
+  const setPath = useSetAtom(mpPathAtom)
+  const setTargetModel = useSetAtom(mpTargetModelAtom)
 
   const { resume } = useModelDraftResume()
 
@@ -104,12 +107,10 @@ export function useModelWizardMode(): UseModelWizardModeResult {
     params.get('mode') === 'edit' &&
     !!params.get('modelId') &&
     !!params.get('workspaceId')
-  const [mode, setModeState] = useState<WizardMode>(() =>
-    isEditUrl ? 'edit' : 'create',
-  )
+  const [mode] = useState<WizardMode>(() => (isEditUrl ? 'edit' : 'create'))
   const [modelName, setModelName] = useState('')
   const [loading, setLoading] = useState(
-    () => isEditUrl || !!params.get('draftId'),
+    () => isEditUrl || !!params.get('draftId') || !!params.get('newVersionOf'),
   )
   const ranRef = useRef(false)
 
@@ -123,6 +124,34 @@ export function useModelWizardMode(): UseModelWizardModeResult {
     const draftId = params.get('draftId')
 
     if (urlMode !== 'edit' || !modelId || !workspaceId) {
+      // MODEL-IMPORT-006-T04. "Upload a new version" on an uploaded model's
+      // page: the upload path, fixed to that model's name and place. Saving
+      // adds the next version to it instead of creating a model.
+      const newVersionOf = params.get('newVersionOf')
+      if (newVersionOf && workspaceId && !draftId) {
+        reset()
+        getModelById(workspaceId, newVersionOf)
+          .then(model => {
+            if (!model) {
+              toast.error('Model not found')
+              router.push('/models/views')
+              return
+            }
+            setPath('upload')
+            setTargetModel({ id: model.id, name: model.name })
+            setName(model.name)
+            setWorkspaceId(model.workspaceId)
+            setPlantId(model.nodes?.planId ?? '')
+            setEquipmentId(model.nodesId ?? '')
+            setModelName(model.name)
+          })
+          .catch(() => {
+            toast.error('Failed to load the model')
+            router.push('/models/views')
+          })
+          .finally(() => setLoading(false))
+        return
+      }
       if (draftId) {
         // `resume` resets the wizard itself before hydrating, so the plain
         // create branch below is the only one that needs its own reset.

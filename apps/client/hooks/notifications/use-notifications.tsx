@@ -10,9 +10,9 @@ import {
   MAX_TOASTS,
   NOTIFICATION_TOASTER_ID,
   newToastEvents,
-  notificationEventDetail,
   notificationToastTitle,
 } from '@/lib/notification-toast'
+import { rowSummary } from '@/lib/notification-row'
 import type { NotificationEventItem } from '@/types'
 
 const FALLBACK_POLL_MS = 300_000 // matches NOTIFY_EVAL_INTERVAL_MS's own default.
@@ -125,15 +125,18 @@ export function useNotifications() {
   }, [])
 
   /** "Clear all" — empties THIS user's bell up to the newest event shown.
-   *  Silent on success; on failure the list comes back. */
-  const clearAll = useCallback(async () => {
+   *  `upTo` is that time when the bell shows more than this feed (platform
+   *  activity shares the watermark), so a newer platform event is cleared
+   *  too. Silent on success; on failure the list comes back. */
+  const clearAll = useCallback(async (upTo?: string) => {
     const shown = itemsRef.current
-    if (shown.length === 0) return
+    const newest = upTo ?? shown[0]?.createdAt
+    if (!newest) return
     setItems([])
     setUnreadCount(0)
     lastCountRef.current = 0
     try {
-      await notificationFeedService.clear(shown[0]?.createdAt)
+      await notificationFeedService.clear(newest)
     } catch {
       setItems(shown)
       toast.error("Couldn't clear notifications")
@@ -166,7 +169,7 @@ export function useNotifications() {
       notify(notificationToastTitle(item), {
         id: `notification-${item.id}`,
         toasterId: NOTIFICATION_TOASTER_ID,
-        description: notificationEventDetail(item),
+        description: rowSummary(item),
         action: {
           // Icon only, to keep the toast short; the name stays for screen
           // readers.

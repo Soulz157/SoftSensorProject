@@ -239,3 +239,43 @@ def test_required_history_rows_survives_an_unreadable_recipe() -> None:
         features=[{"kind": "lag", "tag": "x"}]  # no `k`
     )
     assert required_history_rows(descriptor) == 0
+
+
+class _EchoModel:
+    """Returns its first column, so the test reads exactly what predict() got."""
+
+    def predict(self, X):
+        self.seen = X.copy()
+        return X.iloc[:, 0].to_numpy()
+
+
+def test_imported_model_receives_the_raw_values_and_needs_no_scaling_params() -> None:
+    """MODEL-IMPORT-001. The uploaded Pipeline carries its own preprocessing:
+    the platform must hand it the tag values untouched (no minmax, no
+    3-decimal rounding) and must not demand scalingParams it never recorded."""
+    model = _EchoModel()
+    descriptor = _descriptor(algorithm="imported", scalingParams={})
+    predictions, scaled = rows_to_predictions(
+        model, descriptor, [{"b": 7.0, "a": 0.00042}]
+    )
+    # Column order still follows featureColumns, regardless of key order.
+    assert list(model.seen.columns) == ["a", "b"]
+    assert model.seen["a"].tolist() == [0.00042]
+    assert model.seen["b"].tolist() == [7.0]
+    assert predictions == [0.00042]
+    assert scaled["a"].tolist() == [0.00042]
+
+
+def test_trained_model_path_is_unchanged_by_the_raw_input_marker() -> None:
+    model = _EchoModel()
+    descriptor = _descriptor(algorithm="ridge")
+    predictions, _ = rows_to_predictions(model, descriptor, [{"a": 5.0, "b": 5.0}])
+    assert predictions == pytest.approx([0.5])  # minmax(5, 0, 10)
+
+
+def test_a_trained_model_with_missing_scaling_params_is_still_refused() -> None:
+    descriptor = _descriptor(
+        algorithm="ridge", scalingParams={"a": {"min": 0.0, "max": 10.0}}
+    )
+    with pytest.raises(PredictError, match="b"):
+        rows_to_predictions(_EchoModel(), descriptor, [{"a": 1.0, "b": 2.0}])

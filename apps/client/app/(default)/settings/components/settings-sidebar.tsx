@@ -40,7 +40,7 @@ export function SettingsSidebar({
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
             className={cn(
-              'flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+              'cursor-pointer flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
               activeTab === tab.id
                 ? 'bg-primary text-primary-foreground'
                 : 'text-muted-foreground hover:bg-accent hover:text-foreground',

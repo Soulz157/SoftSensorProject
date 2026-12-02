@@ -1,0 +1,23 @@
+# Build context is the repo root: requirements.txt installs
+# ../../packages/py-scaling, so the layout is mirrored like apps/serving.
+*
+!apps/python
+!apps/python/**
+!packages/py-scaling
+!packages/py-scaling/**
+
+apps/python/.venv/
+apps/python/**/__pycache__/
+apps/python/.pytest_cache/
+apps/python/tests/
+apps/python/test_results.log
+apps/python/.env
+apps/python/.env.*
+packages/py-scaling/**/__pycache__/
+packages/py-scaling/.pytest_cache/
+packages/py-scaling/tests/
+packages/py-scaling/src/*.egg-info/
+**/*.pem
+**/*.key
+**/credentials*
+**/secrets*

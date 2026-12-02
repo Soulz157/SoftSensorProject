@@ -170,7 +170,7 @@ export function LabEditor({
               className="h-8 w-36 font-mono"
             />
           </div>
-          <Button className="h-8 gap-1.5" onClick={handleAdd}>
+          <Button size="sm" onClick={handleAdd}>
             <Plus className="h-4 w-4" />
             Add point
           </Button>

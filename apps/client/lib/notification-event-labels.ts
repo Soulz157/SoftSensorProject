@@ -19,6 +19,12 @@ export const NOTIFICATION_EVENT_LABEL: Record<string, string> = {
   ROLLED_BACK: 'Version rolled back',
   RETRAIN_SUCCEEDED: 'Retrain succeeded',
   RETRAIN_FAILED: 'Retrain failed',
+  // Not a per-model event: ticking it sends this channel one summary table
+  // of the last 24 h every morning (NOTIFY_DAILY_SUMMARY_HOUR, plant time).
+  DAILY_SUMMARY: 'Daily summary',
+  // Not per-model: a workspace's data source stopped delivering / is back.
+  DATA_SOURCE_DOWN: 'Data source: not delivering',
+  DATA_SOURCE_RECOVERED: 'Data source: back online',
   // MODEL-SERVE-031. Delivery-history only: never subscribed to directly, it
   // rides on a channel's existing monitoring events.
   MONITORING_DIGEST: 'Monitoring digest',
@@ -36,4 +42,5 @@ export const DEFAULT_ON_EVENTS = [
   'SENSOR_FROZEN',
   'MONITORING_RECOVERED',
   'PREFLIGHT_FAILED',
+  'DAILY_SUMMARY',
 ]

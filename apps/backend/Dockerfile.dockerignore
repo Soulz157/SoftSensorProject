@@ -1,0 +1,29 @@
+# Build context is the repo root (BuildKit <dockerfile>.dockerignore naming,
+# same convention as apps/serving). Allowlist: only what the backend build
+# needs. Every workspace package.json is kept so pnpm sees the whole
+# workspace the lockfile describes.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!.npmrc
+!apps/*/package.json
+!packages/*/package.json
+!apps/backend
+!apps/backend/**
+!packages/prisma
+!packages/prisma/**
+!packages/common
+!packages/common/**
+
+**/node_modules
+**/dist
+**/.turbo
+**/generated
+**/coverage
+**/tsconfig.tsbuildinfo
+apps/backend/uploads
+**/.env
+**/.env.*
+**/*.pem
+**/*.key

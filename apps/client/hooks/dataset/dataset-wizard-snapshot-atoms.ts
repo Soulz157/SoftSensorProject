@@ -39,6 +39,7 @@ import {
   dwStatisticalRulesAtom,
   dwTagConstantsAtom,
   dwTagUnitOverridesAtom,
+  dwPresetTagUnitsAtom,
   dwTagUnitsAtom,
   dwTargetTagAtom,
   dwTimeRangeAtom,
@@ -72,6 +73,7 @@ export const SNAPSHOT_ATOMS: readonly Atom<unknown>[] = [
   dwTagConstantsAtom,
   dwTagUnitsAtom,
   dwTagUnitOverridesAtom,
+  dwPresetTagUnitsAtom,
   dwPresetRangeAtom,
   dwPresetRangeStaleAtom,
   dwFetchTagsAtom,
@@ -119,6 +121,7 @@ export function readWizardSnapshotValues(store: Store): WizardSnapshotValues {
     tagConstants: store.get(dwTagConstantsAtom),
     tagUnits: store.get(dwTagUnitsAtom),
     tagUnitOverrides: store.get(dwTagUnitOverridesAtom),
+    presetTagUnits: store.get(dwPresetTagUnitsAtom),
     presetRange: store.get(dwPresetRangeAtom),
     presetRangeStale: store.get(dwPresetRangeStaleAtom),
     fetchTags: store.get(dwFetchTagsAtom),
@@ -175,6 +178,7 @@ export function writeWizardSnapshotValues(
   store.set(dwTagConstantsAtom, values.tagConstants)
   store.set(dwTagUnitsAtom, values.tagUnits)
   store.set(dwTagUnitOverridesAtom, values.tagUnitOverrides)
+  store.set(dwPresetTagUnitsAtom, values.presetTagUnits)
   store.set(dwPresetRangeAtom, values.presetRange)
   store.set(dwPresetRangeStaleAtom, values.presetRangeStale)
   store.set(dwFetchTagsAtom, values.fetchTags)

@@ -1,18 +1,24 @@
 'use client'
 
-import { useCallback, useMemo } from 'react'
-import { useAtomValue, useSetAtom } from 'jotai'
+import { useCallback, useMemo, useState } from 'react'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { getSourceTagCatalog, type MockTagRow } from '@/lib/mock-readings'
-import { csvToDataset, parseCsvText } from '@/lib/csv'
+import { csvSourceColumns, MAX_CSV_SOURCE_BYTES } from '@/lib/csv-source'
+import { dataSourceService } from '@/services/data-sources'
 import {
   dwSelectedSourcesAtom,
   dwSelectedTagKeysAtom,
-  dwCsvDatasetAtom,
-  dwCsvFileNameAtom,
   dwCsvUploadTagsAtom,
+  dwWorkspaceIdAtom,
 } from '@/store/dataset-studio'
+import { mpSelectedSavedSourceIdsAtom } from '@/store/model-pipeline'
 import { sourceIdOf, tagNameOf } from './use-dataset-tag-metadata'
 import type { UseDatasetPipelineNavResult } from './use-dataset-pipeline-nav'
+
+export type CsvUploadState =
+  | { status: 'idle' }
+  | { status: 'uploading'; fileName: string }
+  | { status: 'error'; message: string }
 
 export interface DatasetTagRow {
   id: string
@@ -27,37 +33,45 @@ export interface DatasetTagRow {
 /**
  * @param tagsBySource Real PI tag names keyed by source id (from
  * `useDatasetTagMetadata`). When a source has them, rows are built from those
- * names so `originalName` matches the metadata map keys; sources without them
- * (demo ids, non-PI) keep the mock catalogue.
+ * names so `originalName` matches the metadata map keys. A CSV source lists the
+ * columns of its stored file. Any other source without tags contributes no rows
+ * (only the demo seed ids keep their hand-authored list): SQL/REST cannot list
+ * tags here yet, and inventing names for them would offer tags that no fetch
+ * can return.
  */
 export function useDatasetTagTable(
   nav: UseDatasetPipelineNavResult,
   tagsBySource: Map<string, string[]> = new Map(),
 ) {
-  const sources = useAtomValue(dwSelectedSourcesAtom)
+  const [sources, setSelectedSources] = useAtom(dwSelectedSourcesAtom)
+  const setSelectedSourceIds = useSetAtom(mpSelectedSavedSourceIdsAtom)
+  const workspaceId = useAtomValue(dwWorkspaceIdAtom)
+  const [csvUpload, setCsvUpload] = useState<CsvUploadState>({ status: 'idle' })
   const selectedKeys = useAtomValue(dwSelectedTagKeysAtom)
   const csvUploadTags = useAtomValue(dwCsvUploadTagsAtom)
+  // Tags left over from a file uploaded before Upload CSV made a source.
+  const setCsvUploadTags = useSetAtom(dwCsvUploadTagsAtom)
   const removedTags = nav.removedTags
   const editedTags = nav.editedTags
   const insertedTags = nav.insertedTags
 
-  const setCsvUploadTags = useSetAtom(dwCsvUploadTagsAtom)
-  const setCsvDataset = useSetAtom(dwCsvDatasetAtom)
-  const setCsvFileName = useSetAtom(dwCsvFileNameAtom)
 
   const rows = useMemo((): DatasetTagRow[] => {
     const result: DatasetTagRow[] = []
     const seen = new Set<string>()
 
     for (const source of sources) {
-      // Real PI tags when the metadata call returned any — otherwise the mock
-      // catalogue. Rows built from mock names could never match the metadata
-      // map, which is why every enriched column rendered blank.
+      // Real PI tags when the metadata call returned any; a CSV source's own
+      // columns (the server read them from its stored file); otherwise only a
+      // demo seed source's catalogue, and nothing for every other source.
       const piTags = tagsBySource.get(source.id)
+      const csvTags = csvSourceColumns(source)
       const mockTags: MockTagRow[] =
         piTags && piTags.length > 0
           ? piTags.map(tagName => ({ tagName, status: 'good' as const }))
-          : getSourceTagCatalog(source.id, source)
+          : csvTags
+            ? csvTags.map(tagName => ({ tagName, status: 'good' as const }))
+            : getSourceTagCatalog(source.id)
 
       for (const mock of mockTags) {
         if (removedTags.includes(mock.tagName) || seen.has(mock.tagName))
@@ -154,7 +168,7 @@ export function useDatasetTagTable(
         nav.removeTag(row.originalName)
       }
     },
-    [nav],
+    [nav, setCsvUploadTags],
   )
 
   const renameRow = useCallback(
@@ -195,49 +209,54 @@ export function useDatasetTagTable(
   )
 
   /**
-   * Read an uploaded CSV in full — not just its header. The parsed grid lands in
-   * `dwCsvDatasetAtom`, which Step 2 materializes into the raw dataset in place
-   * of a fetch, so Step 1 is the single authoritative CSV entry point. The tag
-   * rows still come from the columns (minus the detected timestamp column).
-   *
-   * Tags ACCUMULATE across uploads (unchanged "compare" semantics: a second file
-   * adds its new columns rather than replacing the list). Tags carried over from
-   * an earlier file that the new one lacks stay selectable but materialize as
-   * Bad columns — deselect them in the table to drop them from the dataset.
+   * Upload CSV: store the file as a CSV data source and select it, exactly as
+   * if it had been added from the source picker. Every step after Step 2 (EDA,
+   * features, cleaning, GOLD) runs on server artifacts built from a source, so
+   * a file parsed only in this tab could never reach them. Its tags are then
+   * the stored file's columns, and Step 2 reads its rows from the server.
    */
   const uploadCompare = useCallback(
-    (file: File) => {
-      const reader = new FileReader()
-      reader.onload = e => {
-        const text = (e.target?.result as string | null) ?? ''
-        const dataset = csvToDataset(parseCsvText(text))
-        setCsvDataset(dataset)
-        setCsvFileName(file.name)
-        // A new file invalidates whatever the previous one materialized. Same
-        // reset chain every other raw-query mutation uses — without it the
-        // fetch state stays `done` and Step 2 keeps showing the old grid.
-        nav.resetFetch()
-
-        const existingNames = new Set(
-          rows.map(r => r.originalName.toLowerCase()),
-        )
-        const newHeaders = dataset.tags.filter(
-          h => !existingNames.has(h.toLowerCase()),
-        )
-        if (newHeaders.length > 0) {
-          setCsvUploadTags(prev => [
-            ...prev,
-            ...newHeaders.filter(h => !prev.includes(h)),
-          ])
-        }
+    async (file: File) => {
+      if (file.size > MAX_CSV_SOURCE_BYTES) {
+        setCsvUpload({
+          status: 'error',
+          message: 'This file is over 10 GB, the largest a CSV source accepts.',
+        })
+        return
       }
-      reader.readAsText(file)
+      setCsvUpload({ status: 'uploading', fileName: file.name })
+      try {
+        const res = await dataSourceService.createCsv({
+          name: file.name.replace(/\.csv$/i, '') || file.name,
+          workspaceId: workspaceId || null,
+          file,
+        })
+        const created = res.data
+        setSelectedSources(prev => [
+          ...prev.filter(s => s.id !== created.id),
+          created,
+        ])
+        setSelectedSourceIds(prev =>
+          prev.includes(created.id) ? prev : [...prev, created.id],
+        )
+        // New rows source: whatever Step 2 fetched before no longer applies.
+        nav.resetFetch()
+        setCsvUpload({ status: 'idle' })
+      } catch (err) {
+        setCsvUpload({
+          status: 'error',
+          message:
+            err instanceof Error ? err.message : 'Could not upload this file.',
+        })
+      }
     },
-    [rows, setCsvUploadTags, setCsvDataset, setCsvFileName, nav],
+    [workspaceId, setSelectedSources, setSelectedSourceIds, nav],
   )
 
   return {
     rows,
+    /** Upload CSV progress: idle, uploading, or the server's reason. */
+    csvUpload,
     addRow,
     deleteRow,
     renameRow,

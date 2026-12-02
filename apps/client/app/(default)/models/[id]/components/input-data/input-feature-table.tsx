@@ -21,6 +21,10 @@ import { StatusBadgeWithExplanation } from '../monitoring/status-badge-with-expl
 
 interface Props {
   rows: InputFeatureRow[]
+  /** MODEL-IMPORT-020. An uploaded model names a calculated input with a
+   *  description ("Total gas feed flow_rmean24h"); show its equation as the
+   *  row's name instead, the model's own name on hover. */
+  equationAsName?: boolean
   /** MODEL-SERVE-036. The drift report's OWN thresholds, for the badge
    *  tooltip. Undefined until the report loads, and then
    *  `explainRangeDrift` prints the meaning with NO criteria rather than
@@ -65,7 +69,11 @@ function formatFlatDuration(minutes: number): string {
   return m === 0 ? `${h}h` : `${h}h${m}m`
 }
 
-export function InputFeatureTable({ rows, driftThresholds }: Props) {
+export function InputFeatureTable({
+  rows,
+  driftThresholds,
+  equationAsName = false,
+}: Props) {
   return (
     <Table>
       <TableHeader>
@@ -103,7 +111,14 @@ export function InputFeatureTable({ rows, driftThresholds }: Props) {
             </TableCell>
             <TableCell className="font-mono text-xs font-medium text-foreground">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span>{row.column}</span>
+                {equationAsName && row.equation ? (
+                  <span title={row.column} className="[overflow-wrap:anywhere]">
+                    <span className="sr-only">{row.column}: </span>
+                    {row.equation}
+                  </span>
+                ) : (
+                  <span>{row.column}</span>
+                )}
                 {/* MODEL-SERVE-001-T29/T30. A THIRD verdict, beside PI's — a
                     stuck instrument can report Good and un-drifted while its
                     value has not changed in hours, so neither neighbouring
@@ -144,7 +159,7 @@ export function InputFeatureTable({ rows, driftThresholds }: Props) {
                   its name — names which SOURCE COLUMNS feed it, never which
                   one is Bad (no per-tag status exists on this stream).
                   Absent entirely for a base tag, no placeholder row. */}
-              {row.equation && (
+              {row.equation && !equationAsName && (
                 <div className="mt-0.5 font-mono text-[10px] font-normal text-muted-foreground">
                   {row.equation}
                 </div>

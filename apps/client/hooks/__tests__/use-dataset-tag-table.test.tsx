@@ -1,8 +1,14 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { renderHook } from '@testing-library/react'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
 import { createStore, Provider } from 'jotai'
 import { useDatasetTagTable } from '../dataset/use-dataset-tag-table'
-import { dwSelectedSourcesAtom } from '@/store/dataset-studio'
+import { dwSelectedSourcesAtom, dwWorkspaceIdAtom } from '@/store/dataset-studio'
+import { mpSelectedSavedSourceIdsAtom } from '@/store/model-pipeline'
+
+const up = vi.hoisted(() => ({ createCsv: vi.fn() }))
+vi.mock('@/services/data-sources', () => ({
+  dataSourceService: { createCsv: up.createCsv },
+}))
 import type { SavedDataSource } from '@/lib/mock-data-sources'
 import type { UseDatasetPipelineNavResult } from '../dataset/use-dataset-pipeline-nav'
 
@@ -13,8 +19,8 @@ beforeEach(() => {
 })
 
 const PI_SOURCE: SavedDataSource = {
-  // A real (non-demo) id: getSourceTagCatalog falls through to defaultMockTags,
-  // which fabricates "<slug>_signal_1..3" — names PI never returns.
+  // A real (non-demo) id: getSourceTagCatalog has no catalog for it, so its
+  // rows can only come from real PI metadata.
   id: 'b7f1c0de-0000-4000-8000-000000000001',
   name: 'Plant PI',
   type: 'aveva',
@@ -61,32 +67,60 @@ describe('useDatasetTagTable row source', () => {
     expect(result.current.rows[0]?.dataSource).toBe('Plant PI')
   })
 
-  it('regression: without PI tags the rows are mock names that can never match', () => {
+  it('shows no rows (never invented names) before PI metadata arrives', () => {
     store.set(dwSelectedSourcesAtom, [PI_SOURCE])
 
-    const { result } = render() // no metadata yet — the pre-fix behaviour
+    const { result } = render() // no metadata yet
 
-    const names = result.current.rows.map(r => r.originalName)
-    expect(names).toEqual([
-      'plant_pi_signal_1',
-      'plant_pi_signal_2',
-      'plant_pi_signal_3',
-    ])
-    // This is the bug: real PI keys share nothing with these.
-    const metaKeys = new Set(['AI-108F.PV', 'TI-204.PV'])
-    expect(names.some(n => metaKeys.has(n))).toBe(false)
+    expect(result.current.rows).toEqual([])
   })
 
-  it('falls back to the mock catalogue when a source returned no PI tags', () => {
+  it('shows no rows when a source returned no PI tags', () => {
     store.set(dwSelectedSourcesAtom, [PI_SOURCE])
 
     const { result } = render(new Map([[PI_SOURCE.id, []]]))
 
-    expect(result.current.rows.map(r => r.originalName)).toEqual([
-      'plant_pi_signal_1',
-      'plant_pi_signal_2',
-      'plant_pi_signal_3',
+    expect(result.current.rows).toEqual([])
+  })
+
+  it('a CSV source with a file lists the columns the server read from it', () => {
+    store.set(dwSelectedSourcesAtom, [
+      {
+        ...PI_SOURCE,
+        id: 'b7f1c0de-0000-4000-8000-000000000003',
+        name: 'Lab file',
+        type: 'csv',
+        config: { columns: ['TI-1', 'FI-2'], rowCount: 10 },
+      },
     ])
+
+    const { result } = render()
+
+    expect(result.current.rows.map(r => r.originalName)).toEqual([
+      'TI-1',
+      'FI-2',
+    ])
+    expect(result.current.rows[0]).toMatchObject({
+      dataSource: 'Lab file',
+      status: 'good',
+    })
+  })
+
+  it('regression: a CSV connection no longer shows "<name>_signal_N" tags', () => {
+    // The tags users saw for a CSV data source: three made-up names that no
+    // fetch could return, because the connection never stored its file.
+    store.set(dwSelectedSourcesAtom, [
+      {
+        ...PI_SOURCE,
+        id: 'b7f1c0de-0000-4000-8000-000000000002',
+        name: 'CSVDATASET',
+        type: 'csv',
+      },
+    ])
+
+    const { result } = render()
+
+    expect(result.current.rows).toEqual([])
   })
 
   it('leaves the demo seed source on its hand-authored catalogue', () => {
@@ -95,5 +129,79 @@ describe('useDatasetTagTable row source', () => {
     const { result } = render()
 
     expect(result.current.rows.map(r => r.originalName)).toContain('TI-101')
+  })
+})
+
+describe('useDatasetTagTable - Upload CSV stores the file as a CSV source', () => {
+  // Every step after Step 2 runs on server artifacts built from a source, so a
+  // file parsed only in the tab could never reach EDA, features or GOLD.
+  const STORED: SavedDataSource = {
+    id: 'csv-up-1',
+    name: 'lab',
+    type: 'csv',
+    host: '',
+    username: '',
+    dbName: '',
+    status: 'connected',
+    config: { columns: ['TI-1', 'FI-2'], fileName: 'lab.csv' },
+  } as SavedDataSource
+
+  const csvNav = {
+    ...nav,
+    resetFetch: vi.fn(),
+  } as unknown as UseDatasetPipelineNavResult
+
+  function renderWith() {
+    return renderHook(() => useDatasetTagTable(csvNav), {
+      wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
+    })
+  }
+
+  beforeEach(() => {
+    up.createCsv.mockReset()
+    up.createCsv.mockResolvedValue({ data: STORED })
+    store.set(dwWorkspaceIdAtom, 'w1')
+  })
+
+  it('uploads into the wizard workspace and selects the new source', async () => {
+    store.set(dwSelectedSourcesAtom, [])
+    const { result } = renderWith()
+    const file = new File(['timestamp,TI-1\n'], 'lab.csv', { type: 'text/csv' })
+
+    await act(async () => {
+      await result.current.uploadCompare(file)
+    })
+
+    expect(up.createCsv).toHaveBeenCalledWith({
+      name: 'lab',
+      workspaceId: 'w1',
+      file,
+    })
+    expect(store.get(dwSelectedSourcesAtom)).toEqual([STORED])
+    expect(store.get(mpSelectedSavedSourceIdsAtom)).toEqual(['csv-up-1'])
+    // Rows come from the source's columns, not from a browser parse.
+    expect(result.current.rows.map(r => r.originalName)).toEqual([
+      'TI-1',
+      'FI-2',
+    ])
+    expect(result.current.csvUpload).toEqual({ status: 'idle' })
+  })
+
+  it('reports a refused upload and selects nothing', async () => {
+    up.createCsv.mockRejectedValue(new Error('The file is not UTF-8.'))
+    store.set(dwSelectedSourcesAtom, [])
+    const { result } = renderWith()
+
+    await act(async () => {
+      await result.current.uploadCompare(
+        new File(['x'], 'bad.csv', { type: 'text/csv' }),
+      )
+    })
+
+    expect(store.get(dwSelectedSourcesAtom)).toEqual([])
+    expect(result.current.csvUpload).toEqual({
+      status: 'error',
+      message: 'The file is not UTF-8.',
+    })
   })
 })

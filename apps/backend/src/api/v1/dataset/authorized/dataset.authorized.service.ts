@@ -1,3 +1,5 @@
+import { logEntry } from '@/lib/workspace-log';
+import { isImportDatasetConfig } from '@/lib/model-import';
 import { Injectable } from '@nestjs/common';
 import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
@@ -220,7 +222,11 @@ export class DatasetAuthorizedService {
       statusCode: 200,
       message: 'Datasets fetched successfully',
       type: 'SUCCESS' as const,
-      data: items.map((item) => this.mapToResponse(item, user.id)),
+      data: items
+        // MODEL-IMPORT-005. A dataset built for an uploaded model belongs to its
+        // draft, not to the workspace's library.
+        .filter((item) => !isImportDatasetConfig(item.pipelineConfig))
+        .map((item) => this.mapToResponse(item, user.id)),
     };
   }
 
@@ -247,20 +253,29 @@ export class DatasetAuthorizedService {
 
   async createDatasetService(user: Auth.UserPayload, dto: CreateDatasetDto) {
     await this.assertWorkspaceAccess(dto.workspaceId, user.id, user.role);
-    const item = await this.prisma.dataset.create({
-      data: {
-        name: dto.name,
-        description: dto.description ?? null,
+    const item = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.dataset.create({
+        data: {
+          name: dto.name,
+          description: dto.description ?? null,
+          workspaceId: dto.workspaceId,
+          sourceIds: dto.sourceIds,
+          tags: dto.tags,
+          pipelineConfig: dto.pipelineConfig as PrismaTypes.InputJsonValue,
+          fileUrl: dto.fileUrl ?? null,
+          rowCount: dto.rowCount,
+          missingPct: dto.missingPct,
+          createdById: user.id,
+        },
+        select: datasetSelect(user.id),
+      });
+      await logEntry(tx, {
         workspaceId: dto.workspaceId,
-        sourceIds: dto.sourceIds,
-        tags: dto.tags,
-        pipelineConfig: dto.pipelineConfig as PrismaTypes.InputJsonValue,
-        fileUrl: dto.fileUrl ?? null,
-        rowCount: dto.rowCount,
-        missingPct: dto.missingPct,
-        createdById: user.id,
-      },
-      select: datasetSelect(user.id),
+        userId: user.id,
+        action: 'DATASET_CREATED',
+        details: { subject: dto.name },
+      });
+      return created;
     });
     return {
       statusCode: 201,
@@ -276,21 +291,41 @@ export class DatasetAuthorizedService {
     dto: UpdateDatasetDto,
   ) {
     await this.assertCanManageDataset(user, id);
-    const item = await this.prisma.dataset.update({
+    const before = await this.prisma.dataset.findUnique({
       where: { id },
-      data: {
-        ...(dto.name !== undefined && { name: dto.name }),
-        ...(dto.description !== undefined && { description: dto.description }),
-        ...(dto.sourceIds !== undefined && { sourceIds: dto.sourceIds }),
-        ...(dto.tags !== undefined && { tags: dto.tags }),
-        ...(dto.pipelineConfig !== undefined && {
-          pipelineConfig: dto.pipelineConfig as PrismaTypes.InputJsonValue,
-        }),
-        ...(dto.fileUrl !== undefined && { fileUrl: dto.fileUrl }),
-        ...(dto.rowCount !== undefined && { rowCount: dto.rowCount }),
-        ...(dto.missingPct !== undefined && { missingPct: dto.missingPct }),
-      },
-      select: datasetSelect(user.id),
+      select: { name: true },
+    });
+    const item = await this.prisma.$transaction(async (tx) => {
+      const next = await tx.dataset.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined && { name: dto.name }),
+          ...(dto.description !== undefined && {
+            description: dto.description,
+          }),
+          ...(dto.sourceIds !== undefined && { sourceIds: dto.sourceIds }),
+          ...(dto.tags !== undefined && { tags: dto.tags }),
+          ...(dto.pipelineConfig !== undefined && {
+            pipelineConfig: dto.pipelineConfig as PrismaTypes.InputJsonValue,
+          }),
+          ...(dto.fileUrl !== undefined && { fileUrl: dto.fileUrl }),
+          ...(dto.rowCount !== undefined && { rowCount: dto.rowCount }),
+          ...(dto.missingPct !== undefined && { missingPct: dto.missingPct }),
+        },
+        select: datasetSelect(user.id),
+      });
+      await logEntry(tx, {
+        workspaceId: next.workspaceId,
+        userId: user.id,
+        action: 'DATASET_UPDATED',
+        details: {
+          subject: next.name,
+          ...(before && before.name !== next.name
+            ? { changed: [{ field: 'name', from: before.name, to: next.name }] }
+            : {}),
+        },
+      });
+      return next;
     });
     return {
       statusCode: 200,
@@ -402,7 +437,25 @@ export class DatasetAuthorizedService {
 
   async deleteDatasetService(user: Auth.UserPayload, id: string) {
     await this.assertCanManageDataset(user, id);
-    await this.prisma.dataset.delete({ where: { id } });
+    // The name is read BEFORE the delete: the row is gone afterwards, and the
+    // trail must still say which dataset it was.
+    const gone = await this.prisma.dataset.findUnique({
+      where: { id },
+      select: { name: true, workspaceId: true },
+    });
+    await this.prisma.$transaction([
+      this.prisma.dataset.delete({ where: { id } }),
+      ...(gone
+        ? [
+            logEntry(this.prisma, {
+              workspaceId: gone.workspaceId,
+              userId: user.id,
+              action: 'DATASET_DELETED' as const,
+              details: { subject: gone.name },
+            }),
+          ]
+        : []),
+    ]);
     return {
       statusCode: 200,
       message: 'Dataset deleted successfully',

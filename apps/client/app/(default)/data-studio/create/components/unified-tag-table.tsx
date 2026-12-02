@@ -66,11 +66,14 @@ import {
   dwSelectedSourcesAtom,
   dwSelectedTagKeysAtom,
   dwTagUnitOverridesAtom,
+  dwPresetTagUnitsAtom,
   dwTagUnitsAtom,
   dwTargetTagAtom,
   presetRangeCandidatesFromDocument,
 } from '@/store/dataset-studio'
-import { planPresetApplication } from '@/lib/feature-preset'
+import { planPresetApplication, presetTagUnits } from '@/lib/feature-preset'
+import { sourcesWithoutTagListing } from '@/lib/dataset-fetch'
+import { csvSourceHasFile } from '@/lib/csv-source'
 import {
   isCriticalTag,
   renameCriticalTag,
@@ -340,6 +343,7 @@ export function UnifiedTagTable({ nav }: Props) {
     renameRow,
     addRow,
     uploadCompare,
+    csvUpload,
     isConstantEditable,
     getConstant,
     setConstant,
@@ -351,18 +355,34 @@ export function UnifiedTagTable({ nav }: Props) {
     [sources],
   )
   const piSourceIdsKey = JSON.stringify(piSources.map(s => s.id))
+  // Sources that contribute no rows here (CSV / SQL / REST). Said out loud so
+  // an empty table is not read as "this source has no tags".
+  const unlistedSources = useMemo(
+    () => sourcesWithoutTagListing(sources),
+    [sources],
+  )
+  const hasCsvSource = unlistedSources.some(s => s.type === 'csv')
+  // A CSV source lists its columns here; Step 2 reads its rows (CSV-B2), a
+  // bounded slice, and only when it is the ONLY selected source. Said beside
+  // the tags so neither limit is a surprise at Step 2.
+  const csvFileSources = useMemo(
+    () => sources.filter(csvSourceHasFile),
+    [sources],
+  )
 
   const setFeaturePreset = useSetAtom(dwFeaturePresetAtom)
   const setTagUnits = useSetAtom(dwTagUnitsAtom)
   const [tagUnitOverrides, setTagUnitOverrides] = useAtom(
     dwTagUnitOverridesAtom,
   )
+  const [presetUnits, setPresetUnits] = useAtom(dwPresetTagUnitsAtom)
   const setUnitOverride = useCallback(
     (tagName: string, unit: string | null) => {
       setTagUnitOverrides(prev => {
         if (unit === null) {
           if (!(tagName in prev)) return prev
-          const { [tagName]: _omit, ...rest } = prev
+          const rest = { ...prev }
+          delete rest[tagName]
           return rest
         }
         if (prev[tagName] === unit) return prev
@@ -588,11 +608,18 @@ export function UnifiedTagTable({ nav }: Props) {
         const meta = row.sourceId
           ? metaByTag.get(tagKey(row.sourceId, row.originalName))
           : undefined
-        units[row.tagName] = meta?.unit ?? tagUnitOverrides[row.tagName] ?? null
+        units[row.tagName] =
+          meta?.unit ??
+          presetUnits[row.tagName] ??
+          tagUnitOverrides[row.tagName] ??
+          null
         continue
       }
       if (sourceIdOf(key) !== 'manual') {
-        units[tagNameOf(key)] = tagUnitOverrides[tagNameOf(key)] ?? null
+        units[tagNameOf(key)] =
+          presetUnits[tagNameOf(key)] ??
+          tagUnitOverrides[tagNameOf(key)] ??
+          null
       }
     }
     return units
@@ -602,6 +629,7 @@ export function UnifiedTagTable({ nav }: Props) {
     rowKey,
     getEffectiveStatus,
     metaByTag,
+    presetUnits,
     tagUnitOverrides,
   ])
 
@@ -903,7 +931,7 @@ export function UnifiedTagTable({ nav }: Props) {
           onChange={e => {
             const file = e.target.files?.[0]
             if (file) {
-              uploadCompare(file)
+              void uploadCompare(file)
               e.target.value = ''
             }
           }}
@@ -913,11 +941,22 @@ export function UnifiedTagTable({ nav }: Props) {
           variant="outline"
           size="sm"
           onClick={() => compareFileRef.current?.click()}
+          disabled={csvUpload?.status === 'uploading'}
           className="cursor-pointer gap-1.5"
+          title="Stores the file as a CSV data source and selects it"
         >
-          <Upload className="h-3.5 w-3.5" />
-          Upload CSV
+          {csvUpload?.status === 'uploading' ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Upload className="h-3.5 w-3.5" />
+          )}
+          {csvUpload?.status === 'uploading' ? 'Uploading…' : 'Upload CSV'}
         </Button>
+        {csvUpload?.status === 'error' && (
+          <p role="alert" className="basis-full text-xs text-destructive">
+            {csvUpload.message}
+          </p>
+        )}
 
         {/* Rows, not tag names: the preset gate needs each row's status, and a
             `string[]` cannot tell a healthy tag from one in error. */}
@@ -956,6 +995,13 @@ export function UnifiedTagTable({ nav }: Props) {
               for (const k of plan.selectionKeys) next.add(k)
               return next
             })
+            // PI units for the preset's tags, from the by-name resolution —
+            // most sit on catalogue pages this table never loads, so the
+            // range-cutoff unit gate would otherwise see no unit for them.
+            setPresetUnits(prev => ({
+              ...prev,
+              ...presetTagUnits(comparison, resolved),
+            }))
             setTargetTag(plan.targetTag)
             const presetTarget = plan.targetTag
             if (presetTarget)
@@ -1112,6 +1158,57 @@ export function UnifiedTagTable({ nav }: Props) {
         />
       )}
 
+      {/* A selected source this step cannot read. It used to show three made-up
+          "<name>_signal_N" tags; now it shows none, and this says why. Neutral
+          surface, not amber/red (DESIGN.md §2): a data-workflow state, not a
+          plant one. */}
+      {unlistedSources.length > 0 && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="space-y-0.5 text-xs">
+            <p className="font-medium text-foreground">
+              {unlistedSources.length === 1 ? (
+                <>
+                  <span className="font-mono">{unlistedSources[0]!.name}</span>{' '}
+                  can&apos;t list tags here yet
+                </>
+              ) : (
+                `${unlistedSources.length} selected sources can't list tags here yet`
+              )}
+            </p>
+            <p className="text-muted-foreground">
+              Only PI / AVEVA sources and CSV sources with a file list tags in
+              this step.
+              {hasCsvSource &&
+                ' A CSV connection without a file has nothing to read — replace its file in Data Sources, or use Upload CSV above to read a file’s columns and rows.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {csvFileSources.length > 0 && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="space-y-0.5 text-xs">
+            <p className="font-medium text-foreground">
+              Tags come from the stored CSV file; its rows are read in the next
+              step
+            </p>
+            <p className="text-muted-foreground">
+              {sources.length > 1
+                ? 'A CSV source cannot be combined with other sources yet: remove the others to read its rows.'
+                : 'Step 2 loads up to 200,000 rows of the selected tags from the file.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* No target picked yet. Someone who has not built a soft sensor before
           has no way to guess that one column must be singled out as the thing
           being predicted, or that naming it REMOVES it from the inputs — the
@@ -1180,7 +1277,9 @@ export function UnifiedTagTable({ nav }: Props) {
               ? `Checked ${notFound.length} name(s) against the historian.`
               : isSearching
                 ? `Nothing in the historian matched “${debouncedSearch.trim()}”.`
-                : 'Tags are discovered from the data sources you selected for this dataset.'}
+                : sources.length === 0
+                  ? 'No data source selected. Add one, or use Upload CSV to read the columns of a file.'
+                  : 'Tags are discovered from the data sources you selected for this dataset.'}
           </p>
           {isSearching && (
             <button

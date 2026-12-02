@@ -7,14 +7,24 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import type { FastifyRequest } from 'fastify';
 import { JwtAccessGuard } from '@/guards/jwt-access.guard';
 import { Users } from '@/common/decorators/user.decorator';
 import { DataSourceAuthorizedService } from './data-source.authorized.service';
 import { DataSourceConnectService } from './data-source.connect.service';
+import { DataSourceHealthService } from './data-source-health.service';
+import { DataSourceImpactService } from './data-source-impact.service';
 import {
   CreateDataSourceDto,
   UpdateDataSourceDto,
@@ -35,6 +45,8 @@ export class DataSourceAuthorizedController {
   constructor(
     private readonly service: DataSourceAuthorizedService,
     private readonly connect: DataSourceConnectService,
+    private readonly health: DataSourceHealthService,
+    private readonly impact: DataSourceImpactService,
   ) {}
 
   @Get('/')
@@ -50,6 +62,16 @@ export class DataSourceAuthorizedController {
     return this.service.listDataSourceService(user.id, workspaceId);
   }
 
+  @Get('/health')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Connection health of the data sources shared with the current user’s workspaces',
+  })
+  async listDataSourceHealthController(@Users() user: Auth.UserPayload) {
+    return this.health.listHealthService(user);
+  }
+
   @Post('/')
   @HttpCode(201)
   @ApiOperation({ summary: 'Create a new data source connection' })
@@ -58,6 +80,40 @@ export class DataSourceAuthorizedController {
     @Body() body: CreateDataSourceDto,
   ) {
     return this.service.createDataSourceService(user.id, body, user.role);
+  }
+
+  @Post('/csv')
+  @HttpCode(201)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Create a CSV data source from an uploaded file',
+    description:
+      'Multipart: send the text fields (name, workspaceId?, timestampColumn?) ' +
+      'BEFORE the file. The file is validated and stored; the source gets its ' +
+      'columns, time column, row count and time span from it. 10 GB limit.',
+  })
+  async createCsvDataSourceController(
+    @Users() user: Auth.UserPayload,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.service.createCsvDataSourceService(user, req);
+  }
+
+  @Put('/:id/csv')
+  @HttpCode(200)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Replace the file of a CSV data source',
+    description:
+      'Multipart: timestampColumn? BEFORE the file. Also gives a CSV ' +
+      'connection saved without a file its first one.',
+  })
+  async replaceCsvFileController(
+    @Users() user: Auth.UserPayload,
+    @Param('id') id: string,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.service.replaceCsvFileService(user, id, req);
   }
 
   @Patch('/:id')
@@ -137,6 +193,31 @@ export class DataSourceAuthorizedController {
     @Body() body: TagsCurrentDto,
   ) {
     return this.connect.tagsCurrentById(user.id, id, body);
+  }
+
+  @Get('/:id/impact')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'The tags a data source supplies and the models that depend on each',
+  })
+  async impactController(
+    @Users() user: Auth.UserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.impact.getImpactService(user, id);
+  }
+
+  @Post('/:id/impact/check')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Read PI’s current quality and time for the source’s tags now',
+  })
+  async impactCheckController(
+    @Users() user: Auth.UserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.impact.checkService(user, id);
   }
 
   @Post('/:id/tags/resolve')
