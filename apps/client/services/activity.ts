@@ -1,6 +1,7 @@
 import { fetchClient } from '@/lib/fetcher'
 import type {
   ActivityLog,
+  ActivitySummary,
   AuthAction,
   Paginated,
   UserActivityStats,
@@ -54,4 +55,8 @@ export const activityService = {
       method: 'GET',
     })
   },
+
+  /** Sign-ins and workspace activity across the platform, last 7 days. */
+  getActivitySummary: (): Promise<{ data: ActivitySummary }> =>
+    fetchClient('/api/v1/auth/admin/activity-summary', { method: 'GET' }),
 }

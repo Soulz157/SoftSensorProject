@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  Star,
   Target,
   Trash2,
   Upload,
@@ -58,17 +59,27 @@ import {
 } from '@/hooks/dataset/use-dataset-tag-search'
 import { UseDatasetPipelineNavResult } from '@/hooks/dataset/use-dataset-pipeline-nav'
 import {
+  dwCriticalTagsAtom,
   dwFeaturePresetAtom,
   dwPresetRangeAtom,
   dwPresetRangeStaleAtom,
   dwSelectedSourcesAtom,
   dwSelectedTagKeysAtom,
   dwTagUnitOverridesAtom,
+  dwPresetTagUnitsAtom,
   dwTagUnitsAtom,
   dwTargetTagAtom,
   presetRangeCandidatesFromDocument,
 } from '@/store/dataset-studio'
-import { planPresetApplication } from '@/lib/feature-preset'
+import { planPresetApplication, presetTagUnits } from '@/lib/feature-preset'
+import { sourcesWithoutTagListing } from '@/lib/dataset-fetch'
+import { csvSourceHasFile } from '@/lib/csv-source'
+import {
+  isCriticalTag,
+  renameCriticalTag,
+  toggleCriticalTag,
+  withoutCriticalTags,
+} from '@/lib/critical-tags'
 import { useStageSdtaPreset } from '@/hooks/use-sdta-preset'
 import { SourcePickerSheet } from './source-configs/source-picker-sheet'
 import { PresetApplyManager } from './preset-apply-modal'
@@ -332,6 +343,7 @@ export function UnifiedTagTable({ nav }: Props) {
     renameRow,
     addRow,
     uploadCompare,
+    csvUpload,
     isConstantEditable,
     getConstant,
     setConstant,
@@ -343,18 +355,34 @@ export function UnifiedTagTable({ nav }: Props) {
     [sources],
   )
   const piSourceIdsKey = JSON.stringify(piSources.map(s => s.id))
+  // Sources that contribute no rows here (CSV / SQL / REST). Said out loud so
+  // an empty table is not read as "this source has no tags".
+  const unlistedSources = useMemo(
+    () => sourcesWithoutTagListing(sources),
+    [sources],
+  )
+  const hasCsvSource = unlistedSources.some(s => s.type === 'csv')
+  // A CSV source lists its columns here; Step 2 reads its rows (CSV-B2), a
+  // bounded slice, and only when it is the ONLY selected source. Said beside
+  // the tags so neither limit is a surprise at Step 2.
+  const csvFileSources = useMemo(
+    () => sources.filter(csvSourceHasFile),
+    [sources],
+  )
 
   const setFeaturePreset = useSetAtom(dwFeaturePresetAtom)
   const setTagUnits = useSetAtom(dwTagUnitsAtom)
   const [tagUnitOverrides, setTagUnitOverrides] = useAtom(
     dwTagUnitOverridesAtom,
   )
+  const [presetUnits, setPresetUnits] = useAtom(dwPresetTagUnitsAtom)
   const setUnitOverride = useCallback(
     (tagName: string, unit: string | null) => {
       setTagUnitOverrides(prev => {
         if (unit === null) {
           if (!(tagName in prev)) return prev
-          const { [tagName]: _omit, ...rest } = prev
+          const rest = { ...prev }
+          delete rest[tagName]
           return rest
         }
         if (prev[tagName] === unit) return prev
@@ -372,6 +400,9 @@ export function UnifiedTagTable({ nav }: Props) {
   // dataset-tag-sidebar against the frame) and it reaches Python as the
   // `target_y` column name.
   const [targetTag, setTargetTag] = useAtom(dwTargetTagAtom)
+  // Names, like the target, so every side effect below that keeps the target
+  // honest (rename, delete, a new Y) keeps this list honest too.
+  const [criticalTags, setCriticalTags] = useAtom(dwCriticalTagsAtom)
 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editValue, setEditValue] = useState('')
@@ -459,6 +490,8 @@ export function UnifiedTagTable({ nav }: Props) {
         return
       }
       setTargetTag(r.tagName)
+      // Y is never critical (lib/critical-tags.ts) - it has its own rules.
+      setCriticalTags(prev => withoutCriticalTags(prev, [r.tagName]))
       // A target has to be in the fetch to reach the artifact at all. Mirrors
       // what the preset path already does (`planPresetApplication` unions the
       // resolved target into its selection keys), and goes through the
@@ -468,7 +501,45 @@ export function UnifiedTagTable({ nav }: Props) {
         return prev.has(k) ? prev : new Set(prev).add(k)
       })
     },
-    [engineeredNames, isTargetRow, setTargetTag, setSelectedKeys, rowKey],
+    [
+      engineeredNames,
+      isTargetRow,
+      setTargetTag,
+      setCriticalTags,
+      setSelectedKeys,
+      rowKey,
+    ],
+  )
+
+  const isCriticalRow = useCallback(
+    (r: DatasetTagRow) => isCriticalTag(r.tagName, criticalTags),
+    [criticalTags],
+  )
+
+  /**
+   * Marks a tag critical. Like the target it also ticks the checkbox: a tag
+   * the model must keep has to be in the fetch. The target itself and
+   * engineered columns cannot be critical (the button is disabled for both).
+   */
+  const toggleCritical = useCallback(
+    (r: DatasetTagRow) => {
+      if (engineeredNames.has(r.tagName) || isTargetRow(r)) return
+      const wasCritical = isCriticalTag(r.tagName, criticalTags)
+      setCriticalTags(prev => toggleCriticalTag(prev, r.tagName))
+      if (wasCritical) return
+      setSelectedKeys(prev => {
+        const k = rowKey(r)
+        return prev.has(k) ? prev : new Set(prev).add(k)
+      })
+    },
+    [
+      engineeredNames,
+      isTargetRow,
+      criticalTags,
+      setCriticalTags,
+      setSelectedKeys,
+      rowKey,
+    ],
   )
 
   // Prune by source, not by row set: a key whose source is still selected is
@@ -537,11 +608,18 @@ export function UnifiedTagTable({ nav }: Props) {
         const meta = row.sourceId
           ? metaByTag.get(tagKey(row.sourceId, row.originalName))
           : undefined
-        units[row.tagName] = meta?.unit ?? tagUnitOverrides[row.tagName] ?? null
+        units[row.tagName] =
+          meta?.unit ??
+          presetUnits[row.tagName] ??
+          tagUnitOverrides[row.tagName] ??
+          null
         continue
       }
       if (sourceIdOf(key) !== 'manual') {
-        units[tagNameOf(key)] = tagUnitOverrides[tagNameOf(key)] ?? null
+        units[tagNameOf(key)] =
+          presetUnits[tagNameOf(key)] ??
+          tagUnitOverrides[tagNameOf(key)] ??
+          null
       }
     }
     return units
@@ -551,6 +629,7 @@ export function UnifiedTagTable({ nav }: Props) {
     rowKey,
     getEffectiveStatus,
     metaByTag,
+    presetUnits,
     tagUnitOverrides,
   ])
 
@@ -659,6 +738,7 @@ export function UnifiedTagTable({ nav }: Props) {
   const commitEdit = useCallback(
     (row: DatasetTagRow) => {
       const wasTarget = isTargetRow(row)
+      const wasCritical = isCriticalRow(row)
       renameRow(row, editValue)
       setEditingId(null)
       // Follow the rename. The target is stored by NAME, so leaving the old
@@ -669,8 +749,19 @@ export function UnifiedTagTable({ nav }: Props) {
       if (wasTarget && trimmed !== '' && trimmed !== row.originalName) {
         setTargetTag(trimmed)
       }
+      // Same orphan, same guard, for the critical list.
+      if (wasCritical && trimmed !== '' && trimmed !== row.originalName) {
+        setCriticalTags(prev => renameCriticalTag(prev, row.tagName, trimmed))
+      }
     },
-    [editValue, renameRow, isTargetRow, setTargetTag],
+    [
+      editValue,
+      renameRow,
+      isTargetRow,
+      isCriticalRow,
+      setTargetTag,
+      setCriticalTags,
+    ],
   )
 
   const cancelEdit = useCallback(() => setEditingId(null), [])
@@ -683,6 +774,12 @@ export function UnifiedTagTable({ nav }: Props) {
     // Deleting the target's own row leaves the atom pointing at a tag the
     // dataset no longer has — same orphan the rename path guards against.
     if (selectedRows.some(isTargetRow)) setTargetTag(null)
+    setCriticalTags(prev =>
+      withoutCriticalTags(
+        prev,
+        selectedRows.map(r => r.tagName),
+      ),
+    )
     selectedRows.forEach(deleteRow)
     setSelectedKeys(prev => {
       const next = new Set(prev)
@@ -834,7 +931,7 @@ export function UnifiedTagTable({ nav }: Props) {
           onChange={e => {
             const file = e.target.files?.[0]
             if (file) {
-              uploadCompare(file)
+              void uploadCompare(file)
               e.target.value = ''
             }
           }}
@@ -844,11 +941,22 @@ export function UnifiedTagTable({ nav }: Props) {
           variant="outline"
           size="sm"
           onClick={() => compareFileRef.current?.click()}
+          disabled={csvUpload?.status === 'uploading'}
           className="cursor-pointer gap-1.5"
+          title="Stores the file as a CSV data source and selects it"
         >
-          <Upload className="h-3.5 w-3.5" />
-          Upload CSV
+          {csvUpload?.status === 'uploading' ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Upload className="h-3.5 w-3.5" />
+          )}
+          {csvUpload?.status === 'uploading' ? 'Uploading…' : 'Upload CSV'}
         </Button>
+        {csvUpload?.status === 'error' && (
+          <p role="alert" className="basis-full text-xs text-destructive">
+            {csvUpload.message}
+          </p>
+        )}
 
         {/* Rows, not tag names: the preset gate needs each row's status, and a
             `string[]` cannot tell a healthy tag from one in error. */}
@@ -887,7 +995,17 @@ export function UnifiedTagTable({ nav }: Props) {
               for (const k of plan.selectionKeys) next.add(k)
               return next
             })
+            // PI units for the preset's tags, from the by-name resolution —
+            // most sit on catalogue pages this table never loads, so the
+            // range-cutoff unit gate would otherwise see no unit for them.
+            setPresetUnits(prev => ({
+              ...prev,
+              ...presetTagUnits(comparison, resolved),
+            }))
             setTargetTag(plan.targetTag)
+            const presetTarget = plan.targetTag
+            if (presetTarget)
+              setCriticalTags(prev => withoutCriticalTags(prev, [presetTarget]))
             setFeaturePreset(summary)
 
             // DS-LAKE-020-T05: snapshot per-tag range proposals now — `document`
@@ -898,7 +1016,14 @@ export function UnifiedTagTable({ nav }: Props) {
             // Mapping lives in `presetRangeCandidatesFromDocument` — Step
             // 3.1's edit-mode-only Apply Preset button needs the identical
             // logic and shares this one implementation.
-            const rangeCandidates = presetRangeCandidatesFromDocument(document)
+            const remapped: Record<string, string> = {}
+            for (const check of comparison.checks) {
+              if (check.mappedTo) remapped[check.tag] = check.mappedTo
+            }
+            const rangeCandidates = presetRangeCandidatesFromDocument(
+              document,
+              remapped,
+            )
             setPresetRange(prev => [
               ...prev.filter(c => c.presetId !== document.preset_id),
               ...rangeCandidates,
@@ -1033,6 +1158,57 @@ export function UnifiedTagTable({ nav }: Props) {
         />
       )}
 
+      {/* A selected source this step cannot read. It used to show three made-up
+          "<name>_signal_N" tags; now it shows none, and this says why. Neutral
+          surface, not amber/red (DESIGN.md §2): a data-workflow state, not a
+          plant one. */}
+      {unlistedSources.length > 0 && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="space-y-0.5 text-xs">
+            <p className="font-medium text-foreground">
+              {unlistedSources.length === 1 ? (
+                <>
+                  <span className="font-mono">{unlistedSources[0]!.name}</span>{' '}
+                  can&apos;t list tags here yet
+                </>
+              ) : (
+                `${unlistedSources.length} selected sources can't list tags here yet`
+              )}
+            </p>
+            <p className="text-muted-foreground">
+              Only PI / AVEVA sources and CSV sources with a file list tags in
+              this step.
+              {hasCsvSource &&
+                ' A CSV connection without a file has nothing to read — replace its file in Data Sources, or use Upload CSV above to read a file’s columns and rows.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {csvFileSources.length > 0 && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="space-y-0.5 text-xs">
+            <p className="font-medium text-foreground">
+              Tags come from the stored CSV file; its rows are read in the next
+              step
+            </p>
+            <p className="text-muted-foreground">
+              {sources.length > 1
+                ? 'A CSV source cannot be combined with other sources yet: remove the others to read its rows.'
+                : 'Step 2 loads up to 200,000 rows of the selected tags from the file.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* No target picked yet. Someone who has not built a soft sensor before
           has no way to guess that one column must be singled out as the thing
           being predicted, or that naming it REMOVES it from the inputs — the
@@ -1101,7 +1277,9 @@ export function UnifiedTagTable({ nav }: Props) {
               ? `Checked ${notFound.length} name(s) against the historian.`
               : isSearching
                 ? `Nothing in the historian matched “${debouncedSearch.trim()}”.`
-                : 'Tags are discovered from the data sources you selected for this dataset.'}
+                : sources.length === 0
+                  ? 'No data source selected. Add one, or use Upload CSV to read the columns of a file.'
+                  : 'Tags are discovered from the data sources you selected for this dataset.'}
           </p>
           {isSearching && (
             <button
@@ -1136,9 +1314,10 @@ export function UnifiedTagTable({ nav }: Props) {
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 {/* Widened from w-10: this column now carries the target (Y)
-                    toggle beside the checkbox. Left-aligned rather than
-                    centred so the header checkbox lines up with the rows'. */}
-                <TableHead className="w-20 pl-4">
+                    and critical (star) toggles beside the checkbox.
+                    Left-aligned rather than centred so the header checkbox
+                    lines up with the rows'. */}
+                <TableHead className="w-28 pl-4">
                   <input
                     ref={headerCheckboxRef}
                     type="checkbox"
@@ -1171,6 +1350,7 @@ export function UnifiedTagTable({ nav }: Props) {
                   : undefined
 
                 const isTarget = isTargetRow(row)
+                const isCritical = isCriticalRow(row)
                 const isEngineered = engineeredNames.has(row.tagName)
 
                 return (
@@ -1224,6 +1404,41 @@ export function UnifiedTagTable({ nav }: Props) {
                           )}
                         >
                           <Target className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isEngineered || isTarget}
+                          aria-pressed={isCritical}
+                          aria-label={
+                            isCritical
+                              ? `Unmark ${row.tagName} as critical`
+                              : `Mark ${row.tagName} as critical`
+                          }
+                          title={
+                            isEngineered
+                              ? `${row.tagName} is an engineered feature — only source tags can be critical.`
+                              : isTarget
+                                ? 'The target (Y) cannot be critical — it has its own rules.'
+                                : isCritical
+                                  ? 'Unmark critical'
+                                  : 'Mark as critical — a tag the model must not lose. Preset range cutoffs then suggest Clip for it instead of Exclude.'
+                          }
+                          onClick={() => toggleCritical(row)}
+                          className={cn(
+                            'flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors',
+                            isEngineered || isTarget
+                              ? 'cursor-not-allowed text-muted-foreground/40'
+                              : isCritical
+                                ? 'text-primary hover:bg-primary/10'
+                                : 'cursor-pointer text-muted-foreground/50 hover:bg-muted hover:text-primary',
+                          )}
+                        >
+                          <Star
+                            className={cn(
+                              'h-3.5 w-3.5',
+                              isCritical && 'fill-current',
+                            )}
+                          />
                         </button>
                       </div>
                     </TableCell>

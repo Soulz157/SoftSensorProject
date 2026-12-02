@@ -10,6 +10,11 @@ import { useModelDraftResume } from '@/hooks/model/use-model-draft-resume'
 import { readModelConfig, configTargets } from '@/lib/model-config'
 import { METRIC_KEYS, type MetricKey } from '@/lib/model-metrics'
 import { normaliseLossFunction } from '@/lib/training-config'
+import {
+  NEW_DATASET_PARAM,
+  clearModelCreateHandoff,
+  consumeModelCreateHandoff,
+} from '@/lib/model-create-handoff'
 import type { AIModel } from '@/types'
 import {
   resetWizardAtom,
@@ -19,11 +24,10 @@ import {
   mpDescriptionAtom,
   mpWorkspaceIdAtom,
   mpPlantIdAtom,
-  mpNodeIdAtom,
+  mpEquipmentIdAtom,
   mpSelectedDatasetAtom,
   mpAlgorithmAtom,
   mpAlgorithmsAtom,
-  mpFindBestModelAtom,
   mpFindBestParamsAtom,
   mpTargetVariableAtom,
   mpHyperparamsAtom,
@@ -40,6 +44,7 @@ import {
   MP_TOTAL_STEPS,
   type WizardMode,
 } from '@/store/model-pipeline'
+import { mpPathAtom, mpTargetModelAtom } from '@/store/model-import'
 
 export interface UseModelWizardModeResult {
   mode: WizardMode
@@ -74,11 +79,10 @@ export function useModelWizardMode(): UseModelWizardModeResult {
   const setDescription = useSetAtom(mpDescriptionAtom)
   const setWorkspaceId = useSetAtom(mpWorkspaceIdAtom)
   const setPlantId = useSetAtom(mpPlantIdAtom)
-  const setNodeId = useSetAtom(mpNodeIdAtom)
+  const setEquipmentId = useSetAtom(mpEquipmentIdAtom)
   const setSelectedDataset = useSetAtom(mpSelectedDatasetAtom)
   const setAlgorithm = useSetAtom(mpAlgorithmAtom)
   const setAlgorithms = useSetAtom(mpAlgorithmsAtom)
-  const setFindBestModel = useSetAtom(mpFindBestModelAtom)
   const setFindBestParams = useSetAtom(mpFindBestParamsAtom)
   const setTargetVariable = useSetAtom(mpTargetVariableAtom)
   const setHyperparams = useSetAtom(mpHyperparamsAtom)
@@ -92,6 +96,8 @@ export function useModelWizardMode(): UseModelWizardModeResult {
   const setWarnSd = useSetAtom(mpRetrainWarnSdAtom)
   const setCriticalSd = useSetAtom(mpRetrainCriticalSdAtom)
   const setDriftMonitor = useSetAtom(mpDriftMonitorAtom)
+  const setPath = useSetAtom(mpPathAtom)
+  const setTargetModel = useSetAtom(mpTargetModelAtom)
 
   const { resume } = useModelDraftResume()
 
@@ -101,12 +107,10 @@ export function useModelWizardMode(): UseModelWizardModeResult {
     params.get('mode') === 'edit' &&
     !!params.get('modelId') &&
     !!params.get('workspaceId')
-  const [mode, setModeState] = useState<WizardMode>(() =>
-    isEditUrl ? 'edit' : 'create',
-  )
+  const [mode] = useState<WizardMode>(() => (isEditUrl ? 'edit' : 'create'))
   const [modelName, setModelName] = useState('')
   const [loading, setLoading] = useState(
-    () => isEditUrl || !!params.get('draftId'),
+    () => isEditUrl || !!params.get('draftId') || !!params.get('newVersionOf'),
   )
   const ranRef = useRef(false)
 
@@ -120,6 +124,34 @@ export function useModelWizardMode(): UseModelWizardModeResult {
     const draftId = params.get('draftId')
 
     if (urlMode !== 'edit' || !modelId || !workspaceId) {
+      // MODEL-IMPORT-006-T04. "Upload a new version" on an uploaded model's
+      // page: the upload path, fixed to that model's name and place. Saving
+      // adds the next version to it instead of creating a model.
+      const newVersionOf = params.get('newVersionOf')
+      if (newVersionOf && workspaceId && !draftId) {
+        reset()
+        getModelById(workspaceId, newVersionOf)
+          .then(model => {
+            if (!model) {
+              toast.error('Model not found')
+              router.push('/models/views')
+              return
+            }
+            setPath('upload')
+            setTargetModel({ id: model.id, name: model.name })
+            setName(model.name)
+            setWorkspaceId(model.workspaceId)
+            setPlantId(model.nodes?.planId ?? '')
+            setEquipmentId(model.nodesId ?? '')
+            setModelName(model.name)
+          })
+          .catch(() => {
+            toast.error('Failed to load the model')
+            router.push('/models/views')
+          })
+          .finally(() => setLoading(false))
+        return
+      }
       if (draftId) {
         // `resume` resets the wizard itself before hydrating, so the plain
         // create branch below is the only one that needs its own reset.
@@ -132,8 +164,56 @@ export function useModelWizardMode(): UseModelWizardModeResult {
           .finally(() => setLoading(false))
       } else {
         reset()
+        const newDatasetId = params.get(NEW_DATASET_PARAM)
+        if (newDatasetId) {
+          restoreAfterDatasetCreate(newDatasetId)
+        } else {
+          // A plain visit means any Step 1 → Data Studio trip was abandoned;
+          // a stale intent would otherwise bounce an unrelated later save.
+          clearModelCreateHandoff()
+        }
       }
       return
+    }
+
+    // MODEL-FLOW-032. Back from Data Studio's Save: put Step 1 back the way
+    // it was left and select the dataset just made. Raw atom setters, as in
+    // every hydration here — `reset()` above already left the training
+    // config at its defaults, so the nav hook's cascade has nothing to do.
+    function restoreAfterDatasetCreate(datasetId: string) {
+      const stepOne = consumeModelCreateHandoff()
+      if (stepOne) {
+        setName(stepOne.name)
+        setDescription(stepOne.description)
+        setWorkspaceId(stepOne.workspaceId)
+        setPlantId(stepOne.plantId)
+        setEquipmentId(stepOne.nodeId)
+      }
+      // The Step 1 values are consumed now, so a refresh must not re-run a
+      // restore that would come back half-empty.
+      router.replace('/models/create')
+
+      datasetService
+        .get(datasetId)
+        .then(res => {
+          const dataset = res.data
+          // The dialog locks the workspace, so a mismatch means the dataset
+          // was not the one this trip made — never select it silently.
+          if (stepOne && dataset.workspaceId !== stepOne.workspaceId) {
+            toast.warning(
+              `“${dataset.name}” was saved to a different workspace, so it was not selected.`,
+            )
+            return
+          }
+          if (!stepOne) setWorkspaceId(dataset.workspaceId)
+          setSelectedDataset(dataset)
+          toast.success(`Dataset “${dataset.name}” created and selected`)
+        })
+        .catch(() =>
+          toast.error(
+            'Your new dataset could not be loaded — select it from the list.',
+          ),
+        )
     }
 
     const hydrate = (model: AIModel) => {
@@ -142,14 +222,13 @@ export function useModelWizardMode(): UseModelWizardModeResult {
       setName(model.name)
       setWorkspaceId(model.workspaceId)
       setPlantId(model.nodes?.planId ?? '')
-      setNodeId(model.nodesId ?? '')
+      setEquipmentId(model.nodesId ?? '')
 
       const config = readModelConfig(model)
       if (config) {
         setDescription(config.description ?? '')
         setAlgorithm(config.algorithm)
         setAlgorithms(config.algorithms ?? [config.algorithm])
-        setFindBestModel(config.findBestModel ?? false)
         setFindBestParams(config.findBestParams ?? false)
         setTargetVariable(configTargets(config))
         setHyperparams(config.hyperparameters)
@@ -166,7 +245,7 @@ export function useModelWizardMode(): UseModelWizardModeResult {
         // Deploy step (Step 6) — fall back to defaults for legacy configs.
         const deploy = config.deployment
         setAutoRetrain(deploy?.autoRetrain ?? false)
-        setWarnSd(deploy?.warnSd ?? 1.5)
+        setWarnSd(deploy?.warnSd ?? 2)
         setCriticalSd(deploy?.criticalSd ?? 3.0)
         setDriftMonitor(deploy?.driftMonitor ?? false)
 

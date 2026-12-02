@@ -1,18 +1,40 @@
 import { Injectable } from '@nestjs/common';
 import { deriveNodeSummary, type NodeSummary } from '@/lib/node-summary';
 import { AppException } from '@softsensor/common';
+import {
+  assertWorkspaceCapacity,
+  buildQuota,
+  buildWorkspaceSlotQuota,
+  loadWorkspaceLimits,
+} from '@/lib/workspace-limits';
 import { PrismaService } from '@softsensor/prisma';
+import {
+  activityNames,
+  noteIfAtLimit,
+  recordActivityWith,
+} from '@/lib/activity';
+import {
+  ACTIVITY,
+  changedWorkspaceFields,
+  personName,
+} from '@/lib/activity-events';
+import { logEntry, workspaceSettingChanges } from '@/lib/workspace-log';
 import { deriveDeployStatuses, overlayDeployStatus } from '@/lib/deploy-status';
 import { writeFile, mkdir } from 'fs/promises';
 import { extname, join } from 'path';
 import type { FastifyRequest } from 'fastify';
 import type {
-  GetLogsQueryDto,
   InviteMemberDto,
   UpdateMemberRoleDto,
 } from './dto/workspace.authorized.dto';
 import { UpdateWorkspaceRequestDto } from '../admin/dto/workspace.admin.dto';
-import { normalizePermissions } from '@/lib/workspace-permission';
+import {
+  inviteBlocker,
+  memberManagement,
+  resolvePermissionsForChange,
+  roleChangeBlocker,
+  type MemberManagement,
+} from '@/lib/workspace-permission';
 
 @Injectable()
 export class WorkspaceAuthorizedService {
@@ -48,11 +70,44 @@ export class WorkspaceAuthorizedService {
     }
   }
 
-  private async assertHasAccess(
+  /**
+   * MODEL-SERVE-034. What the caller may do to this workspace's member list:
+   * the creator and OWNER rows have everything, a STAFF row what an owner
+   * granted (MEMBER_ROLE_ASSIGN / MEMBER_INVITE). 404 when the workspace is
+   * missing; the caller turns a refusal into a 403 with the reason.
+   */
+  private async resolveMemberManagement(
     workspaceId: string,
     userId: string,
-    userRole: string,
-  ) {
+  ): Promise<MemberManagement> {
+    const workspace = await this.prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { ownerId: true },
+    });
+
+    if (!workspace) {
+      throw new AppException({
+        statusCode: 404,
+        message: 'Workspace not found',
+        type: 'ERROR',
+      });
+    }
+
+    const member =
+      workspace.ownerId === userId
+        ? null
+        : await this.prisma.workspaceMember.findUnique({
+            where: { workspaceId_userId: { workspaceId, userId } },
+            select: { role: true, permissions: true },
+          });
+
+    return memberManagement({
+      isWorkspaceOwner: workspace.ownerId === userId,
+      member,
+    });
+  }
+
+  async assertHasAccess(workspaceId: string, userId: string, userRole: string) {
     if (userRole === 'ADMIN') return;
 
     const workspace = await this.prisma.workspace.findUnique({
@@ -137,6 +192,17 @@ export class WorkspaceAuthorizedService {
     };
   }
 
+  /** MODEL-SERVE-041. Owned workspaces against the caller's plan cap. */
+  async getMyWorkspaceQuota(user: Auth.UserPayload) {
+    const workspaces = await buildWorkspaceSlotQuota(this.prisma, user);
+    return {
+      statusCode: 200,
+      message: 'Workspace quota fetched successfully',
+      type: 'SUCCESS' as const,
+      data: { workspaces },
+    };
+  }
+
   async getWorkspaceById(id: string, user: Auth.UserPayload) {
     if (!user) {
       throw new AppException({
@@ -153,8 +219,14 @@ export class WorkspaceAuthorizedService {
         name: true,
         icon: true,
         thumbnailUrl: true,
+        // MODEL-SERVE-035: read-only here, so the Members page can show 4 / 5.
+        maxModels: true,
+        maxMembers: true,
         createdAt: true,
         updatedAt: true,
+        // MODEL-SERVE-040: name only — this route has no membership check, so
+        // the owner's e-mail must not ride along.
+        owner: { select: { firstName: true, lastName: true } },
         _count: { select: { members: true, models: true } },
       },
     });
@@ -167,11 +239,18 @@ export class WorkspaceAuthorizedService {
       });
     }
 
+    // MODEL-SERVE-040. Effective caps: an admin override, else the owner's
+    // plan quota — with where each came from.
+    const loaded = await loadWorkspaceLimits(this.prisma, id);
+    const quota = loaded
+      ? buildQuota(loaded.resolved, workspace._count)
+      : undefined;
+
     return {
       statusCode: 200,
       message: 'ดึงข้อมูล workspace สำเร็จ',
       type: 'SUCCESS' as const,
-      data: workspace,
+      data: { ...workspace, quota },
     };
   }
 
@@ -196,40 +275,6 @@ export class WorkspaceAuthorizedService {
       message: 'Workspace models fetched successfully',
       type: 'SUCCESS' as const,
       data: models.map((m) => overlayDeployStatus(m, statuses[m.id])),
-    };
-  }
-
-  async getWorkspaceLogs(
-    id: string,
-    userId: string,
-    userRole: string,
-    query: GetLogsQueryDto,
-  ) {
-    await this.assertHasAccess(id, userId, userRole);
-
-    const { page, limit } = query;
-    const skip = (page - 1) * limit;
-
-    const [items, total] = await this.prisma.$transaction([
-      this.prisma.workspaceLog.findMany({
-        where: { workspaceId: id },
-        include: {
-          user: {
-            select: { id: true, firstName: true, lastName: true, email: true },
-          },
-        },
-        orderBy: { createdAt: 'desc' },
-        skip,
-        take: limit,
-      }),
-      this.prisma.workspaceLog.count({ where: { workspaceId: id } }),
-    ]);
-
-    return {
-      statusCode: 200,
-      message: 'Workspace logs fetched successfully',
-      type: 'SUCCESS' as const,
-      data: { items, total, page, limit },
     };
   }
 
@@ -259,15 +304,38 @@ export class WorkspaceAuthorizedService {
         where: { id },
         data: { deletedAt: new Date() },
       }),
-      this.prisma.workspaceLog.create({
-        data: {
-          workspaceId: id,
-          action: 'DELETED',
-          details: `Workspace deleted by user ${userId}`,
-          userId,
-        },
+      logEntry(this.prisma, {
+        workspaceId: id,
+        userId,
+        action: 'DELETED',
       }),
     ]);
+
+    // After the commit, best-effort. Soft delete keeps the members, so the
+    // WORKSPACE row still reaches them; admins get their own copy.
+    await recordActivityWith(this.prisma, async () => {
+      const n = await activityNames(this.prisma, id, [userId]);
+      const payload = {
+        workspaceName: n.workspaceName,
+        actorName: n.person(userId),
+      };
+      return [
+        {
+          kind: ACTIVITY.WORKSPACE_DELETED,
+          audience: 'WORKSPACE',
+          workspaceId: id,
+          actorId: userId,
+          payload,
+        },
+        {
+          kind: ACTIVITY.WORKSPACE_DELETED,
+          audience: 'ADMIN',
+          workspaceId: id,
+          actorId: userId,
+          payload,
+        },
+      ];
+    });
 
     return {
       statusCode: 200,
@@ -303,7 +371,15 @@ export class WorkspaceAuthorizedService {
     actorId: string,
     dto: InviteMemberDto,
   ) {
-    await this.assertIsOwner(workspaceId, actorId);
+    const access = await this.resolveMemberManagement(workspaceId, actorId);
+    const blocker = inviteBlocker(access, dto.role);
+    if (blocker) {
+      throw new AppException({
+        statusCode: 403,
+        message: blocker,
+        type: 'ERROR',
+      });
+    }
 
     const target = await this.prisma.user.findUnique({
       where: { email: dto.email },
@@ -330,14 +406,63 @@ export class WorkspaceAuthorizedService {
       });
     }
 
-    const member = await this.prisma.workspaceMember.create({
-      data: { workspaceId, userId: target.id, role: dto.role },
-      include: {
-        user: {
-          select: { id: true, firstName: true, lastName: true, email: true },
+    const member = await this.prisma.$transaction(async (tx) => {
+      // MODEL-SERVE-035: refuse when the workspace is at its member limit.
+      await assertWorkspaceCapacity(tx, workspaceId, 'members');
+      const created = await tx.workspaceMember.create({
+        data: { workspaceId, userId: target.id, role: dto.role },
+        include: {
+          user: {
+            select: { id: true, firstName: true, lastName: true, email: true },
+          },
         },
-      },
+      });
+      // In the same transaction: the member exists only if the log row does.
+      await logEntry(tx, {
+        workspaceId,
+        userId: actorId,
+        action: 'MEMBER_INVITED',
+        details: { target: personName(created.user), to: dto.role },
+      });
+      return created;
     });
+
+    await recordActivityWith(this.prisma, async () => {
+      const n = await activityNames(this.prisma, workspaceId, [
+        actorId,
+        target.id,
+      ]);
+      return [
+        {
+          kind: ACTIVITY.ADDED_TO_WORKSPACE,
+          audience: 'ACCOUNT',
+          userId: target.id,
+          workspaceId,
+          actorId,
+          payload: {
+            workspaceName: n.workspaceName,
+            actorName: n.person(actorId),
+            role: dto.role,
+          },
+        },
+        {
+          kind: ACTIVITY.MEMBER_JOINED,
+          audience: 'WORKSPACE',
+          workspaceId,
+          managersOnly: true,
+          actorId,
+          // They have their own "added you" — not also "X joined".
+          hiddenFrom: [target.id],
+          payload: {
+            workspaceName: n.workspaceName,
+            actorName: n.person(actorId),
+            targetName: n.person(target.id),
+            role: dto.role,
+          },
+        },
+      ];
+    });
+    await noteIfAtLimit(this.prisma, workspaceId, 'members', actorId);
 
     return {
       statusCode: 201,
@@ -353,7 +478,7 @@ export class WorkspaceAuthorizedService {
     actorId: string,
     dto: UpdateMemberRoleDto,
   ) {
-    await this.assertIsOwner(workspaceId, actorId);
+    const access = await this.resolveMemberManagement(workspaceId, actorId);
 
     const member = await this.prisma.workspaceMember.findFirst({
       where: { id: memberId, workspaceId },
@@ -363,6 +488,20 @@ export class WorkspaceAuthorizedService {
       throw new AppException({
         statusCode: 404,
         message: 'Member not found',
+        type: 'ERROR',
+      });
+    }
+
+    const blocker = roleChangeBlocker({
+      access,
+      actorUserId: actorId,
+      target: member,
+      nextRole: dto.role,
+    });
+    if (blocker) {
+      throw new AppException({
+        statusCode: 403,
+        message: blocker,
         type: 'ERROR',
       });
     }
@@ -380,20 +519,53 @@ export class WorkspaceAuthorizedService {
       }
     }
 
-    const updated = await this.prisma.workspaceMember.update({
-      where: { id: memberId },
-      data: {
-        role: dto.role,
-        permissions: normalizePermissions(
-          dto.role,
-          dto.permissions ?? member.permissions,
-        ),
-      },
-      include: {
-        user: {
-          select: { id: true, firstName: true, lastName: true, email: true },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const next = await tx.workspaceMember.update({
+        where: { id: memberId },
+        data: {
+          role: dto.role,
+          permissions: resolvePermissionsForChange({
+            access,
+            current: member.permissions,
+            requested: dto.permissions,
+            nextRole: dto.role,
+          }),
         },
-      },
+        include: {
+          user: {
+            select: { id: true, firstName: true, lastName: true, email: true },
+          },
+        },
+      });
+      await logEntry(tx, {
+        workspaceId,
+        userId: actorId,
+        action: 'MEMBER_ROLE_CHANGED',
+        details: {
+          target: personName(next.user),
+          from: member.role,
+          to: dto.role,
+        },
+      });
+      return next;
+    });
+
+    await recordActivityWith(this.prisma, async () => {
+      const n = await activityNames(this.prisma, workspaceId, [actorId]);
+      return [
+        {
+          kind: ACTIVITY.WORKSPACE_ROLE_CHANGED,
+          audience: 'ACCOUNT',
+          userId: member.userId,
+          workspaceId,
+          actorId,
+          payload: {
+            workspaceName: n.workspaceName,
+            actorName: n.person(actorId),
+            role: dto.role,
+          },
+        },
+      ];
     });
 
     return {
@@ -407,6 +579,7 @@ export class WorkspaceAuthorizedService {
   async removeMember(workspaceId: string, memberId: string, actorId: string) {
     const member = await this.prisma.workspaceMember.findFirst({
       where: { id: memberId, workspaceId },
+      include: { user: { select: { firstName: true, lastName: true } } },
     });
 
     if (!member) {
@@ -434,7 +607,87 @@ export class WorkspaceAuthorizedService {
       }
     }
 
-    await this.prisma.workspaceMember.delete({ where: { id: memberId } });
+    // `Workspace.ownerId` grants owner access on its own (assertIsOwner,
+    // the workspace list), so the primary owner leaving must hand it over in
+    // the same transaction, or they would keep full access after "leaving".
+    const workspace = await this.prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { ownerId: true },
+    });
+    let newOwnerId: string | null = null;
+    if (workspace?.ownerId === member.userId) {
+      const heir = await this.prisma.workspaceMember.findFirst({
+        where: { workspaceId, role: 'OWNER', id: { not: memberId } },
+        orderBy: { createdAt: 'asc' },
+        select: { userId: true },
+      });
+      if (!heir) {
+        throw new AppException({
+          statusCode: 400,
+          message:
+            'The workspace owner cannot leave until another member is an Owner.',
+          type: 'ERROR',
+        });
+      }
+      newOwnerId = heir.userId;
+    }
+
+    // A member leaving on their own is a different line from being removed.
+    const left = member.userId === actorId;
+    await this.prisma.$transaction([
+      ...(newOwnerId
+        ? [
+            this.prisma.workspace.update({
+              where: { id: workspaceId },
+              data: { ownerId: newOwnerId },
+            }),
+          ]
+        : []),
+      this.prisma.workspaceMember.delete({ where: { id: memberId } }),
+      logEntry(this.prisma, {
+        workspaceId,
+        userId: actorId,
+        action: left ? 'MEMBER_LEFT' : 'MEMBER_REMOVED',
+        details: { target: personName(member.user) },
+      }),
+    ]);
+
+    // The removed member is no longer one, so their notice is ACCOUNT. A
+    // member leaving on their own tells only the managers.
+    await recordActivityWith(this.prisma, async () => {
+      const n = await activityNames(this.prisma, workspaceId, [
+        actorId,
+        member.userId,
+      ]);
+      const payload = {
+        workspaceName: n.workspaceName,
+        actorName: n.person(actorId),
+        targetName: n.person(member.userId),
+      };
+      return [
+        ...(left
+          ? []
+          : [
+              {
+                kind: ACTIVITY.REMOVED_FROM_WORKSPACE,
+                audience: 'ACCOUNT' as const,
+                userId: member.userId,
+                workspaceId,
+                actorId,
+                payload,
+              },
+            ]),
+        {
+          kind: left ? ACTIVITY.MEMBER_LEFT : ACTIVITY.MEMBER_REMOVED,
+          audience: 'WORKSPACE',
+          workspaceId,
+          managersOnly: true,
+          actorId,
+          hiddenFrom: [member.userId],
+          payload,
+        },
+      ];
+    });
 
     return {
       statusCode: 200,
@@ -451,7 +704,14 @@ export class WorkspaceAuthorizedService {
   ) {
     const workspace = await this.prisma.workspace.findUnique({
       where: { id },
-      select: { id: true, ownerId: true },
+      select: {
+        id: true,
+        ownerId: true,
+        name: true,
+        color: true,
+        icon: true,
+        description: true,
+      },
     });
 
     if (!workspace) {
@@ -477,6 +737,7 @@ export class WorkspaceAuthorizedService {
     }
 
     const { name, color, icon, description } = args;
+    const changes = workspaceSettingChanges(workspace, args);
 
     await this.prisma.$transaction([
       this.prisma.workspace.update({
@@ -488,15 +749,35 @@ export class WorkspaceAuthorizedService {
           ...(description !== undefined && { description }),
         },
       }),
-      this.prisma.workspaceLog.create({
-        data: {
-          workspaceId: id,
-          userId: user.id,
-          action: 'UPDATED',
-          details: `Workspace updated by ${user.firstName} ${user.lastName}`,
-        },
-      }),
+      // A save that changed nothing leaves no trace.
+      ...(changes.length > 0
+        ? [
+            logEntry(this.prisma, {
+              workspaceId: id,
+              userId: user.id,
+              action: 'UPDATED' as const,
+              details: { changed: changes },
+            }),
+          ]
+        : []),
     ]);
+
+    await recordActivityWith(this.prisma, async () => {
+      const n = await activityNames(this.prisma, id, [user.id]);
+      return [
+        {
+          kind: ACTIVITY.WORKSPACE_UPDATED,
+          audience: 'WORKSPACE',
+          workspaceId: id,
+          actorId: user.id,
+          payload: {
+            workspaceName: n.workspaceName,
+            actorName: n.person(user.id),
+            changed: changedWorkspaceFields({ name, color, icon, description }),
+          },
+        },
+      ];
+    });
 
     return {
       statusCode: 200,
@@ -539,10 +820,18 @@ export class WorkspaceAuthorizedService {
     await writeFile(join(uploadDir, filename), await data.toBuffer());
 
     const thumbnailUrl = `/uploads/workspaces/${filename}`;
-    await this.prisma.workspace.update({
-      where: { id: workspaceId },
-      data: { thumbnailUrl },
-    });
+    await this.prisma.$transaction([
+      this.prisma.workspace.update({
+        where: { id: workspaceId },
+        data: { thumbnailUrl },
+      }),
+      logEntry(this.prisma, {
+        workspaceId,
+        userId,
+        action: 'UPDATED',
+        details: { changed: [{ field: 'thumbnail' }] },
+      }),
+    ]);
 
     return {
       statusCode: 200,

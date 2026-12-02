@@ -22,6 +22,9 @@ import {
 import { JwtAccessGuard } from '@/guards/jwt-access.guard';
 import { Users } from '@/common/decorators/user.decorator';
 import { UpdateWorkspaceRequestDto } from '../admin/dto/workspace.admin.dto';
+import { WorkspaceLogAuthorizedService } from './workspace-log.authorized.service';
+import { WorkspaceDataIntakeAuthorizedService } from './workspace-data-intake.authorized.service';
+import { DataIntakeQueryDto } from './dto/workspace-data-intake.dto';
 
 @ApiBearerAuth()
 @ApiTags('Authorized Workspace')
@@ -30,6 +33,8 @@ import { UpdateWorkspaceRequestDto } from '../admin/dto/workspace.admin.dto';
 export class WorkspaceAuthorizedController {
   constructor(
     private readonly workspaceAuthorizedService: WorkspaceAuthorizedService,
+    private readonly dataIntakeService: WorkspaceDataIntakeAuthorizedService,
+    private readonly logService: WorkspaceLogAuthorizedService,
   ) {}
 
   @Get('/')
@@ -37,6 +42,16 @@ export class WorkspaceAuthorizedController {
   @ApiOperation({ summary: 'List all workspaces for current user' })
   async getAllWorkspaces(@Users() user: Auth.UserPayload) {
     return this.workspaceAuthorizedService.getAllWorkspaces(user);
+  }
+
+  // Declared before '/:id' so 'quota' is not read as a workspace id.
+  @Get('/quota')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "How many workspaces the current user owns vs their plan's cap",
+  })
+  async getMyWorkspaceQuota(@Users() user: Auth.UserPayload) {
+    return this.workspaceAuthorizedService.getMyWorkspaceQuota(user);
   }
 
   @Get('/:id')
@@ -63,20 +78,31 @@ export class WorkspaceAuthorizedController {
     );
   }
 
+  @Get('/:id/data-intake')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Live tag quality, ingested volume and dataset storage for one workspace',
+  })
+  async getWorkspaceDataIntake(
+    @Param('id') id: string,
+    @Query() query: DataIntakeQueryDto,
+    @Users() user: Auth.UserPayload,
+  ) {
+    return this.dataIntakeService.getWorkspaceIntake(id, user, query.range);
+  }
+
   @Get('/:id/logs')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Get activity logs for a workspace' })
+  @ApiOperation({
+    summary: 'Who did what in a workspace (owners, staff and admins)',
+  })
   async getWorkspaceLogs(
     @Param('id') id: string,
     @Users() user: Auth.UserPayload,
     @Query() query: GetLogsQueryDto,
   ) {
-    return this.workspaceAuthorizedService.getWorkspaceLogs(
-      id,
-      user.id,
-      user.role,
-      query,
-    );
+    return this.logService.listService(id, user, query);
   }
 
   @Get('/:id/members')

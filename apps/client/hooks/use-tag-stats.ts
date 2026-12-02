@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { chartColorVar, resolveTagMeta } from '@/lib/mock-readings'
+import { useTagColor } from '@/hooks/use-tag-color'
 import { tagDistribution } from '@/lib/data-quality'
 import type { Dataset } from '@/lib/preprocessing'
 
@@ -39,6 +39,7 @@ export interface UseTagStatsReturn {
 export const MAX_COMPARISON_TAGS = 5
 
 export function useTagStats(dataset: Dataset): UseTagStatsReturn {
+  const { colorOf } = useTagColor()
   const allStats = useMemo<TagStatRow[]>(
     () =>
       dataset.tags.map(tag => {
@@ -49,10 +50,10 @@ export function useTagStats(dataset: Dataset): UseTagStatsReturn {
           median: d.median,
           mode: d.mode,
           std: d.std,
-          fill: chartColorVar(resolveTagMeta(tag).chartIndex),
+          fill: colorOf(tag),
         }
       }),
-    [dataset],
+    [dataset, colorOf],
   )
 
   const flatRows = useMemo<FlatRow[]>(

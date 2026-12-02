@@ -227,10 +227,10 @@ describe('Phase5Evaluation (MODEL-FLOW-004)', () => {
     // Every metric card on this step reads 3 decimal places straight off
     // `fit` (`valueFor`'s own doc comment) — not `METRIC_META[key].format`,
     // which stays 2 digits for `run-params-panel.tsx`'s own use.
-    expect(screen.getByText(METRICS.r2.toFixed(3))).toBeInTheDocument()
-    expect(screen.getByText(METRICS.rmse.toFixed(3))).toBeInTheDocument()
-    expect(screen.getByText(METRICS.mae.toFixed(3))).toBeInTheDocument()
-    expect(screen.getByText((0.435277).toFixed(3))).toBeInTheDocument()
+    expect(screen.getByText(METRICS.r2.toFixed(4))).toBeInTheDocument()
+    expect(screen.getByText(METRICS.rmse.toFixed(4))).toBeInTheDocument()
+    expect(screen.getByText(METRICS.mae.toFixed(4))).toBeInTheDocument()
+    expect(screen.getByText((0.435277).toFixed(4))).toBeInTheDocument()
   })
 
   it('renders both charts and the diagnostics section when the run succeeded', () => {
@@ -760,15 +760,15 @@ describe('Phase5Evaluation — tabs for every run (MODEL-FLOW-030)', () => {
     ).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('shows fold mean ± std tiles and labels the SD tile as pooled', () => {
+  it('shows fold mean tiles (no ± std) and labels the SD tile as pooled', () => {
     renderStep({
       run: CV_RUN,
       own: pop('cv-oof', FIT, null, null, CV_METRICS),
     })
     const panel = within(screen.getByRole('tabpanel'))
-    expect(panel.getByText('0.812 ± 0.041')).toBeInTheDocument()
-    expect(panel.getByText('1.500 ± 0.250')).toBeInTheDocument()
-    expect(panel.getAllByText('mean ± std across 3 folds').length).toBe(3)
+    expect(panel.getByText('0.8123')).toBeInTheDocument()
+    expect(panel.getByText('1.5000')).toBeInTheDocument()
+    expect(panel.getAllByText('mean across 3 folds').length).toBe(3)
     expect(
       panel.getByText('pooled out-of-fold residual SD'),
     ).toBeInTheDocument()
@@ -832,7 +832,7 @@ describe('Phase5Evaluation — tabs for every run (MODEL-FLOW-030)', () => {
       own: pop('cv-oof', null, null, 'no-oof', CV_METRICS),
     })
     const panel = within(screen.getByRole('tabpanel'))
-    expect(panel.getByText('0.812 ± 0.041')).toBeInTheDocument()
+    expect(panel.getByText('0.8123')).toBeInTheDocument()
     expect(panel.getByText(/Retrain to see this chart/)).toBeInTheDocument()
     expect(panel.queryByText('Actual vs predicted over time')).toBeNull()
   })
@@ -875,7 +875,7 @@ describe('Phase5Evaluation — tabs for every run (MODEL-FLOW-030)', () => {
       })
       await openHoldout()
       const panel = within(screen.getByRole('tabpanel'))
-      expect(panel.getByText('0.770')).toBeInTheDocument()
+      expect(panel.getByText('0.7700')).toBeInTheDocument()
       expect(panel.getByText(/no per-row series was kept/)).toBeInTheDocument()
       expect(panel.queryByText('Actual vs predicted over time')).toBeNull()
     })
@@ -929,15 +929,15 @@ describe('Phase5Evaluation — tabs for every run (MODEL-FLOW-030)', () => {
       POINTS.reduce((s, p) => s + p.residual ** 2, 0) / POINTS.length,
     )
     expect(caption.textContent).toContain(
-      `Pooled out-of-fold RMSE ${pooled.toFixed(3)}`,
+      `Pooled out-of-fold RMSE ${pooled.toFixed(4)}`,
     )
-    expect(caption.textContent).not.toContain('1.500')
+    expect(caption.textContent).not.toContain('1.5000')
   })
 
   it('a normal run’s caption keeps the run’s own RMSE', () => {
     renderStep({ run: RUN, fit: FIT })
     const caption = within(screen.getByRole('tabpanel')).getByText(/vs SD/)
-    expect(caption.textContent).toContain(`RMSE ${METRICS.rmse.toFixed(3)}`)
+    expect(caption.textContent).toContain(`RMSE ${METRICS.rmse.toFixed(4)}`)
     expect(caption.textContent).not.toMatch(/Pooled/)
   })
 
@@ -977,7 +977,7 @@ describe('Phase5Evaluation — tabs for every run (MODEL-FLOW-030)', () => {
     })
     const panel = within(screen.getByRole('tabpanel'))
     expect(panel.getByText(/not sampled down/)).toBeInTheDocument()
-    expect(panel.getByText(METRICS.rmse.toFixed(3))).toBeInTheDocument()
+    expect(panel.getByText(METRICS.rmse.toFixed(4))).toBeInTheDocument()
     expect(
       screen.getByRole('tab', { name: 'Validation holdout' }),
     ).toBeVisible()

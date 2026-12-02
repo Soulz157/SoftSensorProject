@@ -4,11 +4,12 @@ import type {
   AdminWorkspaceSummary,
   AdminWorkspaceDetail,
   CreateWorkspaceInput,
+  MyWorkspaceQuota,
   Paginated,
   UpdateWorkspacePayload,
   Workspace,
   WorkspaceDetail,
-  WorkspaceLog,
+  WorkspaceLimits,
   WorkspaceMember,
   WorkspaceModel,
   WorkspacePermission,
@@ -31,21 +32,15 @@ export const workspaceService = {
   getAllWorkspaces: () =>
     fetchClient('/api/v1/authorized/workspace/all', { method: 'GET' }),
 
+  /** MODEL-SERVE-041. Owned workspaces vs the caller's plan cap. */
+  getMyWorkspaceQuota: (): Promise<{ data: MyWorkspaceQuota }> =>
+    fetchClient('/api/v1/authorized/workspace/quota', { method: 'GET' }),
+
   getWorkspaceById: (id: string): Promise<{ data: WorkspaceDetail }> =>
     fetchClient(`/api/v1/authorized/workspace/${id}`, { method: 'GET' }),
 
   getWorkspaceModels: (id: string): Promise<{ data: WorkspaceModel[] }> =>
     fetchClient(`/api/v1/authorized/workspace/${id}/models`, { method: 'GET' }),
-
-  getWorkspaceLogs: (
-    id: string,
-    params?: { page?: number; limit?: number },
-  ): Promise<{ data: Paginated<WorkspaceLog> }> => {
-    const query = buildQuery({ page: params?.page, limit: params?.limit })
-    return fetchClient(`/api/v1/authorized/workspace/${id}/logs${query}`, {
-      method: 'GET',
-    })
-  },
 
   createWorkspace: async (data: CreateWorkspaceInput): Promise<Workspace> => {
     const res = await fetchClient('/api/v1/admin/workspace/create', {
@@ -178,6 +173,16 @@ export const workspaceService = {
   ): Promise<unknown> =>
     fetchClient(`/api/v1/admin/workspace/${workspaceId}/members/${memberId}`, {
       method: 'DELETE',
+    }),
+
+  /** MODEL-SERVE-035. Admin only; null = no limit. */
+  adminUpdateWorkspaceLimits: (
+    workspaceId: string,
+    limits: { maxModels: number | null; maxMembers: number | null },
+  ): Promise<{ data: WorkspaceLimits }> =>
+    fetchClient(`/api/v1/admin/workspace/${workspaceId}/limits`, {
+      method: 'PATCH',
+      body: JSON.stringify(limits),
     }),
 
   adminMoveMember: (

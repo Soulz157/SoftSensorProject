@@ -1,9 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '@softsensor/prisma';
+import { PrismaService, type PrismaModels } from '@softsensor/prisma';
+
+type DataSource = PrismaModels.DataSourceModel;
 import { AppException } from '@softsensor/common';
 import { decryptSecret } from '@/lib/crypto';
 import { dataSourceAccessWhere } from '@/lib/data-source-access';
 import { postToPython, PYTHON_TIMEOUT } from '@/lib/python-client';
+import { buildPiCredentials } from '@/lib/source-block';
+import { readCsvConfig } from '@/lib/csv-source';
+import { NO_FAILURES, nextFailureState } from '@/lib/data-source-notify';
 import type {
   AdHocSourceDto,
   FetchParamsDto,
@@ -37,7 +42,7 @@ interface ResolvedSource {
   config: Record<string, unknown>;
 }
 
-interface ConnectionTestResponse {
+export interface ConnectionTestResponse {
   ok: boolean;
   message: string;
 }
@@ -49,7 +54,82 @@ export class DataSourceConnectService {
   // ── public ops ─────────────────────────────────────────────────────────────
 
   async testConnectionById(userId: string, id: string) {
-    return this.testConnection(await this.resolveById(userId, id));
+    const src = await this.resolveById(userId, id);
+    // A user's own Test Connection is a probe too: record it, so the Overview
+    // map reflects a fix the moment someone confirms it.
+    try {
+      const res = await this.testConnection(src);
+      await this.recordProbe(id, res.data.ok === true, false);
+      return res;
+    } catch (err) {
+      await this.recordProbe(id, false, false);
+      throw err;
+    }
+  }
+
+  /**
+   * Background probe (DataSourceHealthService): test a source straight from
+   * its row, with no user session — the caller chooses which rows. Returns
+   * whether it connected and records the result. Never throws: an
+   * unreachable source is the answer, not an error. The connector's message
+   * is NOT stored — it can echo hosts or connection strings.
+   */
+  async probeSourceRow(row: DataSource): Promise<boolean> {
+    let ok = false;
+    try {
+      const res = await this.testConnection(this.fromRow(row));
+      ok = res.data.ok === true;
+    } catch {
+      ok = false;
+    }
+    await this.recordProbe(row.id, ok, true);
+    return ok;
+  }
+
+  private async recordProbe(
+    id: string,
+    ok: boolean,
+    background: boolean,
+  ): Promise<void> {
+    // `updatedAt` is the source's "last used" in the picker: a probe is not
+    // a use, so write it back unchanged (Prisma would otherwise bump it).
+    const current = await this.prisma.dataSource.findUnique({
+      where: { id },
+      select: { updatedAt: true },
+    });
+    // Deleted mid-probe: nothing to record.
+    if (!current) return;
+    const now = new Date();
+    await this.prisma.dataSource.updateMany({
+      where: { id },
+      data: {
+        probeStatus: ok ? 'CONNECTED' : 'FAILED',
+        probeCheckedAt: now,
+        ...(ok && { probeOkAt: now }),
+        updatedAt: current.updatedAt,
+      },
+    });
+    await this.recordFailureRun(id, { ok, background, at: now });
+  }
+
+  /** The run of failed background probes, in its own table so writing it
+   *  never moves the source's "last used". See `nextFailureState`. */
+  private async recordFailureRun(
+    id: string,
+    probe: { ok: boolean; background: boolean; at: Date },
+  ): Promise<void> {
+    const prev = await this.prisma.dataSourceHealthState.findUnique({
+      where: { sourceId: id },
+      select: { failStreak: true, firstFailedAt: true },
+    });
+    const next = nextFailureState(prev ?? NO_FAILURES, probe);
+    // Nothing to remember and nothing remembered: don't create an empty row.
+    if (!prev && next.failStreak === 0) return;
+    await this.prisma.dataSourceHealthState.upsert({
+      where: { sourceId: id },
+      create: { sourceId: id, ...next },
+      update: next,
+    });
   }
 
   async testConnectionAdHoc(dto: AdHocSourceDto) {
@@ -66,7 +146,29 @@ export class DataSourceConnectService {
 
   /** Current (snapshot) values + quality for selected PI tags — PI sources only. */
   async tagsCurrentById(userId: string, id: string, params: TagsCurrentDto) {
-    const src = await this.resolveById(userId, id);
+    return this.piCurrent(await this.resolveById(userId, id), params);
+  }
+
+  /**
+   * `tagsCurrentById` for a caller that has ALREADY decided the user may see
+   * this source — the data source impact check, whose access rule is wider
+   * than `dataSourceAccessWhere` (a member of a workspace whose running model
+   * reads the source may check it). The credentials stay server-side either
+   * way; this skips only the per-user lookup.
+   */
+  async tagsCurrentTrusted(id: string, params: TagsCurrentDto) {
+    const row = await this.prisma.dataSource.findUnique({ where: { id } });
+    if (!row) {
+      throw new AppException({
+        statusCode: 404,
+        message: 'Data source not found',
+        type: 'ERROR',
+      });
+    }
+    return this.piCurrent(this.fromRow(row), params);
+  }
+
+  private async piCurrent(src: ResolvedSource, params: TagsCurrentDto) {
     if (src.type !== 'aveva') {
       throw new AppException({
         statusCode: 400,
@@ -105,6 +207,10 @@ export class DataSourceConnectService {
         type: 'ERROR',
       });
     }
+    return this.fromRow(row);
+  }
+
+  private fromRow(row: DataSource): ResolvedSource {
     return {
       type: row.type as SourceType,
       host: row.host,
@@ -135,7 +241,7 @@ export class DataSourceConnectService {
       body,
       PYTHON_TIMEOUT.test,
     );
-    return this.ok(res);
+    return { ...this.ok(res), data: res };
   }
 
   private testTarget(src: ResolvedSource): [string, unknown] {
@@ -257,6 +363,53 @@ export class DataSourceConnectService {
         );
         return this.ok(res);
       }
+      case 'csv': {
+        // The object key comes from the source's server-written config, never
+        // from the request, so a caller cannot point python at another object.
+        const file = readCsvConfig(src.config);
+        if (!file) {
+          throw new AppException({
+            statusCode: 400,
+            message:
+              'This CSV source has no file. Upload one from Data Sources.',
+            type: 'ERROR',
+          });
+        }
+        const tags = params.tagList ?? [];
+        if (tags.length === 0) {
+          throw new AppException({
+            statusCode: 400,
+            message: 'tagList is required to read a CSV source.',
+            type: 'ERROR',
+          });
+        }
+        const unknown = tags.filter((tag) => !file.columns.includes(tag));
+        if (unknown.length > 0) {
+          throw new AppException({
+            statusCode: 400,
+            message: `These tags are not in the file: ${unknown.slice(0, 5).join(', ')}.`,
+            type: 'ERROR',
+          });
+        }
+        const res = await postToPython(
+          '/v1/data-sources/csv/rows',
+          {
+            object_key: file.objectKey,
+            columns: tags,
+            timestamp_column: file.timestampColumn,
+            ...(params.startTime && { start_time: params.startTime }),
+            ...(params.endTime && { end_time: params.endTime }),
+            ...(params.maxRows && { limit: params.maxRows }),
+            // CSV-B3. With an interval the rows are averaged per time bucket,
+            // the same frame the dataset BRONZE is built from.
+            ...(params.summaryDuration && {
+              interval: params.summaryDuration,
+            }),
+          },
+          PYTHON_TIMEOUT.csvRead,
+        );
+        return this.ok(res);
+      }
       case 'api': {
         const res = await postToPython(
           '/v1/data-sources/rest/fetch',
@@ -308,12 +461,7 @@ export class DataSourceConnectService {
   // ── credential mapping (row/config → connector contract) ────────────────────
 
   private buildPiCredentials(src: ResolvedSource) {
-    return {
-      api_server: src.host,
-      pi_server: this.str(src.config, 'piServer') || src.dbName,
-      user: src.username,
-      password: src.secret,
-    };
+    return buildPiCredentials(src, src.secret);
   }
 
   private buildSqlCredentials(src: ResolvedSource) {

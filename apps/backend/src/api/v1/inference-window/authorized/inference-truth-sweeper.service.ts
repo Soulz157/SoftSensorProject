@@ -251,6 +251,9 @@ export class InferenceTruthSweeperService
       sumSigned: result.sum_signed,
       sumActual: result.sum_actual,
       sumActualSq: result.sum_actual_sq,
+      maxAbsResidual: result.max_abs_residual,
+      // One per pair, so the status can count the share beyond each band.
+      absResiduals: result.abs_residuals,
       toleranceSeconds,
       // What this row's numbers actually reflect — the end of the range the
       // join just read, not "now".
@@ -358,6 +361,8 @@ export class InferenceTruthSweeperService
           sumSigned: 0,
           sumActual: 0,
           sumActualSq: 0,
+          maxAbsResidual: 0,
+          absResiduals: [],
           toleranceSeconds: 0,
           joinedThrough: window.windowEnd,
           nextJoinAfter,

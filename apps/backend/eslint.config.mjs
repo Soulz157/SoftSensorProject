@@ -1,9 +1,12 @@
 // @ts-check
 import eslint from '@eslint/js';
 import eslintPluginPrettierRecommended from 'eslint-plugin-prettier/recommended';
-import typescriptEslintParser from "@typescript-eslint/parser";
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
+
+// The parser comes through typescript-eslint; @typescript-eslint/parser is not
+// a direct dependency, so importing it by name fails under pnpm.
+const typescriptEslintParser = tseslint.parser;
 
 export default tseslint.config(
   {

@@ -12,6 +12,8 @@ import { InferenceWindowTokenGuard } from '@/guards/inference-window-token.guard
 import { ModelVersionModule } from '../model-version/model-version.module';
 import { NotificationCoreModule } from '../notification/core/notification-core.module';
 import { NotificationEvaluatorService } from './authorized/notification-evaluator.service';
+import { NotificationDailySummaryService } from './authorized/notification-daily-summary.service';
+import { NotificationDailySummaryAuthorizedController } from './authorized/notification-daily-summary.authorized.controller';
 
 /**
  * MODEL-SERVE-006. `TrainningContainerModule` for `spawn`/`containerExists`;
@@ -42,6 +44,7 @@ import { NotificationEvaluatorService } from './authorized/notification-evaluato
   controllers: [
     InferenceWindowAuthorizedController,
     InferenceWindowCallbackAuthorizedController,
+    NotificationDailySummaryAuthorizedController,
   ],
   providers: [
     InferenceWindowAuthorizedService,
@@ -64,6 +67,7 @@ import { NotificationEvaluatorService } from './authorized/notification-evaluato
     // only (D08) — the scheduler tick still inserts and reconciles and
     // nothing else.
     NotificationEvaluatorService,
+    NotificationDailySummaryService,
   ],
   // MODEL-SERVE-001-T17. First export this module has needed — Prediction
   // LogModule imports this module to read the window-plane drift/PSI
@@ -72,6 +76,9 @@ import { NotificationEvaluatorService } from './authorized/notification-evaluato
   // references PredictionLog in code, so the dependency direction stays
   // acyclic (verified: PredictionLog -> InferenceWindow ->
   // {TrainningContainer, ModelServing}).
-  exports: [InferenceWindowMonitoringService],
+  // MODEL-SERVE-032. The scheduler joins the exports for ONE reason: the
+  // Evaluation page reads the model's source through `asFetchConfig` /
+  // `resolveSource`, which are public so the source mapping has one copy.
+  exports: [InferenceWindowMonitoringService, InferenceWindowSchedulerService],
 })
 export class InferenceWindowModule {}

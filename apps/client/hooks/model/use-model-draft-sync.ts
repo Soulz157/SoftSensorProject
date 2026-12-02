@@ -6,7 +6,7 @@ import { modelDraftService } from '@/services/model-draft'
 import {
   mpWorkspaceIdAtom,
   mpPlantIdAtom,
-  mpNodeIdAtom,
+  mpEquipmentIdAtom,
   mpNameAtom,
   mpSelectedDatasetAtom,
   mpServerDraftIdAtom,
@@ -15,6 +15,7 @@ import {
   mpHyperparamsAtom,
   mpTrainTestSplitAtom,
 } from '@/store/model-pipeline'
+import { mpTargetModelAtom } from '@/store/model-import'
 
 const PATCH_DEBOUNCE_MS = 600
 
@@ -84,7 +85,7 @@ export function useModelDraftSync(
   const { autoSync = true } = options
   const workspaceId = useAtomValue(mpWorkspaceIdAtom)
   const plantId = useAtomValue(mpPlantIdAtom)
-  const nodeId = useAtomValue(mpNodeIdAtom)
+  const equipmentId = useAtomValue(mpEquipmentIdAtom)
   const name = useAtomValue(mpNameAtom)
   const selectedDataset = useAtomValue(mpSelectedDatasetAtom)
   const targetVariables = useAtomValue(mpTargetVariableAtom)
@@ -94,6 +95,8 @@ export function useModelDraftSync(
 
   const draftId = useAtomValue(mpServerDraftIdAtom)
   const setDraftId = useSetAtom(mpServerDraftIdAtom)
+  // MODEL-IMPORT-006-T04. A "new version" run creates its draft for that model.
+  const targetModel = useAtomValue(mpTargetModelAtom)
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -105,8 +108,9 @@ export function useModelDraftSync(
         workspaceId,
         name: name || undefined,
         plantId: plantId || undefined,
-        nodeId: nodeId || undefined,
+        nodeId: equipmentId || undefined,
         datasetId: selectedDataset?.id,
+        ...(targetModel && { targetModelId: targetModel.id }),
       })
       setDraftId(res.data.id)
       return res.data.id
@@ -116,9 +120,10 @@ export function useModelDraftSync(
     workspaceId,
     name,
     plantId,
-    nodeId,
+    equipmentId,
     selectedDataset?.id,
     setDraftId,
+    targetModel,
   ])
 
   useEffect(
@@ -146,7 +151,7 @@ export function useModelDraftSync(
     await modelDraftService.patch(id, {
       name: name || undefined,
       plantId: plantId || null,
-      nodeId: nodeId || null,
+      nodeId: equipmentId || null,
       datasetId: selectedDataset?.id ?? null,
       targetY,
       algorithm: algorithms[0] ?? null,
@@ -159,7 +164,7 @@ export function useModelDraftSync(
     ensureDraftId,
     name,
     plantId,
-    nodeId,
+    equipmentId,
     selectedDataset?.id,
     targetVariables,
     algorithms,

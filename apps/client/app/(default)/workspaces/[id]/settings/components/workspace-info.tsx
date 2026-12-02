@@ -25,9 +25,13 @@ import {
 } from '@/components/ui/alert-dialog'
 
 import { cn } from '@/lib/utils'
+import { WorkspaceQuota } from '@/components/workspace/workspace-quota'
 import { workspaceService } from '@/services/workspace'
 import { useUpdateWorkspace } from '@/hooks/workspace/use-update-workspace'
 import { useDeleteWorkspace } from '@/hooks/workspace/use-delete-workspace'
+import { useWorkspaceMembers } from '@/hooks/workspace/use-workspace-members'
+import { LeaveWorkspaceButton } from '@/components/workspace/leave-workspace-button'
+import { leaveBlockedReason } from '@/lib/workspace-leave'
 import { workspaceIcons, workspaceColors } from '@/store/workspace'
 import type { Workspace, WorkspaceDetail } from '@/types'
 
@@ -67,6 +71,16 @@ export function WorkspaceInfo({ workspace, loading }: WorkspaceInfoProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const isOwner = session?.user?.id === workspace?.ownerId
+  // Leave workspace: every member, from their own member row.
+  const { members, currentMember } = useWorkspaceMembers(
+    workspace?.id ?? '',
+    session?.user?.id,
+  )
+  const leaveReason = leaveBlockedReason(
+    members,
+    currentMember,
+    workspace?.ownerId,
+  )
 
   const saveWorkspace = async () => {
     if (!workspace?.id) return
@@ -359,50 +373,88 @@ export function WorkspaceInfo({ workspace, loading }: WorkspaceInfoProps) {
         </Button>
       </div>
 
-      {/* Danger Zone (Only for Owner) */}
-      {isOwner && (
+      {/* MODEL-SERVE-040. Read-only: the cap is the owner's subscription, or an
+          admin's override. */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium">
+            Usage &amp; Limits
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <WorkspaceQuota
+            quota={workspace?.quota}
+            owner={workspace?.owner}
+            loading={loading}
+          />
+        </CardContent>
+      </Card>
+
+      {/* Danger Zone: Leave for every member, Delete for the Owner. */}
+      {(isOwner || currentMember) && (
         <Card className="border-destructive/40">
           <CardHeader>
             <CardTitle className="text-sm font-medium text-destructive">
               Danger Zone
             </CardTitle>
           </CardHeader>
-          <CardContent className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-foreground">
-                Delete this workspace
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Permanently remove this workspace and all its data.
-              </p>
-            </div>
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button variant="destructive" size="sm" disabled={isDeleting}>
-                  {isDeleting ? 'Deleting...' : 'Delete Workspace'}
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Delete workspace?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This will permanently delete{' '}
-                    <strong>{workspace?.name}</strong> and all its data. This
-                    action cannot be undone.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction
-                    onClick={handleDeleteWorkspace}
-                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                  >
-                    Delete
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          </CardContent>
+          {currentMember && workspace?.id && (
+            <CardContent className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-foreground">
+                  Leave this workspace
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {leaveReason ??
+                    'You lose access to its models, datasets and notifications.'}
+                </p>
+              </div>
+              <LeaveWorkspaceButton
+                workspaceId={workspace.id}
+                workspaceName={workspace.name}
+                memberId={currentMember.id}
+                blockedReason={leaveReason}
+              />
+            </CardContent>
+          )}
+          {isOwner && (
+            <CardContent className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-foreground">
+                  Delete this workspace
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Permanently remove this workspace and all its data.
+                </p>
+              </div>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button variant="destructive" size="sm" disabled={isDeleting}>
+                    {isDeleting ? 'Deleting...' : 'Delete Workspace'}
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Delete workspace?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This will permanently delete{' '}
+                      <strong>{workspace?.name}</strong> and all its data. This
+                      action cannot be undone.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      onClick={handleDeleteWorkspace}
+                      className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    >
+                      Delete
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </CardContent>
+          )}
         </Card>
       )}
     </div>

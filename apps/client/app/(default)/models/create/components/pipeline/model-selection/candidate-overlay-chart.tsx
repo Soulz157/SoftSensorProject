@@ -10,6 +10,7 @@ import {
   YAxis,
 } from 'recharts'
 import { Button } from '@/components/ui/button'
+import { sequenceAxis } from '@/lib/chart-gaps'
 import {
   formatWallClockFull,
   parseServerTimestamp,
@@ -23,6 +24,7 @@ import {
 } from '@/lib/metric-source'
 import { ALGORITHM_LABELS, type Algorithm } from '@/store/model-pipeline'
 import type { RunPredictionsBatchItem } from '@/services/model-draft'
+import type { SeriesStyle } from '@/lib/chart-model-filter'
 import { AXIS_TICK } from '../evaluation/actual-vs-predicted-chart'
 
 /**
@@ -125,6 +127,13 @@ interface Props {
    *  the button reads "Scoring…" and disables, rather than offering a
    *  second click that would spawn a second container for the same run. */
   scoring?: boolean
+  /**
+   * Phase 4's model filter. Each series' label and colour, computed by the
+   * caller from the FULL candidate list (`seriesStylesFor`), so a model keeps
+   * both when the filter hides its neighbours. Absent: numbered and coloured
+   * by position among the series drawn, as before.
+   */
+  seriesStyles?: Map<string, SeriesStyle>
 }
 
 const OVERLAY_COLORS = [
@@ -205,6 +214,7 @@ export function CandidateOverlayChart({
   onScore,
   scoreCount,
   scoring,
+  seriesStyles,
 }: Props) {
   const entries = candidates
     .filter(c => c.runId && byRunId.has(c.runId))
@@ -220,9 +230,9 @@ export function CandidateOverlayChart({
     return (
       <div className="space-y-1.5 rounded-xl border border-dashed border-border/60 p-3">
         <p className="text-xs font-medium text-foreground">
-            {populationTitle(population)} {' - '}
+          {populationTitle(population)} {' - '}
           <span className="font-normal text-muted-foreground">
-          (Overall candidate comparison)
+            (Overall candidate comparison)
           </span>
         </p>
         <p className="text-[10px] text-muted-foreground">{absenceNote}</p>
@@ -245,7 +255,13 @@ export function CandidateOverlayChart({
     )
   }
 
-  const rows = buildOverlayRows(entries)
+  const timed = buildOverlayRows(entries)
+  // Row order, not the clock: when a validation range was cut out of the
+  // middle the test rows sit on both sides of it, and a time axis would leave
+  // that stretch empty. Position 0..n-1 plots them one after another, as the
+  // Evaluation chart does; ticks and the tooltip still read each row's real
+  // time.
+  const rows = sequenceAxis(timed).rows
   const first = rows[0]
   const last = rows[rows.length - 1]
   const tickFormatter = pickTimeFormat(first && last ? last.t - first.t : 0)
@@ -261,10 +277,18 @@ export function CandidateOverlayChart({
         (other, j) =>
           j !== i && other.candidate.algorithm === candidate.algorithm,
       )
-      return [`pred_${runId}`, duplicate ? `${label} #${i + 1}` : label]
+      const fixed = seriesStyles?.get(runId)?.label
+      return [
+        `pred_${runId}`,
+        fixed ?? (duplicate ? `${label} #${i + 1}` : label),
+      ]
     }),
   )
   seriesLabels.set('actual', 'Actual')
+  const colorOf = (runId: string, i: number) =>
+    OVERLAY_COLORS[
+      (seriesStyles?.get(runId)?.colorIndex ?? i) % OVERLAY_COLORS.length
+    ]
 
   // MODEL-FLOW-019-T20 follow-up. A PARTIALLY drawn group says which
   // candidates it left out. Silently dropping them is worse than the empty
@@ -282,9 +306,9 @@ export function CandidateOverlayChart({
     <div className="space-y-1.5 rounded-xl border border-border/60 p-3">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <p className="text-xs font-medium text-foreground">
-            {populationTitle(population)} {' - '}
+          {populationTitle(population)} {' - '}
           <span className="font-normal text-muted-foreground">
-          (Overall candidate comparison)
+            (Overall candidate comparison)
           </span>
         </p>
         <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
@@ -295,9 +319,7 @@ export function CandidateOverlayChart({
             <span key={runId} className="flex items-center gap-1">
               <span
                 className="h-1.5 w-1.5 rounded-full"
-                style={{
-                  backgroundColor: OVERLAY_COLORS[i % OVERLAY_COLORS.length],
-                }}
+                style={{ backgroundColor: colorOf(runId, i) }}
               />
               {seriesLabels.get(`pred_${runId}`)}
             </span>
@@ -315,11 +337,13 @@ export function CandidateOverlayChart({
             vertical={false}
           />
           <XAxis
-            dataKey="t"
+            dataKey="x"
             type="number"
-            domain={['dataMin', 'dataMax']}
-            scale="time"
-            tickFormatter={tickFormatter}
+            domain={[0, Math.max(0, rows.length - 1)]}
+            scale="linear"
+            tickFormatter={(x: number) =>
+              tickFormatter(rows[Math.round(x)]?.t ?? 0)
+            }
             tick={AXIS_TICK}
             stroke="var(--border)"
             minTickGap={40}
@@ -333,7 +357,9 @@ export function CandidateOverlayChart({
           />
           <Tooltip
             contentStyle={{ fontSize: 11 }}
-            labelFormatter={v => formatWallClockFull(Number(v))}
+            labelFormatter={v =>
+              formatWallClockFull(rows[Math.round(Number(v))]?.t ?? 0)
+            }
             formatter={(value: unknown, name: unknown) => [
               typeof value === 'number' ? value.toFixed(4) : '—',
               seriesLabels.get(String(name)) ?? String(name),
@@ -354,7 +380,7 @@ export function CandidateOverlayChart({
               connectNulls
               type="monotone"
               dataKey={`pred_${runId}`}
-              stroke={OVERLAY_COLORS[i % OVERLAY_COLORS.length]}
+              stroke={colorOf(runId, i)}
               strokeWidth={1.5}
               strokeDasharray="4 3"
               dot={false}

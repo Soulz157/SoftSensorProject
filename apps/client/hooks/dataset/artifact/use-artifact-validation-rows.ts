@@ -119,10 +119,10 @@ export function useArtifactValidationRows(
         })
       }
     })()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `boundedTags`
-    // deliberately excluded (array reference changes every render);
-    // `boundedTagsKey` (inside `source`) is its stable stand-in, same
-    // pattern as `useArtifactRows`.
+    // `boundedTags` deliberately excluded (array reference changes every
+    // render); `boundedTagsKey` (inside `source`) is its stable stand-in,
+    // same pattern as `useArtifactRows`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestKey, datasetId, artifactId, source, limit, startTime, endTime])
 
   const sameSource = settled?.source === source

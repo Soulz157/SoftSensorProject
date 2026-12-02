@@ -16,7 +16,7 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from '@/components/ui/chart'
-import { resolveTagMeta, chartColorVar } from '@/lib/mock-readings'
+import { useTagColor } from '@/hooks/use-tag-color'
 import { formatDayMonth } from '@/lib/chart-format'
 import type { TagFillPreviewRow } from '@/lib/preprocessing'
 import { SegmentedToggle } from '@/components/segmented-toggle'
@@ -125,6 +125,7 @@ export function ImputationTrendChart({
   isolatedTag,
   onIsolate,
 }: Props) {
+  const { colorOf } = useTagColor()
   const reducedMotion = usePrefersReducedMotion()
   const [view, setView] = useState<View>('overlay')
 
@@ -222,7 +223,7 @@ export function ImputationTrendChart({
   const curve = plotRows.length > SPLINE_MAX_POINTS ? 'linear' : 'natural'
   const showDots = plotRows.length <= MAX_POINTS_FOR_DOTS
 
-  const afterColor = chartColorVar(resolveTagMeta(isolatedTag).chartIndex)
+  const afterColor = colorOf(isolatedTag)
 
   const config: ChartConfig = {
     before: { label: 'Original', color: 'var(--muted-foreground)' },
@@ -276,9 +277,7 @@ export function ImputationTrendChart({
                     <span
                       className="h-2 w-2 shrink-0 rounded-full"
                       style={{
-                        backgroundColor: chartColorVar(
-                          resolveTagMeta(tag).chartIndex,
-                        ),
+                        backgroundColor: colorOf(tag),
                       }}
                     />
                     {tag}
@@ -414,7 +413,7 @@ export function ImputationTrendChart({
           {showAfter && (
             <Line
               dataKey={(row: TagFillPreviewRow) => row.after}
-              name="Imputed"
+              name="Cleaned"
               type={curve}
               stroke={afterColor}
               strokeWidth={2}

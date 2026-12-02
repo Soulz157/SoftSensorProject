@@ -17,6 +17,24 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SCRATCH = Path("/scratch")
+
+
+def cpu_budget() -> int:
+    """How many CPUs this container may actually use.
+
+    NOT `os.cpu_count()`: that reports every core of the HOST, because a
+    container's CPU quota throttles CPU time and does not change what the
+    kernel says (the trap models.py records for torch). The backend sets this
+    from the quota it gives the container (`NanoCpus`); 2 is the production
+    default and what sequence_model.py has always assumed. Never below 1, and
+    an unparseable value falls back to 2 rather than failing a run over a
+    tuning knob.
+    """
+    try:
+        return max(1, int(os.environ.get("TRAINER_CPU_BUDGET", "2")))
+    except ValueError:
+        return 2
+
 STATUS_SUFFIX = "__status"
 STATUS_GOOD = 0
 TIMESTAMP_COLUMN = "timestamp"
@@ -61,6 +79,13 @@ class RunContext:
         return self.mode == "infer"
 
     @property
+    def is_inspect_mode(self) -> bool:
+        # MODEL-IMPORT-005. RUN_ID is a ModelImport id: read an uploaded model
+        # file and report which inputs it expects. Loads the file, so it runs in
+        # the same sandbox as every other mode, and it never trains or scores.
+        return self.mode == "inspect"
+
+    @property
     def api(self) -> str:
         # MODEL-SERVE-003/006. RUN_ID holds a PredictionJob id in batch
         # mode and an InferenceWindow id in infer mode — the env var name
@@ -73,6 +98,8 @@ class RunContext:
             return f"{self.api_base}/api/v1/authorized/prediction-jobs/{self.run_id}"
         if self.is_infer_mode:
             return f"{self.api_base}/api/v1/authorized/inference-windows/{self.run_id}"
+        if self.is_inspect_mode:
+            return f"{self.api_base}/api/v1/authorized/model-imports/{self.run_id}"
         return f"{self.api_base}/api/v1/authorized/model/runs/{self.run_id}"
 
     @classmethod

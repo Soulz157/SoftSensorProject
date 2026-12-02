@@ -7,7 +7,7 @@ import {
   postToPython,
   PYTHON_TIMEOUT,
 } from '@/lib/python-client';
-import { presignArtifact } from '@/lib/python-preprocess-client';
+import { presignExportArtifact } from '@/lib/python-preprocess-client';
 import {
   artifactKey,
   sidecarKey,
@@ -468,7 +468,10 @@ export class DatasetVersionAuthorizedService {
             holdout: { from_time: dto.holdout.from, to_time: dto.holdout.to },
           }),
         },
-        PYTHON_TIMEOUT.preprocess,
+        // A CSV source scans its whole stored file, which can be gigabytes.
+        source.type === 'csv'
+          ? PYTHON_TIMEOUT.csvRead
+          : PYTHON_TIMEOUT.preprocess,
       ),
     );
 
@@ -550,6 +553,8 @@ export class DatasetVersionAuthorizedService {
       ...(query.tags && { tags: query.tags }),
       ...(query.startTime && { start_time: query.startTime }),
       ...(query.endTime && { end_time: query.endTime }),
+      ...(query.excludeStart && { exclude_start: query.excludeStart }),
+      ...(query.excludeEnd && { exclude_end: query.excludeEnd }),
     };
 
     if (query.format === 'arrow') {
@@ -1128,6 +1133,8 @@ export class DatasetVersionAuthorizedService {
           ...(dto.sampleRows && { sample_rows: dto.sampleRows }),
           ...(dto.startTime && { start_time: dto.startTime }),
           ...(dto.endTime && { end_time: dto.endTime }),
+          ...(dto.excludeStart && { exclude_start: dto.excludeStart }),
+          ...(dto.excludeEnd && { exclude_end: dto.excludeEnd }),
           ...(dto.topK && { top_k: dto.topK }),
         },
         PYTHON_TIMEOUT.metadata,
@@ -1172,6 +1179,8 @@ export class DatasetVersionAuthorizedService {
           ...(dto.sampleRows && { sample_rows: dto.sampleRows }),
           ...(dto.startTime && { start_time: dto.startTime }),
           ...(dto.endTime && { end_time: dto.endTime }),
+          ...(dto.excludeStart && { exclude_start: dto.excludeStart }),
+          ...(dto.excludeEnd && { exclude_end: dto.excludeEnd }),
           ...(dto.kdeSamples && { kde_samples: dto.kdeSamples }),
           ...(dto.binCount && { bin_count: dto.binCount }),
         },
@@ -1217,6 +1226,8 @@ export class DatasetVersionAuthorizedService {
           ...(dto.sampleRows && { sample_rows: dto.sampleRows }),
           ...(dto.startTime && { start_time: dto.startTime }),
           ...(dto.endTime && { end_time: dto.endTime }),
+          ...(dto.excludeStart && { exclude_start: dto.excludeStart }),
+          ...(dto.excludeEnd && { exclude_end: dto.excludeEnd }),
           ...(dto.outlierCap && { outlier_cap: dto.outlierCap }),
         },
         PYTHON_TIMEOUT.metadata,
@@ -1886,7 +1897,10 @@ export class DatasetVersionAuthorizedService {
     // object surfaces as a Python-side failure from `presignArtifact`
     // itself (it also reads the object's metadata/checksum), not a falsy
     // `data_url` here — so there is no separate 404 branch to write.
-    const presigned = await presignArtifact({
+    // Not `presignArtifact`: its schema requires a parquet row count, which
+    // the CSV export does not have — that parse failure was the 500 behind
+    // every Export CSV download.
+    const presigned = await presignExportArtifact({
       source_key: exportArtifact.objectKey,
     });
 

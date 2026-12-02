@@ -1,6 +1,6 @@
 'use client'
 
-import { Check, Pencil, Trash2 } from 'lucide-react'
+import { Check, Info, Pencil, Trash2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { SavedDataSource } from '@/lib/mock-data-sources'
 import { KIND_META } from './add-connection-dialog'
@@ -28,6 +28,7 @@ export function SourceCard({
   onSelect,
   onEdit,
   onDelete,
+  onViewDetails,
   multiple,
 }: {
   source: SavedDataSource
@@ -35,6 +36,8 @@ export function SourceCard({
   onSelect: () => void
   onEdit?: () => void
   onDelete?: () => void
+  /** Opens the source's tags and the models that depend on them. */
+  onViewDetails?: () => void
   multiple?: boolean
 }) {
   const { icon: Icon, label } = KIND_META[source.type]
@@ -51,15 +54,17 @@ export function SourceCard({
         }
       }}
       className={cn(
-        'group relative flex cursor-pointer flex-col gap-3 rounded-xl bg-card p-4 text-left transition-colors',
+        'group relative flex min-w-0 cursor-pointer flex-col gap-3 rounded-xl bg-card p-4 text-left transition-colors',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         selected
           ? 'ring-2 ring-primary'
           : 'ring-1 ring-foreground/10 hover:bg-muted',
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2.5">
+      {/* min-w-0 down the row: without it a long source name could not
+          shrink, so the kind label and the check spilled out of the card. */}
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <span
             className={cn(
               'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors',
@@ -70,17 +75,31 @@ export function SourceCard({
           >
             <Icon className="h-4.5 w-4.5" />
           </span>
-          <div className="min-w-0 ">
+          <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-foreground">
               {source.name}
             </p>
           </div>
 
-          <p className="text-[11px] font-medium text-muted-foreground">
+          <p className="shrink-0 whitespace-nowrap text-[11px] font-medium text-muted-foreground">
             {label}
           </p>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onViewDetails && (
+            <button
+              type="button"
+              aria-label="View details"
+              title="Tags and the models that use them"
+              onClick={e => {
+                e.stopPropagation()
+                onViewDetails()
+              }}
+              className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
+            >
+              <Info className="h-3.5 w-3.5" />
+            </button>
+          )}
           {onEdit && (
             <button
               type="button"

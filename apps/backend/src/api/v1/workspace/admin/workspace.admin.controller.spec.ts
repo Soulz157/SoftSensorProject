@@ -2,6 +2,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { WorkspaceAdminController } from './workspace.admin.controller';
 import { WorkspaceAdminService } from './workspace.admin.service';
+import { WorkspaceDataIntakeAuthorizedService } from '../authorized/workspace-data-intake.authorized.service';
 
 // ---------------------------------------------------------------------------
 // Module mocks — must be declared before any imports that reference them
@@ -78,6 +79,9 @@ jest.mock('./dto/workspace.admin.dto', () => ({
 // Tests
 // ---------------------------------------------------------------------------
 
+// The acting admin: their id is what the workspace log records.
+const ADMIN = { id: 'a1', role: 'ADMIN' } as Auth.UserPayload;
+
 describe('WorkspaceAdminController', () => {
   let controller: WorkspaceAdminController;
   let service: WorkspaceAdminService;
@@ -98,6 +102,10 @@ describe('WorkspaceAdminController', () => {
             updateMemberRole: jest.fn(),
             removeMember: jest.fn(),
           },
+        },
+        {
+          provide: WorkspaceDataIntakeAuthorizedService,
+          useValue: { getAllIntake: jest.fn() },
         },
       ],
     }).compile();
@@ -122,8 +130,8 @@ describe('WorkspaceAdminController', () => {
     const dto = { email: 'a@b.com', role: 'VIEWER' as const };
     const mockResult = { statusCode: 201, data: { id: 'm-1' } };
     (service.inviteMember as jest.Mock).mockResolvedValue(mockResult);
-    const result = await controller.inviteMember('ws-1', dto);
-    expect(service.inviteMember).toHaveBeenCalledWith('ws-1', dto);
+    const result = await controller.inviteMember('ws-1', dto, ADMIN);
+    expect(service.inviteMember).toHaveBeenCalledWith('ws-1', dto, ADMIN);
     expect(result).toEqual(mockResult);
   });
 
@@ -131,16 +139,21 @@ describe('WorkspaceAdminController', () => {
     const dto = { role: 'OWNER' as const };
     const mockResult = { statusCode: 200, data: { id: 'm-1' } };
     (service.updateMemberRole as jest.Mock).mockResolvedValue(mockResult);
-    const result = await controller.updateMemberRole('ws-1', 'm-1', dto);
-    expect(service.updateMemberRole).toHaveBeenCalledWith('ws-1', 'm-1', dto);
+    const result = await controller.updateMemberRole('ws-1', 'm-1', dto, ADMIN);
+    expect(service.updateMemberRole).toHaveBeenCalledWith(
+      'ws-1',
+      'm-1',
+      dto,
+      ADMIN,
+    );
     expect(result).toEqual(mockResult);
   });
 
   it('removeMember delegates to service', async () => {
     const mockResult = { statusCode: 200, data: null };
     (service.removeMember as jest.Mock).mockResolvedValue(mockResult);
-    const result = await controller.removeMember('ws-1', 'm-1');
-    expect(service.removeMember).toHaveBeenCalledWith('ws-1', 'm-1');
+    const result = await controller.removeMember('ws-1', 'm-1', ADMIN);
+    expect(service.removeMember).toHaveBeenCalledWith('ws-1', 'm-1', ADMIN);
     expect(result).toEqual(mockResult);
   });
 });

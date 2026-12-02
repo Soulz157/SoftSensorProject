@@ -1,10 +1,9 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { isAbnormal } from '@/lib/overview-status'
 import Link from 'next/link'
 import {
-  AlertTriangle,
   ArrowRight,
   ChevronRight,
   Factory,
@@ -18,8 +17,8 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { Skeleton } from '@/components/ui/skeleton'
+import { DeployFailedBadge, StatusTag } from '@/components/asset-status-tag'
 import { cn } from '@/lib/utils'
-import { NODE_BADGE, NODE_DOT } from '@/constants/status'
 import { buildOverviewTree } from '@/lib/overview-tree'
 import type { NodeStatus } from '@/store/status-colors'
 import type { CanvasNode } from '@/services/canvas'
@@ -27,19 +26,12 @@ import type { AIModel, WorkspacePlant } from '@/types'
 
 interface OverviewAssetTreeProps {
   plants: WorkspacePlant[]
-  nodes: CanvasNode[]
+  equipmentList: CanvasNode[]
   models: AIModel[]
   loading: boolean
-  highlightedModelId?: string | null
 }
 
 const childIndent = 'ml-4 border-l border-border/40 pl-2'
-const MODEL_NAME_MAX_LENGTH = 10
-
-function truncateModelName(name: string, maxLength = MODEL_NAME_MAX_LENGTH) {
-  if (name.length <= maxLength) return name
-  return `${name.slice(0, maxLength)}…`
-}
 
 function getAbnormalIds(tree: ReturnType<typeof buildOverviewTree>): string[] {
   const ids: string[] = []
@@ -50,74 +42,6 @@ function getAbnormalIds(tree: ReturnType<typeof buildOverviewTree>): string[] {
     }
   }
   return ids
-}
-
-function getHighlightAncestors(
-  tree: ReturnType<typeof buildOverviewTree>,
-  highlightedModelId: string | null | undefined,
-): string[] {
-  if (!highlightedModelId) return []
-  for (const plant of tree) {
-    for (const node of plant.nodes) {
-      if (node.models.some(m => m.id === highlightedModelId)) {
-        return [plant.id, node.id]
-      }
-    }
-  }
-  return []
-}
-
-function StatusTag({
-  status,
-  binary,
-}: {
-  status: NodeStatus
-  binary?: boolean
-}) {
-  if (binary) {
-    const abnormal = isAbnormal(status)
-    return (
-      <span className="ml-auto flex shrink-0 items-center gap-1.5">
-        <span
-          className={cn(
-            'h-2 w-2 shrink-0 rounded-full',
-            abnormal ? 'bg-red-500' : 'bg-green-500',
-            abnormal && 'ring-4 ring-destructive/20 motion-safe:animate-pulse',
-          )}
-        />
-        <span
-          className={cn(
-            'text-[10px] font-semibold',
-            abnormal
-              ? 'text-red-700 dark:text-red-400'
-              : 'text-green-700 dark:text-green-400',
-          )}
-        >
-          {abnormal ? 'Abnormal' : 'Normal'}
-        </span>
-      </span>
-    )
-  }
-  return (
-    <span className="ml-auto flex shrink-0 items-center gap-1.5">
-      <span
-        className={cn(
-          'h-2 w-2 shrink-0 rounded-full',
-          NODE_DOT[status] ?? 'bg-zinc-400',
-          status === 'alarm' &&
-            'ring-4 ring-destructive/20 motion-safe:animate-pulse',
-        )}
-      />
-      <span
-        className={cn(
-          'text-[10px] font-semibold capitalize',
-          NODE_BADGE[status] ?? 'text-muted-foreground',
-        )}
-      >
-        {status}
-      </span>
-    </span>
-  )
 }
 
 function DisclosureRow({
@@ -140,7 +64,7 @@ function DisclosureRow({
       type="button"
       aria-expanded={isOpen(id)}
       onClick={() => toggle(id)}
-      className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <ChevronRight
         className={cn(
@@ -150,7 +74,7 @@ function DisclosureRow({
       />
       {icon}
       <span
-        className="truncate text-[11px] font-medium text-foreground"
+        className="min-w-0 truncate text-xs font-medium text-foreground"
         title={name}
       >
         {name}
@@ -161,24 +85,19 @@ function DisclosureRow({
 }
 
 function EmptyHint({ label }: { label: string }) {
-  return (
-    <p className="px-2 py-1 text-[11px] text-muted-foreground/50">{label}</p>
-  )
+  return <p className="px-2 py-1 text-xs text-muted-foreground">{label}</p>
 }
 
 export function OverviewAssetTree({
   plants,
-  nodes,
+  equipmentList,
   models,
   loading,
-  highlightedModelId,
 }: OverviewAssetTreeProps) {
   const tree = useMemo(
-    () => buildOverviewTree(plants, nodes, models),
-    [plants, nodes, models],
+    () => buildOverviewTree(plants, equipmentList, models),
+    [plants, equipmentList, models],
   )
-
-  const modelRefs = useRef<Map<string, HTMLAnchorElement>>(new Map())
 
   const [openItems, setOpenItems] = useState<string[]>([])
   const toggle = (id: string) =>
@@ -188,29 +107,17 @@ export function OverviewAssetTree({
 
   const abnormalIds = getAbnormalIds(tree)
 
-  const highlightAncestors = getHighlightAncestors(tree, highlightedModelId)
-
   const effectiveOpenItems: string[] = [
-    ...new Set([...openItems, ...abnormalIds, ...highlightAncestors]),
+    ...new Set([...openItems, ...abnormalIds]),
   ]
 
   const isOpen = (id: string) => effectiveOpenItems.includes(id)
-
-  useEffect(() => {
-    if (!highlightedModelId) return
-    const frame = requestAnimationFrame(() => {
-      modelRefs.current
-        .get(highlightedModelId)
-        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [highlightedModelId])
 
   if (loading) {
     return (
       <div className="space-y-2 px-4 py-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton key={i} className="h-7 w-full rounded" />
+          <Skeleton key={i} className="h-7 w-full rounded-md" />
         ))}
       </div>
     )
@@ -266,26 +173,14 @@ export function OverviewAssetTree({
                                   <TooltipTrigger asChild>
                                     <Link
                                       href={`/models/${model.id}`}
-                                      ref={el => {
-                                        if (el)
-                                          modelRefs.current.set(model.id, el)
-                                        else modelRefs.current.delete(model.id)
-                                      }}
-                                      className={cn(
-                                        'group flex w-full items-center gap-1.5 rounded py-1 pl-6 pr-2 text-left text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
-                                        highlightedModelId === model.id &&
-                                          'bg-destructive/10 ring-1 ring-destructive/60',
-                                      )}
+                                      className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 pl-6 pr-2 text-left text-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
                                     >
                                       <Package className="h-3 w-3 shrink-0" />
                                       <span className="min-w-0 flex-1 truncate">
-                                        {truncateModelName(model.name)}
+                                        {model.name}
                                       </span>
                                       {model.deployFailed ? (
-                                        <span className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-600">
-                                          <AlertTriangle className="h-2.5 w-2.5" />
-                                          Deploy Failed
-                                        </span>
+                                        <DeployFailedBadge />
                                       ) : (
                                         <StatusTag status={model.status} />
                                       )}

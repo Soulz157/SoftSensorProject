@@ -28,19 +28,21 @@ export interface DemoTag {
   description: string
   unit: string
   digits: number
-  /** Input drift for this tag: PSI of live vs training distribution. */
-  psi: number
+  /** Input drift for this tag: % of live values outside its training
+   *  range. */
+  outOfRangePct: number
   shape: TraceShape
 }
 
-/** The app's default PSI cutoffs (backend PSI_WARN / PSI_CRITICAL). */
-export const DEMO_PSI_WARN = 0.1
-export const DEMO_PSI_CRITICAL = 0.25
+/** The app's default out-of-range cutoffs (backend
+ *  INPUT_DRIFT_OUT_OF_RANGE_WARN_PCT / _CRITICAL_PCT). */
+export const DEMO_DRIFT_WARN_PCT = 5
+export const DEMO_DRIFT_CRITICAL_PCT = 20
 
-/** Same grading as the backend's `statusFor`: `>=` at each cutoff. */
-export function psiStatusOf(psi: number): 'OK' | 'WARN' | 'CRITICAL' {
-  if (psi >= DEMO_PSI_CRITICAL) return 'CRITICAL'
-  if (psi >= DEMO_PSI_WARN) return 'WARN'
+/** Same grading as the backend's `outOfRangeStatusFor`: `>=` at each cutoff. */
+export function driftStatusOf(pct: number): 'OK' | 'WARN' | 'CRITICAL' {
+  if (pct >= DEMO_DRIFT_CRITICAL_PCT) return 'CRITICAL'
+  if (pct >= DEMO_DRIFT_WARN_PCT) return 'WARN'
   return 'OK'
 }
 
@@ -50,7 +52,7 @@ export const DEMO_TAGS: readonly DemoTag[] = [
     description: 'Column top temperature',
     unit: '°C',
     digits: 1,
-    psi: 0.04,
+    outOfRangePct: 0,
     shape: { seed: 23, base: 86.1, amplitude: 1.4 },
   },
   {
@@ -58,7 +60,7 @@ export const DEMO_TAGS: readonly DemoTag[] = [
     description: 'Feed flow',
     unit: 'm³/h',
     digits: 1,
-    psi: 0.18,
+    outOfRangePct: 7.5,
     shape: { seed: 11, base: 128.4, amplitude: 3.2 },
   },
   {
@@ -66,7 +68,7 @@ export const DEMO_TAGS: readonly DemoTag[] = [
     description: 'Column pressure',
     unit: 'bar',
     digits: 2,
-    psi: 0.07,
+    outOfRangePct: 1.2,
     shape: { seed: 41, base: 7.84, amplitude: 0.22 },
   },
   {
@@ -74,7 +76,7 @@ export const DEMO_TAGS: readonly DemoTag[] = [
     description: 'Reflux ratio',
     unit: '',
     digits: 2,
-    psi: 0.02,
+    outOfRangePct: 0,
     shape: { seed: 37, base: 3.92, amplitude: 0.18 },
   },
 ]
@@ -144,21 +146,49 @@ export function predictionOnDay(minute: number): number {
   return traceValue(400 + minute * 0.14, DEFAULT_TRACE)
 }
 
-/**
- * The illustrative actual (process) value: the prediction plus an error that
- * eases from one lab sample's error to the next, so every lab sample sits
- * exactly on this line.
- */
-export function actualOnDay(minute: number): number {
-  const n = DEMO_LAB_ERRORS.length
+/** The residual spread the band shows: one standard deviation of
+ *  (actual − predicted). The model's RMSE is that spread for an unbiased
+ *  model, and it is the figure the page already states. */
+export const DEMO_RESIDUAL_SD = DEMO_MODEL.rmse
+
+/** A real process value mostly holds or ramps: the illustrative actual turns
+ *  every 2 hours on the clock and runs straight in between. */
+const ACTUAL_KNOT_MINUTES = 120
+/** Small fixed drift at each 2-hour turning point, 00:00 … 22:00, so the
+ *  actual does not trace the prediction's shape. Zero at the lab times
+ *  (02:00, 08:00, 14:00, 20:00): those must stay exactly on the samples. */
+const ACTUAL_KNOT_WANDER = [
+  0.1, 0, -0.08, 0.12, 0, -0.14, 0.06, 0, -0.1, 0.14, 0, -0.06,
+] as const
+
+/** The actual value at a 2-hour turning point: the prediction there, plus the
+ *  lab error interpolated in a straight line between the samples on either
+ *  side, plus that turning point's drift. */
+function actualKnot(minute: number): number {
+  const clock = ((minute % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES
   const sinceFirst =
     (((minute - DEMO_LAB_MINUTES[0]) % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES
   const u = sinceFirst / LAB_EVERY_MINUTES
   const i = Math.floor(u)
+  const n = DEMO_LAB_ERRORS.length
   const a = DEMO_LAB_ERRORS[i % n] ?? 0
   const b = DEMO_LAB_ERRORS[(i + 1) % n] ?? 0
-  const ease = (1 - Math.cos(Math.PI * (u - i))) / 2
-  return predictionOnDay(minute) + a + (b - a) * ease
+  const wander =
+    ACTUAL_KNOT_WANDER[Math.round(clock / ACTUAL_KNOT_MINUTES)] ?? 0
+  return predictionOnDay(minute) + a + (b - a) * (u - i) + wander
+}
+
+/**
+ * The illustrative actual (process) value: straight lines between turning
+ * points every 2 hours — mostly linear, as plant values mostly are, not a
+ * smooth curve. Every lab sample sits exactly on this line (the lab times
+ * are turning points with no drift).
+ */
+export function actualOnDay(minute: number): number {
+  const k0 = Math.floor(minute / ACTUAL_KNOT_MINUTES) * ACTUAL_KNOT_MINUTES
+  const f = (minute - k0) / ACTUAL_KNOT_MINUTES
+  const v0 = actualKnot(k0)
+  return v0 + (actualKnot(k0 + ACTUAL_KNOT_MINUTES) - v0) * f
 }
 
 export interface DayTimeline {
@@ -187,8 +217,14 @@ export function dayTimeline(now: number, every = 5): DayTimeline {
     predicted: predictionOnDay(minute),
     actual: actualOnDay(minute),
   })
-  const points: DayTimeline['points'] = []
-  for (let m = start; m < now; m += every) points.push(at(m))
+  // Sampled on a fixed grid (multiples of `every`), plus the two ends, so the
+  // Actual line's 2-hour turning points are always vertices: as "now" slides
+  // by fractions of a minute the shape slides with it instead of its corners
+  // shimmering.
+  const points: DayTimeline['points'] = [at(start)]
+  for (let m = Math.floor(start / every) * every + every; m < now; m += every) {
+    points.push(at(m))
+  }
   points.push(at(now))
 
   const hourly: DayTimeline['hourly'] = []
@@ -273,10 +309,11 @@ export function demoKpis(): DemoKpi[] {
     {
       id: 'drift',
       label: 'Input drift',
-      value: DEMO_TAGS.filter(t => t.psi >= DEMO_PSI_WARN).length,
+      value: DEMO_TAGS.filter(t => t.outOfRangePct >= DEMO_DRIFT_WARN_PCT)
+        .length,
       digits: 0,
       unit: `of ${DEMO_TAGS.length} tags`,
-      note: `At PSI ≥ ${DEMO_PSI_WARN.toFixed(2)}`,
+      note: `Outside training range on ≥ ${DEMO_DRIFT_WARN_PCT}% of values`,
     },
   ]
 }

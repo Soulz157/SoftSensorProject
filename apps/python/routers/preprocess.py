@@ -44,6 +44,8 @@ from schemas.preprocess import (
     DraftRunReclaimResponse,
     ArtifactPresignRequest,
     ArtifactPresignResponse,
+    IdentityFeatureSpecRequest,
+    IdentityFeatureSpecResponse,
     BoxplotRequest,
     BoxplotResponse,
     ModelRunUploadPresignRequest,
@@ -76,6 +78,10 @@ from schemas.preprocess import (
     PredictionJobUploadPresignResponse,
     PredictionJobObjectPresignRequest,
     PredictionJobObjectPresignResponse,
+    InferenceEvalFrameRequest,
+    ReferenceCompareRequest,
+    ImportFeaturesRequest,
+    InferenceEvalFrameResponse,
     InferenceWindowMaterializeRequest,
     InferenceWindowMaterializeResponse,
     InferenceWindowTruthJoinRequest,
@@ -86,6 +92,8 @@ from schemas.preprocess import (
     InferenceWindowTruthSeriesResponse,
     InferenceWindowUploadPresignRequest,
     InferenceWindowUploadPresignResponse,
+    InferenceWindowLastPredictionRequest,
+    InferenceWindowLastPredictionResponse,
     InferenceWindowObjectPresignRequest,
     InferenceWindowObjectPresignResponse,
     PredictionLogAppendRequest,
@@ -103,6 +111,8 @@ from schemas.preprocess import (
     ResplitHoldoutRequest,
     RunCvFoldsRequest,
     RunCvFoldsResponse,
+    RunGridSearchRequest,
+    RunGridSearchResponse,
     RunFeatureImportanceRequest,
     RunFeatureImportanceResponse,
     RunPermutationImportanceRequest,
@@ -118,6 +128,8 @@ from schemas.preprocess import (
     ScatterResponse,
     SplitStatsRequest,
     SplitStatsResponse,
+    InferenceWindowInputSeriesRequest,
+    InferenceWindowInputSeriesResponse,
     TagCatalogRequest,
     TagCatalogResponse,
     ValidateRequest,
@@ -127,6 +139,7 @@ from services import (
     artifact_service,
     ground_truth_service,
     inference_window_service,
+    input_series_service,
     prediction_log_service,
 )
 from services.boxplot_service import build_boxplot
@@ -855,6 +868,34 @@ async def presign_artifact(
 
 
 @router.post(
+    "/artifacts/import-features",
+    summary="MODEL-IMPORT-014: an uploaded model's engineered inputs, computed by the platform recipe",
+)
+async def write_import_features(
+    body: ImportFeaturesRequest,
+    store: ObjectStore = Depends(get_object_store),
+):
+    return await _run(artifact_service.write_import_features, store, body)
+
+
+@router.post(
+    "/artifacts/identity-spec",
+    response_model=IdentityFeatureSpecResponse,
+    summary="Write the empty-recipe feature spec beside a RAW artifact",
+    description=(
+        "For an imported model's raw dataset (MODEL-IMPORT-002): no features, "
+        "no scaling. A sidecar only — the artifact's data and checksum are "
+        "untouched. Refuses anything that is not a committed artifact key."
+    ),
+)
+async def write_identity_feature_spec(
+    body: IdentityFeatureSpecRequest,
+    store: ObjectStore = Depends(get_object_store),
+):
+    return await _run(artifact_service.write_identity_feature_spec, store, body)
+
+
+@router.post(
     "/models/runs/presign-upload",
     response_model=ModelRunUploadPresignResponse,
     summary="Time-limited write URLs for one training run's outputs",
@@ -979,6 +1020,25 @@ async def run_cv_folds(
     store: ObjectStore = Depends(get_object_store),
 ):
     return await _run(artifact_service.get_run_cv_folds, store, body)
+
+
+@router.post(
+    "/models/runs/grid-search",
+    response_model=RunGridSearchResponse,
+    summary="A training run's grid_search_results.json, read and shape-checked",
+    description=(
+        "MODEL-FLOW-038. `grid_search_results.json` is already exactly the "
+        "response shape (images/trainer/app/pipelines/grid_search.py writes "
+        "it that way on purpose) — a read-and-validate, same discipline as "
+        "/models/runs/cv-folds. `source_key` is guarded the same structural "
+        "way."
+    ),
+)
+async def run_grid_search(
+    body: RunGridSearchRequest,
+    store: ObjectStore = Depends(get_object_store),
+):
+    return await _run(artifact_service.get_run_grid_search, store, body)
 
 
 @router.post(
@@ -1142,6 +1202,38 @@ async def materialize_inference_window(
 
 
 @router.post(
+    "/reference-compare",
+    summary=(
+        "MODEL-IMPORT-010: an uploaded new version's scored reference rows, "
+        "with the current version's own inputs built from the same rows"
+    ),
+)
+async def reference_compare(
+    body: ReferenceCompareRequest, store: ObjectStore = Depends(get_object_store)
+):
+    return await _run(inference_window_service.reference_compare_frame, store, body)
+
+
+@router.post(
+    "/evaluation-frame",
+    response_model=InferenceEvalFrameResponse,
+    summary="Evaluation page: one range's scoring input, returned inline",
+    description=(
+        "MODEL-SERVE-032. Same fetch + recipe + trim as /inference-window, "
+        "but rows come back in the response and NOTHING is persisted. Bad "
+        "rows are kept and flagged (`usable: false`, Bad cells `value: null`) "
+        "instead of dropped. Timestamps are UTC. A range implying more than "
+        "`max_rows` is refused before any fetch."
+    ),
+)
+async def evaluation_frame(
+    body: InferenceEvalFrameRequest,
+    store: ObjectStore = Depends(get_object_store),
+):
+    return await _run(inference_window_service.evaluation_frame, store, body)
+
+
+@router.post(
     "/inference-window/truth-join",
     response_model=InferenceWindowTruthJoinResponse,
     summary="Join one window's late-arriving ground truth to its predictions",
@@ -1206,6 +1298,25 @@ async def read_inference_window_metrics_series(
 
 
 @router.post(
+    "/inference-window/input-series",
+    response_model=InferenceWindowInputSeriesResponse,
+    summary="Raw input values per tag across scheduled windows",
+    description=(
+        "MODEL-SERVE-036. Reads each window's input Parquet and returns, per "
+        "tag, the trend (raw, or bucketed with min/max kept), per-window "
+        "stats, and below/above counts against the frozen training edges — "
+        "counted with the same bucket primitive as the window histograms. "
+        "A key that does not resolve is counted in `missing` and skipped."
+    ),
+)
+async def read_inference_window_input_series(
+    body: InferenceWindowInputSeriesRequest,
+    store: ObjectStore = Depends(get_object_store),
+):
+    return await _run(input_series_service.build_input_series, store, body)
+
+
+@router.post(
     "/inference-window/presign-upload",
     response_model=InferenceWindowUploadPresignResponse,
     summary="Time-limited write URLs for one inference window's own outputs",
@@ -1240,6 +1351,22 @@ async def presign_inference_window_object(
     store: ObjectStore = Depends(get_object_store),
 ):
     return await _run(artifact_service.presign_inference_window_object, store, body)
+
+
+@router.post(
+    "/inference-window/last-prediction",
+    response_model=InferenceWindowLastPredictionResponse,
+    summary="Newest prediction of one inference window",
+    description=(
+        "Run Predict for lstm/gru, which apps/serving cannot score: the "
+        "button reports the newest row of the window it dispatched."
+    ),
+)
+async def last_inference_prediction(
+    body: InferenceWindowLastPredictionRequest,
+    store: ObjectStore = Depends(get_object_store),
+):
+    return await _run(artifact_service.last_inference_prediction, store, body)
 
 
 @router.post(

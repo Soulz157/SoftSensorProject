@@ -43,14 +43,29 @@ from typing import Any
 import pandas as pd
 
 from intergrations.object_store import (
+    INFERENCE_CONTEXT_FILENAME,
     INFERENCE_INPUT_FILENAME,
+    STATUS_BAD,
     STATUS_GOOD,
+    STATUS_QUESTIONABLE,
     TIMESTAMP_COLUMN,
     inference_window_key,
     status_column,
 )
 from intergrations.object_store import missing_pct as _missing_pct
-from schemas.preprocess import FeatureConfigRequest, InferenceWindowMaterializeRequest
+from intergrations.object_store import (
+    is_committed_artifact_key,
+    is_draft_run_key,
+    is_model_run_key,
+)
+from schemas.preprocess import (
+    EvalFrameCell,
+    EvalFrameRow,
+    FeatureConfigRequest,
+    InferenceEvalFrameRequest,
+    InferenceWindowMaterializeRequest,
+    ReferenceCompareRequest,
+)
 from services.boxplot_service import good_values
 from services.data_service import parse_interval
 from services.data_source_service import PIDataSourceService, SQLDataSourceService
@@ -64,6 +79,8 @@ from services.frame_service import (
     diagnose_empty_pi_fetch,
     from_pi_response,
     from_sql_response,
+    rename_mapped_tags,
+    utc_iso,
     utc_to_wall_clock,
 )
 from softsensor_scaling import (
@@ -187,6 +204,15 @@ def _scaled_feature_stats(
     uncovered tag must not fail the whole window), so a bug in this
     partition itself raises loudly rather than silently re-fitting.
     """
+    # MODEL-IMPORT-004. An imported model's artifact is raw and nothing scaled
+    # it, so its live window is summarised in raw units — the same units its
+    # `column_stats.json` baseline was built in. (Without this the function
+    # found no scalingParams, covered nothing, and returned None: live drift
+    # was silently blind for every imported model.)
+    if spec.get("rawInput"):
+        raw_covered = [c for c in feature_columns if c in frame.columns]
+        return {c: _column_aggregate(frame[c]) for c in raw_covered} or None
+
     scalers = {entry["tag"]: entry["method"] for entry in (spec.get("scaling") or [])}
     fitted_params = spec.get("scalingParams") or {}
 
@@ -314,21 +340,9 @@ def _tag_observations(
     return out
 
 
-def materialize_window(
-    store, request: InferenceWindowMaterializeRequest
-) -> dict[str, Any]:
-    """MODEL-SERVE-006-T04/T05/T06. Returns
-    `{object_key, row_count, scored_rows, missing_pct, checksum}` —
-    `InferenceWindowMaterializeResponse`'s own field set.
-
-    `row_count` counts rows inside [window_start, window_end) BEFORE
-    dropping any Bad-feature row; `scored_rows` counts what is actually
-    written. The gap between them, divided by `row_count`, is
-    `missing_pct` — the same relationship MODEL-FLOW-010-T06's holdout
-    `missingPct` already has to its own row counts.
-    """
-    spec = store.get_json(request.feature_spec_key)
-    step_configs = [
+def _recipe_steps(spec: Mapping[str, Any]) -> list:
+    """A pinned feature spec's recipe as the steps `apply_features` runs."""
+    return [
         FeatureConfigRequest(
             id=entry.get("name") or f"f{i}",
             name=entry.get("name"),
@@ -336,6 +350,23 @@ def materialize_window(
         ).to_step()
         for i, entry in enumerate(spec.get("features", []))
     ]
+
+
+def _build_window_frame(store, request) -> tuple[pd.DataFrame, dict, pd.Timestamp, pd.Timestamp]:
+    """Fetch -> apply the pinned recipe's features -> trim to the window.
+
+    Shared by `materialize_window` (scheduled scoring, which then DROPS Bad
+    rows and writes an artifact) and `evaluation_frame` (the Evaluation page,
+    which keeps Bad rows visible and persists nothing). `request` is anything
+    with `feature_spec_key`, `window_start`, `window_end`, `interval`, `pi`
+    and `sql` -- both request models qualify.
+
+    Returns `(frame, spec, window_start_wall, window_end_wall)`; the frame is
+    naive Bangkok wall-clock, still carrying every fetched tag, its
+    `__status` sidecar and the computed feature columns.
+    """
+    spec = store.get_json(request.feature_spec_key)
+    step_configs = _recipe_steps(spec)
 
     # T04: the recipe's own compound lookback, in ROWS (packages/py-scaling
     # softsensor_scaling.features.max_replay_lookback) — converted to a
@@ -354,7 +385,14 @@ def materialize_window(
     # its own.
     window_start_wall = utc_to_wall_clock(request.window_start)
     window_end_wall = utc_to_wall_clock(request.window_end)
-    fetch_start_wall = window_start_wall - required_rows * interval_td
+    # MODEL-SERVE-043. A sequence model's lead-in: `context_rows` more rows
+    # BEFORE window_start, kept through the trim below (and split off by
+    # `materialize_window`). The feature lookback pads in front of THAT, so
+    # the first lead-in row's lag/rolling values are as correct as row one's.
+    # 0 (every non-sequence caller, and `evaluation_frame`) changes nothing.
+    context_rows = getattr(request, "context_rows", 0) or 0
+    lead_start_wall = window_start_wall - context_rows * interval_td
+    fetch_start_wall = lead_start_wall - required_rows * interval_td
 
     pi_payload: Mapping[str, Any] | None = None
     if request.pi is not None:
@@ -391,6 +429,10 @@ def materialize_window(
             tags=sql_spec.tags,
         )
 
+    # MODEL-SERVE-037-T03. Before the recipe runs: it, the scalers and the
+    # model all address columns by their TRAINING names.
+    frame = rename_mapped_tags(frame, request.column_tag_map)
+
     if len(frame) == 0:
         # Two different failures used to share one sentence, and the sentence
         # described only one of them. A fetch that never reached the
@@ -421,16 +463,45 @@ def materialize_window(
     # Trim AFTER feature computation — the padding rows were scaffolding
     # for lag/rolling, never rows to score (replay_holdout's own phrasing).
     frame = frame[
-        (frame[TIMESTAMP_COLUMN] >= window_start_wall)
+        (frame[TIMESTAMP_COLUMN] >= lead_start_wall)
         & (frame[TIMESTAMP_COLUMN] < window_end_wall)
     ].reset_index(drop=True)
 
-    if len(frame) == 0:
+    if not (frame[TIMESTAMP_COLUMN] >= window_start_wall).any():
         raise ValueError(
             "The fetch returned rows, but none fell inside this window's "
             f"own boundaries [{window_start_wall}, {window_end_wall}) — "
             "the fetch config's tag/time range likely does not cover it."
         )
+
+    return frame, spec, window_start_wall, window_end_wall
+
+
+def materialize_window(
+    store, request: InferenceWindowMaterializeRequest
+) -> dict[str, Any]:
+    """MODEL-SERVE-006-T04/T05/T06. Returns
+    `{object_key, row_count, scored_rows, missing_pct, checksum}` —
+    `InferenceWindowMaterializeResponse`'s own field set.
+
+    `row_count` counts rows inside [window_start, window_end) BEFORE
+    dropping any Bad-feature row; `scored_rows` counts what is actually
+    written. The gap between them, divided by `row_count`, is
+    `missing_pct` — the same relationship MODEL-FLOW-010-T06's holdout
+    `missingPct` already has to its own row counts.
+    """
+    frame, spec, window_start_wall, window_end_wall = _build_window_frame(
+        store, request
+    )
+    # MODEL-SERVE-043. Split the lead-in off FIRST: every figure below
+    # (tag observations, target and feature aggregates, row counts,
+    # missing_pct) describes THIS window, never the history before it.
+    context = frame[frame[TIMESTAMP_COLUMN] < window_start_wall].reset_index(
+        drop=True
+    )
+    frame = frame[frame[TIMESTAMP_COLUMN] >= window_start_wall].reset_index(
+        drop=True
+    )
 
     # Narrow to exactly the model's own feature columns (+ their status
     # sidecars, kept — assert_frame_shape requires every tag to carry one,
@@ -496,7 +567,39 @@ def materialize_window(
     )
     stats = store.put_frame(frame, target_key, overwrite=request.overwrite)
 
+    # MODEL-SERVE-043. The same narrowing and the same never-imputed Bad-row
+    # drop as the window's own rows: a dropped lead-in row leaves a gap the
+    # container sees in the timestamps, and it then refuses to score a row
+    # whose history crosses it — exactly what it does for a gap inside the
+    # window. No Good lead-in row left means no file, not an empty one.
+    context_result: dict[str, Any] = {
+        "context_object_key": None,
+        "context_checksum": None,
+        "context_rows": 0,
+    }
+    if request.context_rows > 0 and len(context) > 0:
+        context = select_columns(context, request.feature_columns)
+        context, _ = drop_bad_feature_rows(context, request.feature_columns)
+        if len(context) > 0:
+            context_stats = store.put_frame(
+                context,
+                inference_window_key(
+                    request.model_id,
+                    request.model_version_id,
+                    request.dt,
+                    request.hour,
+                    INFERENCE_CONTEXT_FILENAME,
+                ),
+                overwrite=request.overwrite,
+            )
+            context_result = {
+                "context_object_key": context_stats.object_key,
+                "context_checksum": context_stats.checksum,
+                "context_rows": len(context),
+            }
+
     return {
+        **context_result,
         "object_key": stats.object_key,
         "row_count": row_count,
         "scored_rows": scored_rows,
@@ -507,4 +610,159 @@ def materialize_window(
         "target_stats": target_stats,
         "target_histogram": target_histogram,
         "tag_observations": tag_observations,
+    }
+
+
+_STATUS_WORD = {
+    STATUS_GOOD: "Good",
+    STATUS_BAD: "Bad",
+    STATUS_QUESTIONABLE: "Questionable",
+}
+
+
+def evaluation_frame(store, request: InferenceEvalFrameRequest) -> dict[str, Any]:
+    """MODEL-SERVE-032. The Evaluation page's range read.
+
+    Same fetch + recipe + trim as `materialize_window` (they share
+    `_build_window_frame`), but:
+
+    * rows come back INLINE and nothing is written -- no `inference/` key, so
+      nothing here can collide with a scheduled window's artifact;
+    * Bad rows are KEPT and marked, not dropped: the page must show a gap as a
+      gap and the caller scores only `usable` rows. Dropping them here would
+      make the chart silently shorter than the range the user asked for;
+    * a Bad cell carries `value: None`, never its stored 0.0 placeholder.
+
+    The row cap is checked from the range and the cadence BEFORE any fetch, so
+    an oversized request fails in milliseconds, not after minutes of PI reads.
+    """
+    interval_td = parse_interval(request.interval)
+    start = pd.Timestamp(request.window_start)
+    end = pd.Timestamp(request.window_end)
+    if start.tzinfo is None or end.tzinfo is None:
+        raise ValueError("window_start / window_end must be UTC instants (with 'Z').")
+    if end <= start:
+        raise ValueError("window_end must be after window_start.")
+    expected_rows = int((end - start) / interval_td)
+    if expected_rows > request.max_rows:
+        raise ValueError(
+            f"This range is about {expected_rows} rows at a {request.interval} "
+            f"interval; the limit is {request.max_rows}. Narrow the range."
+        )
+
+    frame, _spec, _ws, _we = _build_window_frame(store, request)
+
+    missing = [c for c in request.feature_columns if c not in frame.columns]
+    if missing:
+        raise ValueError(
+            "The recipe did not produce the model's feature column(s) "
+            f"{sorted(missing)} -- the feature spec and the model version "
+            "disagree."
+        )
+
+    columns = list(dict.fromkeys([*request.feature_columns, *request.display_tags]))
+    present = [c for c in columns if c in frame.columns]
+    feature_set = set(request.feature_columns)
+
+    rows: list[EvalFrameRow] = []
+    unusable = 0
+    for rec in frame.to_dict("records"):
+        cells: dict[str, EvalFrameCell] = {}
+        for col in columns:
+            if col not in present:
+                cells[col] = EvalFrameCell(value=None, status="Bad")
+                continue
+            code = int(rec.get(status_column(col), STATUS_BAD))
+            word = _STATUS_WORD.get(code, "Bad")
+            raw = rec[col]
+            ok = word != "Bad" and pd.notna(raw)
+            cells[col] = EvalFrameCell(
+                value=float(raw) if ok else None,
+                status=word if pd.notna(raw) else "Bad",
+            )
+        usable = all(cells[c].status == "Good" for c in feature_set)
+        unusable += 0 if usable else 1
+        rows.append(
+            EvalFrameRow(
+                timestamp=utc_iso(rec[TIMESTAMP_COLUMN]),
+                usable=usable,
+                cells=cells,
+            )
+        )
+
+    return {
+        "rows": rows,
+        "feature_columns": list(request.feature_columns),
+        "display_tags": list(request.display_tags),
+        "unusable_rows": unusable,
+    }
+
+
+def reference_compare_frame(store, request: ReferenceCompareRequest) -> dict[str, Any]:
+    """MODEL-IMPORT-010. The rows on which an uploaded new version and the
+    version it would replace can BOTH be scored, from the upload's own
+    reference rows.
+
+    The current version's recipe is replayed over the raw reference frame
+    exactly as for an inference window (same `apply_features`), then joined on
+    time with the upload's scored rows. A row is kept only when every one of
+    the current version's inputs is Good there, so both models are judged on
+    the identical rows and lab values. Nothing is written.
+
+    A reference that lacks a raw tag the current version needs is refused by
+    name: the comparison would otherwise be on a different row set than the
+    one it claims.
+    """
+    if not is_committed_artifact_key(request.source_key):
+        raise ValueError(f"'{request.source_key}' is not a committed artifact data key.")
+    key = request.predictions_key
+    if not (is_draft_run_key(key) or is_model_run_key(key)):
+        raise ValueError(f"'{key}' is not a well-formed training-run output key.")
+
+    spec = store.get_json(request.feature_spec_key)
+    steps = _recipe_steps(spec)
+    frame = store.get_frame(request.source_key)
+    try:
+        frame = apply_features(frame, steps)
+    except (KeyError, ValueError) as err:
+        raise ValueError(
+            "The current version's features could not be built from the "
+            f"reference rows ({err}). Add the tags it reads to the reference file."
+        ) from err
+    missing = [c for c in request.feature_columns if c not in frame.columns]
+    if missing:
+        raise ValueError(
+            "The reference rows do not carry what the current version reads: "
+            f"{', '.join(sorted(missing)[:8])}. Add those tags to the reference "
+            "file to compare on the same rows."
+        )
+
+    predictions = store.get_frame(key)
+    if set(predictions.columns) != {TIMESTAMP_COLUMN, "y_true", "y_pred"}:
+        raise ValueError(f"'{key}' is not a predictions frame.")
+
+    joined = predictions.merge(frame, on=TIMESTAMP_COLUMN, how="inner")
+    usable = pd.Series(True, index=joined.index)
+    for column in request.feature_columns:
+        status = status_column(column)
+        if status in joined.columns:
+            usable &= joined[status] == STATUS_GOOD
+        usable &= joined[column].notna()
+    kept = joined.loc[usable].sort_values(TIMESTAMP_COLUMN)
+    if len(kept) > request.max_rows:
+        kept = kept.iloc[: request.max_rows]
+
+    rows = [
+        {
+            "timestamp": utc_iso(rec[TIMESTAMP_COLUMN]),
+            "y_true": float(rec["y_true"]),
+            "y_pred_upload": float(rec["y_pred"]),
+            "features": {c: float(rec[c]) for c in request.feature_columns},
+        }
+        for rec in kept.to_dict("records")
+    ]
+    return {
+        "rows": rows,
+        "upload_rows": int(len(predictions)),
+        "skipped_rows": int(len(predictions) - len(rows)),
     }

@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
+import { toast } from 'sonner'
 import {
   Server,
   Database,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { dataSourceService } from '@/services/data-sources'
+import { MAX_CSV_SOURCE_BYTES } from '@/lib/csv-source'
 import {
   Dialog,
   DialogContent,
@@ -64,7 +66,7 @@ export const KIND_META: Record<
   csv: {
     icon: FileUp,
     label: 'CSV Upload',
-    placeholder: '.csv up to 50 MB · comma-delimited',
+    placeholder: '.csv up to 10 GB · comma-delimited',
   },
   api: {
     icon: Globe,
@@ -72,6 +74,8 @@ export const KIND_META: Record<
     placeholder: 'REST · GraphQL · Webhook',
   },
 }
+
+const ALL_KINDS = Object.keys(KIND_META) as DataSourceKind[]
 
 interface NewSourceForm {
   name: string
@@ -127,9 +131,12 @@ export function AddConnectionDialog({
   initialData,
 }: Props) {
   const isEdit = Boolean(sourceId)
+  const [saving, setSaving] = useState(false)
+  // A CSV source is its file: chosen here, stored by the server on save.
   const csvInputRef = useRef<HTMLInputElement>(null)
   const [csvFile, setCsvFile] = useState<File | null>(null)
-  const [saving, setSaving] = useState(false)
+  const [csvTimeColumn, setCsvTimeColumn] = useState('')
+  const [saveError, setSaveError] = useState('')
   const [form, setForm] = useState<NewSourceForm>(() => {
     if (isEdit && initialData) {
       return {
@@ -173,9 +180,21 @@ export function AddConnectionDialog({
         : EMPTY_FORM,
     )
     setCsvFile(null)
+    setCsvTimeColumn('')
+    setSaveError('')
     setTestState('idle')
     setTestMessage('')
     setConfirmOpen(false)
+  }
+
+  const chooseCsv = (file: File | null) => {
+    setSaveError('')
+    if (file && file.size > MAX_CSV_SOURCE_BYTES) {
+      setCsvFile(null)
+      setSaveError('This file is over 10 GB. Split it or trim the date range.')
+      return
+    }
+    setCsvFile(file)
   }
 
   const setConfig = (patch: Partial<DataSourceConfig>) => {
@@ -209,6 +228,8 @@ export function AddConnectionDialog({
     }
   }
 
+  // A new CSV source needs its file; an existing one may be renamed without
+  // choosing a new one.
   const formValid = isEdit
     ? form.name.trim() !== ''
     : form.name.trim() !== '' &&
@@ -218,9 +239,59 @@ export function AddConnectionDialog({
           form.username.trim() !== '' &&
           form.password.trim() !== '')
 
+  /** Save a CSV source: the file goes to the server, which stores and reads it. */
+  const saveCsv = async () => {
+    const name = form.name.trim()
+    const timestampColumn = csvTimeColumn.trim() || undefined
+    try {
+      let saved: SavedDataSource
+      if (isEdit && sourceId) {
+        // Name / sharing first (the only fields a CSV source lets you change),
+        // then the file, so a refused file leaves the rename in place.
+        const renamed = await dataSourceService.update(sourceId, {
+          name,
+          workspaceId: form.workspaceId,
+        })
+        saved = renamed.data
+        if (csvFile) {
+          saved = (
+            await dataSourceService.replaceCsv(sourceId, {
+              file: csvFile,
+              timestampColumn,
+            })
+          ).data
+        }
+      } else if (csvFile) {
+        saved = (
+          await dataSourceService.createCsv({
+            name,
+            workspaceId: form.workspaceId,
+            timestampColumn,
+            file: csvFile,
+          })
+        ).data
+      } else {
+        return
+      }
+      onSave(saved)
+      const warnings = saved.config?.warnings ?? []
+      if (warnings.length > 0) toast.warning(warnings.join(' '))
+      onOpenChange(false)
+    } catch (err) {
+      // The server's reason, verbatim: "no data rows", "duplicate column
+      // names", "not UTF-8" — the person can act on these.
+      setSaveError(err instanceof Error ? err.message : 'Upload failed.')
+    }
+  }
+
   const save = async () => {
     setSaving(true)
+    setSaveError('')
     try {
+      if (form.type === 'csv') {
+        await saveCsv()
+        return
+      }
       if (isEdit && sourceId) {
         const res = await dataSourceService.update(sourceId, {
           name: form.name.trim(),
@@ -305,20 +376,27 @@ export function AddConnectionDialog({
             <div className="grid gap-1.5">
               <Label>Source type</Label>
               <div className="flex flex-wrap gap-2">
-                {(Object.keys(KIND_META) as DataSourceKind[]).map(kind => {
+                {ALL_KINDS.map(kind => {
                   const { icon: Icon, label } = KIND_META[kind]
                   const active = form.type === kind
+                  // The server will not turn a source into a CSV one or back
+                  // (a CSV source IS its file), so editing locks that choice.
+                  const locked =
+                    isEdit && (kind === 'csv') !== (form.type === 'csv')
                   return (
                     <button
                       key={kind}
                       type="button"
+                      disabled={locked}
                       onClick={() => {
                         setForm(f => ({ ...f, type: kind }))
                         setTestState('idle')
+                        setSaveError('')
                       }}
                       className={cn(
                         'flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors',
                         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        'disabled:cursor-not-allowed disabled:opacity-50',
                         active
                           ? 'border-primary bg-primary/10 text-primary'
                           : 'border-border bg-card text-muted-foreground hover:bg-muted',
@@ -332,31 +410,63 @@ export function AddConnectionDialog({
               </div>
             </div>
             {form.type === 'csv' ? (
-              <>
+              <div className="grid gap-3">
                 <input
                   ref={csvInputRef}
                   type="file"
                   accept=".csv,text/csv"
                   className="hidden"
-                  onChange={e => setCsvFile(e.target.files?.[0] ?? null)}
+                  onChange={e => chooseCsv(e.target.files?.[0] ?? null)}
                 />
+                {isEdit && (
+                  <CsvFileSummary config={initialData?.config ?? null} />
+                )}
                 <button
                   type="button"
-                  onClick={() => csvInputRef.current?.click()}
-                  className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border py-6 transition-colors hover:border-primary/50"
+                  onClick={() => {
+                    const input = csvInputRef.current
+                    if (!input) return
+                    // Cleared first, so choosing the SAME file again (after a
+                    // refusal, say) still fires onChange.
+                    input.value = ''
+                    input.click()
+                  }}
+                  className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border py-6 transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <FileUp className="h-5 w-5 text-muted-foreground" />
                   {csvFile ? (
-                    <p className="font-mono text-xs text-foreground">
+                    <span className="font-mono text-xs text-foreground">
                       {csvFile.name}
-                    </p>
+                    </span>
                   ) : (
-                    <p className="text-sm text-muted-foreground">
-                      Click to choose a .csv file
-                    </p>
+                    <span className="text-sm text-muted-foreground">
+                      {isEdit
+                        ? 'Click to choose a replacement .csv file'
+                        : 'Click to choose a .csv file'}
+                    </span>
                   )}
                 </button>
-              </>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="mp-fp-csv-time">
+                    Time column{' '}
+                    <span className="text-muted-foreground">
+                      (optional, detected if empty)
+                    </span>
+                  </Label>
+                  <Input
+                    id="mp-fp-csv-time"
+                    placeholder="e.g. timestamp"
+                    value={csvTimeColumn}
+                    onChange={e => setCsvTimeColumn(e.target.value)}
+                    autoComplete="off"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    UTF-8, header on the first line, up to 10 GB. A large file
+                    can take several minutes to upload: keep this tab open.
+                    Times without a zone are read as Bangkok local time.
+                  </p>
+                </div>
+              </div>
             ) : (
               <>
                 <div className="grid gap-1.5">
@@ -551,6 +661,15 @@ export function AddConnectionDialog({
               </>
             )}
           </div>
+          {saveError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span className="wrap-break-word">{saveError}</span>
+            </div>
+          )}
           {testState !== 'idle' && form.type !== 'csv' && (
             <div
               className={cn(
@@ -615,9 +734,9 @@ export function AddConnectionDialog({
           <AlertDialogHeader>
             <AlertDialogTitle>Replace connection details?</AlertDialogTitle>
             <AlertDialogDescription>
-              This overwrites the saved “{form.name || 'connection'}” with the
-              values above. Leaving the password blank keeps the current secret;
-              entering a new one replaces it.
+              {form.type === 'csv'
+                ? `This renames “${form.name || 'connection'}” and, if you chose a file, replaces the stored one. Datasets already built from the old file keep their data.`
+                : `This overwrites the saved “${form.name || 'connection'}” with the values above. Leaving the password blank keeps the current secret; entering a new one replaces it.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -635,5 +754,44 @@ export function AddConnectionDialog({
         </AlertDialogContent>
       </AlertDialog>
     </>
+  )
+}
+
+/** What the server holds for a CSV source today, shown above "replace". */
+function CsvFileSummary({ config }: { config: DataSourceConfig | null }) {
+  const columns = config?.columns ?? []
+  if (columns.length === 0) {
+    return (
+      <div
+        role="status"
+        className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3 text-xs"
+      >
+        <FileUp className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+        <div className="space-y-0.5">
+          <p className="font-medium text-foreground">
+            This CSV connection has no file yet
+          </p>
+          <p className="text-muted-foreground">
+            It was saved before files were kept. Choose one below to give it
+            tags and data.
+          </p>
+        </div>
+      </div>
+    )
+  }
+  const span =
+    config?.from && config?.to
+      ? ` · ${config.from.slice(0, 10)} to ${config.to.slice(0, 10)}`
+      : ''
+  return (
+    <div className="space-y-0.5 rounded-xl border border-border bg-muted/40 p-3 text-xs">
+      <p className="font-mono font-medium text-foreground">
+        {config?.fileName ?? 'data.csv'}
+      </p>
+      <p className="text-muted-foreground">
+        {columns.length} columns · {(config?.rowCount ?? 0).toLocaleString()}{' '}
+        rows{span}
+      </p>
+    </div>
   )
 }

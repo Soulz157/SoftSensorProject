@@ -1,12 +1,6 @@
 'use client'
 
-import {
-  AlertCircle,
-  CheckCircle2,
-  Database,
-  Loader2,
-  Plus,
-} from 'lucide-react'
+import { Database, Loader2, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -20,20 +14,18 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { DataSourceImpactDialog } from '@/components/data-source/data-source-impact-dialog'
 import { SourceCard } from '@/app/(default)/data-studio/create/components/data-source-picker'
 import type {
   StudioSource,
   useDataStudio,
 } from '@/hooks/dataset/use-data-studio'
-import { StatCard } from './stat-card'
 
 type Studio = ReturnType<typeof useDataStudio>
 
 interface Props {
   loading: Studio['loading']
   filteredSources: Studio['filteredSources']
-  connectedCount: number
-  offlineCount: number
   hasFilter: boolean
   onEditSource: (source: StudioSource) => void
   onDeleteSource: (id: string) => void
@@ -43,33 +35,17 @@ interface Props {
 export function DataSourcesTab({
   loading,
   filteredSources,
-  connectedCount,
-  offlineCount,
   hasFilter,
   onEditSource,
   onDeleteSource,
   onAddConnection,
 }: Props) {
   const [deleteTarget, setDeleteTarget] = useState<StudioSource | null>(null)
+  // The source whose tags and dependent models are open.
+  const [detailId, setDetailId] = useState<string | null>(null)
 
   return (
     <div className="space-y-6">
-      {/* Stats row */}
-      <div className="mb-2 grid grid-cols-1 gap-4  sm:grid-cols-2">
-        <StatCard
-          label="Online Connections"
-          value={connectedCount}
-          accent="emerald"
-          icon={CheckCircle2}
-        />
-        <StatCard
-          label="Offline"
-          value={offlineCount}
-          accent="destructive"
-          icon={AlertCircle}
-        />
-      </div>
-
       {loading ? (
         <div className="flex items-center justify-center py-16">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -81,7 +57,9 @@ export function DataSourcesTab({
               key={source.id}
               source={source}
               selected={false}
-              onSelect={() => {}}
+              // Nothing to select on this page: the card opens its details.
+              onSelect={() => setDetailId(source.id)}
+              onViewDetails={() => setDetailId(source.id)}
               // Shared from a teammate: usable, but edit/delete are the
               // creator's (the API 404s them for anyone else).
               onEdit={
@@ -116,6 +94,13 @@ export function DataSourcesTab({
           )}
         </div>
       )}
+
+      <DataSourceImpactDialog
+        sourceId={detailId}
+        onOpenChange={open => {
+          if (!open) setDetailId(null)
+        }}
+      />
 
       <AlertDialog
         open={deleteTarget !== null}

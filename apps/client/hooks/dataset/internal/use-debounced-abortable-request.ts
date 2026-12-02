@@ -146,6 +146,5 @@ export function useDebouncedAbortableRequest<T>({
       if (timerRef.current) clearTimeout(timerRef.current)
       controllerRef.current?.abort()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, cacheKey, debounceMs, skipCache])
 }

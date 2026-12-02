@@ -48,6 +48,17 @@ export class NotificationRetentionService
     if (this.sweeping) return;
     this.sweeping = true;
     try {
+      // Independent: one failing (or switched off) must not skip the other.
+      await this.sweepNotifications();
+      await this.sweepDailySummaries();
+      await this.sweepWorkspaceLog();
+    } finally {
+      this.sweeping = false;
+    }
+  }
+
+  private async sweepNotifications(): Promise<void> {
+    try {
       if (env.NOTIFY_EVENT_RETENTION_DAYS <= 0) return;
       const cutoff = new Date(
         Date.now() - env.NOTIFY_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000,
@@ -58,10 +69,63 @@ export class NotificationRetentionService
       if (result.count > 0) {
         this.log.log(`retention sweep deleted ${result.count} event(s)`);
       }
+      // The bell's platform activity ages out on the same rule (its
+      // dismissals cascade with it).
+      const activity = await this.prisma.activityEvent.deleteMany({
+        where: { createdAt: { lt: cutoff } },
+      });
+      if (activity.count > 0) {
+        this.log.log(
+          `retention sweep deleted ${activity.count} activity event(s)`,
+        );
+      }
     } catch (err) {
       this.log.warn(`retention sweep failed: ${(err as Error).message}`);
-    } finally {
-      this.sweeping = false;
+    }
+  }
+
+  /** The Summary tab's daily snapshots: their own window (a calendar year
+   *  back, and some), so a Year view has its days. */
+  private async sweepDailySummaries(): Promise<void> {
+    try {
+      if (env.DAILY_SUMMARY_RETENTION_DAYS <= 0) return;
+      const cutoff = new Date(
+        Date.now() - env.DAILY_SUMMARY_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+      );
+      const summaries = await this.prisma.dailySummarySnapshot.deleteMany({
+        where: { createdAt: { lt: cutoff } },
+      });
+      if (summaries.count > 0) {
+        this.log.log(
+          `retention sweep deleted ${summaries.count} daily summary snapshot(s)`,
+        );
+      }
+    } catch (err) {
+      this.log.warn(
+        `daily summary retention sweep failed: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /** The workspace Activity log is audit evidence: its own, longer window. */
+  private async sweepWorkspaceLog(): Promise<void> {
+    try {
+      if (env.WORKSPACE_LOG_RETENTION_DAYS <= 0) return;
+      const cutoff = new Date(
+        Date.now() - env.WORKSPACE_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+      );
+      const logs = await this.prisma.workspaceLog.deleteMany({
+        where: { createdAt: { lt: cutoff } },
+      });
+      if (logs.count > 0) {
+        this.log.log(
+          `retention sweep deleted ${logs.count} workspace log row(s)`,
+        );
+      }
+    } catch (err) {
+      this.log.warn(
+        `workspace log retention sweep failed: ${(err as Error).message}`,
+      );
     }
   }
 }

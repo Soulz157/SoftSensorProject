@@ -5,6 +5,7 @@ import { Loader2, PlayCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import {
+  formatMetric,
   buildFitRows,
   METRIC_KEYS,
   METRIC_META,
@@ -12,11 +13,7 @@ import {
 } from '@/lib/model-metrics'
 import { pickTimeFormat, type BrushWindow } from '@/lib/monitoring'
 import { residualHistogram, qqPoints } from '@/lib/model-evaluation'
-import {
-  populationAxisLabel,
-  populationLabel,
-  populationTitle,
-} from '@/lib/metric-source'
+import { populationLabel, populationTitle } from '@/lib/metric-source'
 import { foldCutXs } from '@/lib/cv-oof'
 import type {
   PopulationAbsence,
@@ -25,7 +22,21 @@ import type {
 import type { CvFoldRecord } from '@/services/model-draft'
 import { ChartZoomControls } from '@/components/charts/chart-zoom-controls'
 import { ChartLegend } from '@/components/charts/chart-legend'
+import {
+  isR2Meaningful,
+  R2_NOT_MEANINGFUL,
+  R2_NOT_MEANINGFUL_REASON,
+} from '@/lib/metric-source'
 import { StatTile } from '../../stat-tile'
+
+/** Columns per tile count at `sm` and up, written out in full so Tailwind
+ *  sees each class. Index = number of selected metrics. */
+const TILE_COLUMNS: Record<number, string> = {
+  1: 'grid-cols-1',
+  2: 'sm:grid-cols-2',
+  3: 'sm:grid-cols-3',
+  4: 'sm:grid-cols-4',
+}
 import { ActualVsPredictedChart, AVP_LEGEND } from './actual-vs-predicted-chart'
 import { ParityScatterChart, PARITY_LEGEND } from './parity-scatter-chart'
 import { ResidualChart, RESIDUAL_LEGEND } from './residual-chart'
@@ -173,22 +184,28 @@ export function EvaluationPopulationPanel({
   }, [fit, isOof, residuals])
 
   const valueFor = (key: MetricKey): string => {
-    if (key === 'sd') return fit && fit.n >= 2 ? fit.sd.toFixed(3) : '—'
+    if (key === 'sd') return fit && fit.n >= 2 ? formatMetric(fit.sd) : '—'
     if (!metrics) return '—'
-    const mean = metrics[key]
-    const std = metrics.std?.[key]
-    return std !== undefined && isOof
-      ? `${mean.toFixed(3)} ± ${std.toFixed(3)}`
-      : mean.toFixed(3)
+    if (key === 'r2' && !isR2Meaningful(metrics.targetDistinct)) {
+      return R2_NOT_MEANINGFUL
+    }
+    // A CV run's tile is the fold mean alone; the ± std is no longer
+    // printed beside it (2026-10-19).
+    return formatMetric(metrics[key])
   }
   const accentFor = (key: MetricKey): string | undefined => {
     if (key === 'sd' || !metrics) return undefined
+    if (key === 'r2' && !isR2Meaningful(metrics.targetDistinct))
+      return undefined
     return METRIC_META[key].accent?.(metrics[key])
   }
   const subFor = (key: MetricKey): string => {
     if (isOof && key === 'sd') return 'pooled out-of-fold residual SD'
+    if (key === 'r2' && metrics && !isR2Meaningful(metrics.targetDistinct)) {
+      return R2_NOT_MEANINGFUL_REASON
+    }
     if (isOof && metrics?.std) {
-      return `mean ± std across ${metrics.nSplits ?? cvFolds?.n_splits ?? 'k'} folds`
+      return `mean across ${metrics.nSplits ?? cvFolds?.n_splits ?? 'k'} folds`
     }
     return METRIC_META[key].hint
   }
@@ -206,11 +223,12 @@ export function EvaluationPopulationPanel({
       {note}
 
       {tiles.length > 0 && (
+        // One row for every selected metric (up to the four in METRIC_KEYS):
+        // the old `sm:grid-cols-3` wrapped SD onto a row of its own. Two per
+        // row on a phone. Four across a narrower panel take the smaller
+        // value size, so a CV "0.123 ± 0.045" still fits its tile.
         <div
-          className={cn(
-            'grid gap-4',
-            tiles.length >= 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2',
-          )}
+          className={cn('grid grid-cols-2 gap-3', TILE_COLUMNS[tiles.length])}
         >
           {tiles.map(key => (
             <StatTile
@@ -219,6 +237,7 @@ export function EvaluationPopulationPanel({
               value={valueFor(key)}
               sub={subFor(key)}
               toneClassName={accentFor(key)}
+              valueSize={tiles.length >= 4 ? 'md' : 'lg'}
             />
           ))}
         </div>
@@ -267,11 +286,11 @@ export function EvaluationPopulationPanel({
               ? 'Each fold’s model predicting rows it never trained on — these describe the configuration, not the refit that gets saved. '
               : ''}
             {isOof ? 'Pooled out-of-fold RMSE' : 'RMSE'}{' '}
-            {(captionRmse ?? fit.rmse).toFixed(3)} vs SD {fit.sd.toFixed(3)} —
-            this population&apos;s bias is{' '}
-            {(
-              residuals.reduce((sum, r) => sum + r, 0) / residuals.length
-            ).toFixed(3)}
+            {formatMetric(captionRmse ?? fit.rmse)} vs SD {formatMetric(fit.sd)}{' '}
+            — this population&apos;s bias is{' '}
+            {formatMetric(
+              residuals.reduce((sum, r) => sum + r, 0) / residuals.length,
+            )}
             , the same figure the ±1 SD band below is centred against.
           </p>
 
@@ -307,6 +326,7 @@ export function EvaluationPopulationPanel({
                 rows={visibleRows}
                 tickFormatter={tickFormatter}
                 foldCuts={foldCuts}
+                axis="sequence"
               />
             </section>
 
@@ -328,11 +348,7 @@ export function EvaluationPopulationPanel({
                 <div className="mx-auto w-full max-w-md space-y-2">
                   <ChartLegend items={PARITY_LEGEND} />
                   <div className="aspect-square w-full">
-                    <ParityScatterChart
-                      rows={rows}
-                      domain={parityDomain}
-                      population={populationAxisLabel(population)}
-                    />
+                    <ParityScatterChart rows={rows} domain={parityDomain} />
                   </div>
                 </div>
               </section>
@@ -370,6 +386,7 @@ export function EvaluationPopulationPanel({
                 rows={visibleRows}
                 sd={fit.sd}
                 tickFormatter={tickFormatter}
+                axis="sequence"
               />
             </section>
 

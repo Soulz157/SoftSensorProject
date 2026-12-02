@@ -2,8 +2,15 @@ import type { CanvasNode } from '@/services/canvas'
 import type { Workspace, WorkspacePlant } from '@/types'
 import type { ModelWithWorkspace } from '@/hooks/use-all-models'
 import { failedDeploys, monitoringAlerts } from '@/lib/model-status'
-import { NODE_BADGE, NODE_DOT } from '@/constants/status'
+import { EQUIPMENT_BADGE, EQUIPMENT_DOT } from '@/constants/status'
 import { formatHealthReason } from '@/lib/health-status-style'
+import {
+  DATA_HEALTH_META,
+  DATA_ISSUE_META,
+  dataSourceDetail,
+  isDataSourceProblem,
+  type DataSourceHealthRow,
+} from '@/lib/data-source-health'
 
 /**
  * MODEL-SERVE-024-D01. FOUR statuses, one vocabulary for the badge, KPI cards
@@ -16,11 +23,15 @@ import { formatHealthReason } from '@/lib/health-status-style'
  *   - `warning` — equipment warning, and model monitoring WARN (input drift,
  *                 residual 1–2SD) or FROZEN (tag not moving).
  *   - `offline` — equipment offline.
+ *   - `data`    — a data source cannot be reached or read. Its own axis (purple),
+ *                 NOT abnormal: no equipment or model is faulted, but the other
+ *                 statuses can't be trusted until the data flows, so it sorts
+ *                 first.
  * The node wire value `'alarm'` is NOT renamed (it is stored canvas data);
  * `buildAlerts` maps it to `alert` at read time.
  */
-export type AlertStatus = 'alert' | 'failed' | 'warning' | 'offline'
-export type AlertNodeType =
+export type AlertStatus = 'data' | 'alert' | 'failed' | 'warning' | 'offline'
+export type AlertEquipmentType =
   | 'sensor'
   | 'machine'
   | 'reactor'
@@ -30,9 +41,11 @@ export type AlertNodeType =
 
 export interface AlertRow {
   id: string
-  kind: 'node' | 'model'
+  kind: 'node' | 'model' | 'data-source'
   equipmentName: string | null
   modelName: string | null
+  /** Data-source rows only: the source's name (the row's title). */
+  sourceName?: string | null
   workspaceId: string
   workspaceName: string
   plantName: string | null
@@ -74,6 +87,8 @@ export interface AlertRow {
    */
   monitoringReason: string | null
   affectedNode?: { name: string; planName: string | null }
+  /** A data-source row: the source, so its tags and models can be opened. */
+  sourceId?: string
   href: string
   timestamp: string
 }
@@ -100,40 +115,51 @@ export const ALERT_STATUS_META: Record<
     abnormal: boolean
   }
 > = {
+  // Purple = a data problem (DESIGN.md). Not pulsing and not "abnormal": the
+  // pulse and the Abnormal count are the red statuses' alone.
+  data: {
+    label: 'Data issue',
+    plural: 'Data issues',
+    badge: DATA_ISSUE_META.text,
+    dot: DATA_ISSUE_META.dot,
+    pulse: false,
+    priority: 0,
+    abnormal: false,
+  },
   failed: {
     label: 'Deploy Failed',
     plural: 'Deploy Failed',
     badge: 'text-destructive',
     dot: 'bg-destructive',
     pulse: true,
-    priority: 0,
+    priority: 1,
     abnormal: true,
   },
   alert: {
     label: 'Alert',
     plural: 'Alerts',
-    badge: NODE_BADGE.alarm ?? 'text-destructive',
-    dot: NODE_DOT.alarm ?? 'bg-destructive',
+    badge: EQUIPMENT_BADGE.alarm ?? 'text-destructive',
+    dot: EQUIPMENT_DOT.alarm ?? 'bg-destructive',
     pulse: true,
-    priority: 1,
+    priority: 2,
     abnormal: true,
   },
   offline: {
     label: 'Offline',
     plural: 'Offline',
-    badge: NODE_BADGE.offline ?? '',
-    dot: NODE_DOT.offline ?? '',
+    badge: EQUIPMENT_BADGE.offline ?? '',
+    dot: EQUIPMENT_DOT.offline ?? '',
     pulse: false,
-    priority: 2,
+    priority: 3,
     abnormal: false,
   },
   warning: {
     label: 'Warning',
     plural: 'Warnings',
-    badge: NODE_BADGE.warning ?? '',
-    dot: NODE_DOT.warning ?? '',
+    badge: EQUIPMENT_BADGE.warning ?? '',
+    dot: EQUIPMENT_DOT.warning ?? '',
     pulse: false,
-    priority: 3,
+    priority: 4,
     abnormal: false,
   },
 }
@@ -161,7 +187,7 @@ export const ALERT_STATUS_ORDER: AlertStatus[] = (
 
 /** Node wire status → alert status. Only the three non-normal node states
  * become rows; `'alarm'` (stored canvas value) reads as `alert`. */
-const NODE_TO_ALERT: Record<string, AlertStatus> = {
+const EQUIPMENT_TO_ALERT: Record<string, AlertStatus> = {
   alarm: 'alert',
   warning: 'warning',
   offline: 'offline',
@@ -181,11 +207,11 @@ function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
-function deriveNodeTypeLabel(
-  nodeType: CanvasNode['data']['type'],
+function deriveEquipmentTypeLabel(
+  equipmentType: CanvasNode['data']['type'],
   status: AlertStatus,
 ): string {
-  return `${capitalize(nodeType)} ${ALERT_STATUS_LABEL[status]}`
+  return `${capitalize(equipmentType)} ${ALERT_STATUS_LABEL[status]}`
 }
 
 /** "Workspace > Plant" (or just workspace when the plant is unknown). */
@@ -215,9 +241,12 @@ export function locationBreadcrumb(row: AlertRow): string[] {
 
 interface BuildAlertsArgs {
   workspaces: Workspace[]
-  nodesByWorkspaceId: Record<string, CanvasNode[]>
+  equipmentListByWorkspaceId: Record<string, CanvasNode[]>
   plantsByWorkspaceId: Record<string, WorkspacePlant[]>
   models: ModelWithWorkspace[]
+  /** Health of the sources shared with the user's workspaces; only the ones
+   *  that cannot be reached or read become rows. */
+  dataSources?: readonly DataSourceHealthRow[]
 }
 
 /**
@@ -226,9 +255,10 @@ interface BuildAlertsArgs {
  */
 export function buildAlerts({
   workspaces,
-  nodesByWorkspaceId,
+  equipmentListByWorkspaceId,
   plantsByWorkspaceId,
   models,
+  dataSources = [],
 }: BuildAlertsArgs): AlertRow[] {
   const workspaceNameById = new Map(workspaces.map(w => [w.id, w.name]))
 
@@ -242,30 +272,31 @@ export function buildAlerts({
 
   // 1) Equipment node alerts.
   for (const workspace of workspaces) {
-    const nodes = nodesByWorkspaceId[workspace.id] ?? []
-    for (const node of nodes) {
-      const status = NODE_TO_ALERT[node.data.status]
+    const equipmentList = equipmentListByWorkspaceId[workspace.id] ?? []
+    for (const equipment of equipmentList) {
+      const status = EQUIPMENT_TO_ALERT[equipment.data.status]
       if (!status) continue
       rows.push({
-        id: node.id,
+        id: equipment.id,
         kind: 'node',
-        equipmentName: node.data.name,
+        equipmentName: equipment.data.name,
         modelName: null,
         workspaceId: workspace.id,
         workspaceName: workspace.name,
         plantName:
-          plantNameByWorkspacePlan.get(workspace.id)?.get(node.planId) ?? null,
-        typeLabel: deriveNodeTypeLabel(node.data.type, status),
-        typeName: capitalize(node.data.type),
+          plantNameByWorkspacePlan.get(workspace.id)?.get(equipment.planId) ??
+          null,
+        typeLabel: deriveEquipmentTypeLabel(equipment.data.type, status),
+        typeName: capitalize(equipment.data.type),
         status,
-        detail: `${capitalize(node.data.type)}: ${ALERT_STATUS_LABEL[status]}`,
+        detail: `${capitalize(equipment.data.type)}: ${ALERT_STATUS_LABEL[status]}`,
         detailError: null,
         // Equipment rows have no deploy to fail — this field is the model
         // plane's, and a node alert is a different kind of event entirely.
         failureReason: null,
         monitoringReason: null,
-        href: `/plants/${workspace.id}?nodeId=${node.id}`,
-        timestamp: node.updatedAt,
+        href: `/plants/${workspace.id}?nodeId=${equipment.id}`,
+        timestamp: equipment.updatedAt,
       })
     }
   }
@@ -275,9 +306,9 @@ export function buildAlerts({
     // MODEL-SERVE-001-T23. The real source, off the list payload — see
     // AlertRow.failureReason for why `model.data.logs` was never it.
     const lastFailure = model.data?.lastFailure ?? null
-    const nodeData = model.nodes?.data as { name?: string } | undefined
+    const equipmentData = model.nodes?.data as { name?: string } | undefined
     const equipmentName = model.nodes
-      ? (nodeData?.name ?? 'Unknown Node')
+      ? (equipmentData?.name ?? 'Unknown Node')
       : null
     const plantName =
       model.nodes?.plan?.name ??
@@ -335,9 +366,9 @@ export function buildAlerts({
     // MODEL-SERVE-024-D01: ALERT reads Alert; WARN and FROZEN read Warning.
     const status = monitoringToAlertStatus(monitoring?.status)
     if (!status) continue
-    const nodeData = model.nodes?.data as { name?: string } | undefined
+    const equipmentData = model.nodes?.data as { name?: string } | undefined
     const equipmentName = model.nodes
-      ? (nodeData?.name ?? 'Unknown Node')
+      ? (equipmentData?.name ?? 'Unknown Node')
       : null
     const plantName =
       model.nodes?.plan?.name ??
@@ -382,6 +413,40 @@ export function buildAlerts({
       // batched derivation exists to avoid), and borrowing the deploy axis's
       // time would date this row by an unrelated event.
       timestamp: model.updatedAt,
+    })
+  }
+
+  // A source belonging to a workspace the user cannot list is skipped, so a
+  // row never reads "—" for its location.
+  for (const src of dataSources) {
+    if (!isDataSourceProblem(src.health)) continue
+    const workspaceName = workspaceNameById.get(src.workspaceId)
+    if (!workspaceName) continue
+    const label = DATA_HEALTH_META[src.health].label
+    const extra = dataSourceDetail(src)
+    rows.push({
+      // A source can belong to several workspaces (its own, and those of the
+      // running models that read from it): one row in each, so the id
+      // carries the workspace too.
+      id: `${src.id}:${src.workspaceId}`,
+      kind: 'data-source',
+      equipmentName: null,
+      modelName: null,
+      sourceName: src.name,
+      sourceId: src.id,
+      workspaceId: src.workspaceId,
+      workspaceName,
+      plantName: null,
+      typeLabel: label,
+      typeName: 'Data source',
+      status: 'data',
+      detail: `Data source: ${label}${extra ? ` — ${extra}` : ''}`,
+      detailError: null,
+      failureReason: null,
+      monitoringReason: null,
+      href: '/data-sources',
+      // When it was last checked; blank until the first probe lands.
+      timestamp: src.checkedAt ?? '',
     })
   }
 
@@ -441,7 +506,7 @@ export function filterAlerts(rows: AlertRow[], f: AlertFilters): AlertRow[] {
     if (f.dateTo && row.timestamp > f.dateTo) return false
     if (q) {
       const haystack =
-        `${row.equipmentName ?? ''} ${row.modelName ?? ''}`.toLowerCase()
+        `${row.equipmentName ?? ''} ${row.modelName ?? ''} ${row.sourceName ?? ''}`.toLowerCase()
       if (!haystack.includes(q)) return false
     }
     return true
@@ -463,7 +528,13 @@ export function typeOptions(rows: AlertRow[]): string[] {
 export type AlertCounts = Record<AlertStatus, number>
 
 export function countByStatus(rows: AlertRow[]): AlertCounts {
-  const counts: AlertCounts = { alert: 0, failed: 0, warning: 0, offline: 0 }
+  const counts: AlertCounts = {
+    data: 0,
+    alert: 0,
+    failed: 0,
+    warning: 0,
+    offline: 0,
+  }
   for (const r of rows) counts[r.status]++
   return counts
 }

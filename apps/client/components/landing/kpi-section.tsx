@@ -19,8 +19,9 @@ const SPARK_H = 16
 
 /**
  * Below the landing hero, reached by scrolling: sensor vs lab over the last
- * 24 hours, then four KPI tiles. Ticks once a second (the timeline's "now",
- * the first tile's live prediction); reduced motion holds it still.
+ * 24 hours (which glides on its own clock), then four KPI tiles, which tick
+ * once a second (the first tile's live prediction); reduced motion holds both
+ * still.
  * Illustrative data only.
  */
 export function KpiSection() {
@@ -43,7 +44,7 @@ export function KpiSection() {
           One illustrative model, scored the way the app scores yours.
         </p>
       </div>
-      <DayTimeline step={step} />
+      <DayTimeline />
       <ul className="grid grid-cols-2 gap-4 md:grid-cols-4">
         {demoKpis().map(k => (
           <KpiTile key={k.id} kpi={k} step={step} />

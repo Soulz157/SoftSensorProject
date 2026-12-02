@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call -- jest mocks are `any` by design */
 import { ModelVersionAuthorizedService } from './model-version.authorized.service';
 
 /**
@@ -7,10 +8,19 @@ import { ModelVersionAuthorizedService } from './model-version.authorized.servic
  */
 function makeService(version: object | null, updatedCount = 1) {
   const prisma = {
+    // The workspace-log row is written in the same transaction.
+    workspaceLog: { create: jest.fn() },
+    $transaction: jest.fn((arg: unknown) =>
+      typeof arg === 'function'
+        ? (arg as (t: unknown) => unknown)(prisma)
+        : Promise.all(arg as unknown[]),
+    ),
     model: {
-      findUnique: jest
-        .fn()
-        .mockResolvedValue({ id: 'm-1', workspaceId: 'w-1' }),
+      findUnique: jest.fn().mockResolvedValue({
+        id: 'm-1',
+        workspaceId: 'w-1',
+        name: 'Soft Sensor C',
+      }),
     },
     workspace: { findFirst: jest.fn().mockResolvedValue({ id: 'w-1' }) },
     workspaceMember: { findFirst: jest.fn().mockResolvedValue(null) },

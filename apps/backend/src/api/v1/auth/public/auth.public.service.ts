@@ -10,7 +10,10 @@ import {
   ResetPasswordRequestDto,
 } from './dto/auth.public.dto';
 import { AppException } from '@softsensor/common';
+import { recordActivity } from '@/lib/activity';
+import { ACTIVITY, personName } from '@/lib/activity-events';
 import { REFRESH_TOKEN_TTL_MS } from '@/config/cookie.config';
+import { env } from '@/config/env.config';
 import { MailAuthorizedService } from '../../mail/authorized/mail.authorized.service';
 
 interface MicrosoftGraphProfile {
@@ -72,6 +75,16 @@ export class AuthPublicService {
 
     await this.subscribeToFreePlan(user.id);
 
+    // For the admins: a name only — the e-mail stays out of the bell.
+    await recordActivity(this.prisma, [
+      {
+        kind: ACTIVITY.USER_REGISTERED,
+        audience: 'ADMIN',
+        payload: { targetName: personName(user, 'A new user') },
+        dedupeKey: `registered:${user.id}`,
+      },
+    ]);
+
     return {
       statusCode: 201,
       message: 'สร้างบัญชีผู้ใช้สำเร็จ',
@@ -120,7 +133,7 @@ export class AuthPublicService {
         company: user.company ?? '',
         role: user.role,
       },
-      { expiresIn: '15m' },
+      { expiresIn: env.JWT_ACCESS_EXPIRES },
     );
 
     const refreshToken = randomBytes(64).toString('hex');
@@ -262,7 +275,7 @@ export class AuthPublicService {
         company: user.company ?? '',
         role: user.role,
       },
-      { expiresIn: '15m' },
+      { expiresIn: env.JWT_ACCESS_EXPIRES },
     );
 
     const refreshToken = randomBytes(64).toString('hex');
@@ -324,7 +337,7 @@ export class AuthPublicService {
     const token = randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
     const clientUrl = process.env.CLIENT_URL ?? 'http://localhost:3000';
-    const resetUrl = `${clientUrl}/reset-password/${token}?email=${encodeURIComponent(user.email)}`;
+    const resetUrl = `${clientUrl}/auth/reset-password/${token}?email=${encodeURIComponent(user.email)}`;
 
     await this.prisma.$transaction([
       this.prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }),

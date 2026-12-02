@@ -9,8 +9,10 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
+  ReferenceArea,
 } from 'recharts'
 import { formatAxisValue } from '@/lib/monitoring'
+import { evenTicks, type CompressedGap } from '@/lib/time-gap-compress'
 import type {
   BrushWindow,
   LiveOverlayRow,
@@ -35,6 +37,9 @@ interface Props {
   tooltipFormatter: (t: number) => string
   actualAsLine?: boolean
   yDomain?: [number, number] | undefined
+  /** Silences squeezed out of the axis; `rows[].t` is then the compressed
+   *  position and the formatters map it back to real time. */
+  gaps?: CompressedGap[]
 }
 
 const SYNC_ID = 'monitoring'
@@ -47,6 +52,7 @@ export function ActualVsPredictChart({
   tooltipFormatter,
   actualAsLine = true,
   yDomain,
+  gaps = [],
 }: Props) {
   const startIndex = brush.startIndex ?? 0
   const endIndex = brush.endIndex ?? Math.max(0, rows.length - 1)
@@ -85,6 +91,11 @@ export function ActualVsPredictChart({
               tick={AXIS_TICK}
               stroke="var(--border)"
               minTickGap={40}
+              // With squeezed silences, ticks sit on real points only: an
+              // automatic tick could land inside a squeezed stretch.
+              ticks={
+                gaps.length > 0 ? evenTicks(visible.map(r => r.t), 8) : undefined
+              }
             />
             <YAxis
               domain={yDomain ?? ['auto', 'auto']}
@@ -104,6 +115,26 @@ export function ActualVsPredictChart({
                 />
               }
             />
+            {/* Silences squeezed out of the axis (`lib/time-gap-compress`):
+                marked, never hidden. Same marker on both charts. */}
+            {gaps.map(g => (
+              <ReferenceArea
+                key={`gap-${g.x0}`}
+                x1={g.x0}
+                x2={g.x1}
+                ifOverflow="hidden"
+                fill="var(--muted)"
+                fillOpacity={0.7}
+                stroke="var(--border)"
+                strokeDasharray="3 3"
+                label={{
+                  value: 'No data',
+                  position: 'insideTop',
+                  fill: 'var(--muted-foreground)',
+                  fontSize: 10,
+                }}
+              />
+            ))}
 
             {/* <Area
               connectNulls

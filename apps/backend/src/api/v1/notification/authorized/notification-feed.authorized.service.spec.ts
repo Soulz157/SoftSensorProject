@@ -1,3 +1,4 @@
+import { handlingMocks } from '../core/notification-handling.test-helpers';
 import { NotificationFeedAuthorizedService } from './notification-feed.authorized.service';
 
 const user = (role: 'USER' | 'ADMIN' = 'USER') => ({
@@ -32,7 +33,9 @@ function buildPrisma(overrides: Record<string, unknown> = {}) {
     },
     model: {
       findUnique: jest.fn().mockResolvedValue({ workspaceId: 'ws-1' }),
+      findMany: jest.fn().mockResolvedValue([]),
     },
+    ...handlingMocks(),
     workspace: {
       findFirst: jest.fn().mockResolvedValue(null),
     },
@@ -60,6 +63,26 @@ describe('NotificationFeedAuthorizedService (MODEL-SERVE-022-T07/V08)', () => {
           { members: { some: { userId: 'user-1' } } },
         ],
       });
+    });
+
+    it('the bell carries model LIFECYCLE only — health stays off it, in the list and the count alike', async () => {
+      const prisma = buildPrisma();
+      const service = new NotificationFeedAuthorizedService(prisma as never);
+      await service.listEventsService(user(), undefined, undefined);
+      await service.unreadCountService(user());
+      const listWhere = (
+        prisma.notificationEvent.findMany.mock.calls as unknown[][]
+      )[0][0] as { where: { kind: { in: string[] } } };
+      const countWhere = (
+        prisma.notificationEvent.count.mock.calls as unknown[][]
+      )[0][0] as { where: { kind: { in: string[] } } };
+      for (const where of [listWhere.where, countWhere.where]) {
+        expect(where.kind.in).toEqual(
+          expect.arrayContaining(['RETRAIN_SUCCEEDED', 'PREFLIGHT_FAILED']),
+        );
+        expect(where.kind.in).not.toContain('MONITORING_ALERT');
+        expect(where.kind.in).not.toContain('SENSOR_FROZEN');
+      }
     });
 
     it('an ADMIN gets the unrestricted workspace filter', async () => {
@@ -90,6 +113,120 @@ describe('NotificationFeedAuthorizedService (MODEL-SERVE-022-T07/V08)', () => {
       };
       expect(listWhere).toEqual(expected);
       expect(countWhere).toEqual(expected);
+    });
+  });
+
+  describe('alert fields for the bell (MODEL-SERVE-039)', () => {
+    const row = (over: Record<string, unknown> = {}) => ({
+      id: 'ev-1',
+      modelId: 'm1',
+      axis: 'DEPLOY',
+      kind: 'PREFLIGHT_FAILED',
+      severity: 'CRITICAL',
+      fromStatus: null,
+      toStatus: null,
+      reason: null,
+      createdAt: new Date('2026-10-22T01:29:00Z'),
+      model: { name: 'Lab Quality-1 Soft Sensor' },
+      workspace: { name: 'Plant A (current)' },
+      payload: {
+        title: 'Lab Quality-1 Soft Sensor: deploy failed',
+        bodyText: [
+          'Workspace: Plant A',
+          'Model: Lab Quality-1 Soft Sensor',
+          'Detail: running -> error (deploy failed)',
+          'Reason: PI returned no current reading for these mapped tags.',
+          'Timestamp: 22 Oct 2026 01:29 UTC',
+          'http://localhost:3000/models/m1',
+        ].join('\n'),
+        modelUrl: 'http://localhost:3000/models/m1',
+      },
+      ...over,
+    });
+
+    it("returns the alert's own title, detail, reason and UTC time beside the existing fields", async () => {
+      const prisma = buildPrisma({
+        notificationEvent: {
+          findMany: jest.fn().mockResolvedValue([row()]),
+          findFirst: jest.fn(),
+          count: jest.fn(),
+        },
+      });
+      const service = new NotificationFeedAuthorizedService(prisma as never);
+      const res = await service.listEventsService(user(), undefined, undefined);
+      expect(res.data.items[0]).toMatchObject({
+        id: 'ev-1',
+        modelName: 'Lab Quality-1 Soft Sensor',
+        kind: 'PREFLIGHT_FAILED',
+        title: 'Lab Quality-1 Soft Sensor: deploy failed',
+        workspaceName: 'Plant A',
+        detailText: 'running -> error (deploy failed)',
+        reasonText: 'PI returned no current reading for these mapped tags.',
+        frozenText: null,
+        alertTimestamp: '22 Oct 2026 01:29 UTC',
+      });
+      const calls = prisma.notificationEvent.findMany.mock.calls as unknown[][];
+      const select = (calls[0][0] as { select: Record<string, unknown> })
+        .select;
+      expect(select.payload).toBe(true);
+      expect(select.workspace).toEqual({ select: { name: true } });
+    });
+
+    it('re-words an older event from its structured fields, not its stored title', async () => {
+      const prisma = buildPrisma({
+        notificationEvent: {
+          findMany: jest.fn().mockResolvedValue([
+            row(),
+            row({
+              id: 'ev-2',
+              axis: 'MONITORING',
+              kind: 'MONITORING_RECOVERED',
+              severity: 'INFO',
+              fromStatus: 'alert',
+              toStatus: 'normal',
+              payload: {
+                title: 'Lab Quality-1 Soft Sensor: monitoring recovered',
+              },
+            }),
+            row({
+              id: 'ev-3',
+              axis: null,
+              kind: 'VERSION_PROMOTED',
+              severity: 'INFO',
+              payload: { title: 'Lab Quality-1 Soft Sensor now runs v4' },
+            }),
+          ]),
+          findFirst: jest.fn(),
+          count: jest.fn(),
+        },
+      });
+      const service = new NotificationFeedAuthorizedService(prisma as never);
+      const res = await service.listEventsService(user(), undefined, undefined);
+      expect(res.data.items.map((i) => [i.headline, i.hint !== null])).toEqual([
+        ["Lab Quality-1 Soft Sensor couldn't start", true],
+        ['Lab Quality-1 Soft Sensor is back to normal', false],
+        // Version lives only in the stored title — kept as written.
+        ['Lab Quality-1 Soft Sensor now runs v4', false],
+      ]);
+    });
+
+    it('degrades to nulls (and the workspace relation) for a payload without a body', async () => {
+      const prisma = buildPrisma({
+        notificationEvent: {
+          findMany: jest.fn().mockResolvedValue([row({ payload: {} })]),
+          findFirst: jest.fn(),
+          count: jest.fn(),
+        },
+      });
+      const service = new NotificationFeedAuthorizedService(prisma as never);
+      const res = await service.listEventsService(user(), undefined, undefined);
+      expect(res.data.items[0]).toMatchObject({
+        title: null,
+        workspaceName: 'Plant A (current)',
+        detailText: null,
+        reasonText: null,
+        alertTimestamp: null,
+      });
     });
   });
 
@@ -327,5 +464,55 @@ describe('NotificationFeedAuthorizedService (MODEL-SERVE-022-T07/V08)', () => {
       ).rejects.toMatchObject({ statusCode: 400 });
       expect(prisma.notificationEvent.findMany).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('NotificationFeedAuthorizedService handled (MODEL-HEALTH-V2)', () => {
+  const event = (over: Record<string, unknown>) => ({
+    id: 'e',
+    modelId: 'm1',
+    axis: 'MONITORING',
+    kind: 'MONITORING_ALERT',
+    severity: 'CRITICAL',
+    fromStatus: 'warning',
+    toStatus: 'alert',
+    reason: 'RESIDUAL_SD_CRITICAL',
+    createdAt: new Date('2026-11-16T00:00:00Z'),
+    model: { name: 'Quality B' },
+    payload: {},
+    workspace: { name: 'W' },
+    ...over,
+  });
+
+  it('labels only what the senders would keep quiet about', async () => {
+    const prisma = buildPrisma();
+    prisma.notificationEvent.findMany.mockResolvedValue([
+      event({ id: 'mon' }),
+      event({
+        id: 'deploy',
+        axis: 'DEPLOY',
+        kind: 'PREFLIGHT_FAILED',
+        reason: null,
+      }),
+    ]);
+    prisma.modelHealthAck.findMany.mockResolvedValue([
+      {
+        modelId: 'm1',
+        severity: 'CRITICAL',
+        reason: 'RESIDUAL_SD_CRITICAL',
+        user: { firstName: 'N.', lastName: 'Engineer' },
+      },
+    ]);
+    prisma.model.findMany.mockResolvedValue([{ id: 'm1', nodes: null }]);
+    const service = new NotificationFeedAuthorizedService(prisma as never);
+    const res = await service.listEventsService(user(), undefined, undefined);
+    const byId = new Map(res.data.items.map((i) => [i.id, i.handled]));
+    expect(byId.get('mon')).toEqual({
+      kind: 'ack',
+      by: 'N. Engineer',
+      until: null,
+    });
+    // A failed deploy check still goes to Teams: not "handled" in the bell.
+    expect(byId.get('deploy')).toBeNull();
   });
 });

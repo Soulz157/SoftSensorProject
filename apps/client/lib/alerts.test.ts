@@ -14,7 +14,9 @@ import {
   ALERT_STATUS_META,
   ALERT_STATUS_ORDER,
   monitoringToAlertStatus,
+  countByStatus,
 } from './alerts'
+import type { DataSourceHealthRow } from './data-source-health'
 
 const WS_ID = 'ws-1'
 const PLANT_A = 'plant-a'
@@ -152,7 +154,7 @@ describe('buildAlerts — the monitoring axis (MODEL-SERVE-001-T30/V22)', () => 
     plantsByWorkspaceId: {
       [WS_ID]: [plant(PLANT_A, 'Plant 1'), plant(PLANT_B, 'Plant 2')],
     },
-    nodesByWorkspaceId: { [WS_ID]: [] },
+    equipmentListByWorkspaceId: { [WS_ID]: [] },
   }
 
   /**
@@ -313,7 +315,7 @@ describe('buildAlerts — the monitoring axis (MODEL-SERVE-001-T30/V22)', () => 
   it('merges a monitoring alert and a node alarm into Alert, below a failed deploy', () => {
     const rows = buildAlerts({
       ...base,
-      nodesByWorkspaceId: {
+      equipmentListByWorkspaceId: {
         [WS_ID]: [node('n1', PLANT_A, { status: 'alarm', name: 'Reactor A' })],
       },
       models: [
@@ -340,7 +342,7 @@ describe('buildAlerts', () => {
   it('includes only non-normal nodes + failed models', () => {
     const rows = buildAlerts({
       ...base,
-      nodesByWorkspaceId: {
+      equipmentListByWorkspaceId: {
         [WS_ID]: [
           node('n1', PLANT_A, { status: 'alarm', name: 'Reactor A' }),
           node('n2', PLANT_B, { status: 'normal', name: 'Healthy Pump' }),
@@ -362,7 +364,7 @@ describe('buildAlerts', () => {
   it('resolves plant into Location for node rows', () => {
     const [row] = buildAlerts({
       ...base,
-      nodesByWorkspaceId: {
+      equipmentListByWorkspaceId: {
         [WS_ID]: [node('n1', PLANT_A, { status: 'alarm', name: 'Reactor A' })],
       },
       models: [],
@@ -378,7 +380,7 @@ describe('buildAlerts', () => {
   it('handles a failed model linked to equipment (plant + detail)', () => {
     const [row] = buildAlerts({
       ...base,
-      nodesByWorkspaceId: { [WS_ID]: [] },
+      equipmentListByWorkspaceId: { [WS_ID]: [] },
       models: [
         failedModel('m1', 'Vibration Model', {
           node: { name: 'Pump 02', planId: PLANT_B, planName: 'Plant 2' },
@@ -401,7 +403,7 @@ describe('buildAlerts', () => {
   it('handles an unlinked failed model (no equipment)', () => {
     const [row] = buildAlerts({
       ...base,
-      nodesByWorkspaceId: { [WS_ID]: [] },
+      equipmentListByWorkspaceId: { [WS_ID]: [] },
       models: [failedModel('m2', 'Orphan Model')],
     })
     expect(row!.equipmentName).toBeNull()
@@ -412,7 +414,7 @@ describe('buildAlerts', () => {
   it('resolves plant from the workspace plant map when the join omits plan name', () => {
     const [row] = buildAlerts({
       ...base,
-      nodesByWorkspaceId: { [WS_ID]: [] },
+      equipmentListByWorkspaceId: { [WS_ID]: [] },
       models: [
         failedModel('m1', 'Model X', {
           node: { name: 'Pump 02', planId: PLANT_A }, // no planName on join
@@ -425,7 +427,7 @@ describe('buildAlerts', () => {
   it('default-sorts by severity: failed first', () => {
     const rows = buildAlerts({
       ...base,
-      nodesByWorkspaceId: {
+      equipmentListByWorkspaceId: {
         [WS_ID]: [
           node('n1', PLANT_A, { status: 'warning', name: 'Warn Node' }),
           node('n2', PLANT_A, { status: 'alarm', name: 'Alarm Node' }),
@@ -441,7 +443,7 @@ describe('sortAlerts + filterAlerts', () => {
   const rows = buildAlerts({
     workspaces: [workspace()],
     plantsByWorkspaceId: { [WS_ID]: [plant(PLANT_A, 'Plant 1')] },
-    nodesByWorkspaceId: {
+    equipmentListByWorkspaceId: {
       [WS_ID]: [
         node('n1', PLANT_A, { status: 'alarm', name: 'Reactor A' }),
         node('n2', PLANT_A, { status: 'warning', name: 'Mixer B' }),
@@ -502,7 +504,7 @@ describe('timestamp derivation', () => {
     const [row] = buildAlerts({
       workspaces: [workspace()],
       plantsByWorkspaceId: { [WS_ID]: [plant(PLANT_A, 'Plant 1')] },
-      nodesByWorkspaceId: {
+      equipmentListByWorkspaceId: {
         [WS_ID]: [node('n1', PLANT_A, { status: 'alarm', name: 'Reactor A' })],
       },
       models: [],
@@ -514,7 +516,7 @@ describe('timestamp derivation', () => {
     const [row] = buildAlerts({
       workspaces: [workspace()],
       plantsByWorkspaceId: { [WS_ID]: [] },
-      nodesByWorkspaceId: { [WS_ID]: [] },
+      equipmentListByWorkspaceId: { [WS_ID]: [] },
       models: [failedModel('m1', 'Temp Predictor V1')],
     })
     expect(row!.timestamp).toBe('2026-06-29T10:00:00Z')
@@ -537,7 +539,7 @@ describe('timestamp derivation', () => {
     const [row] = buildAlerts({
       workspaces: [workspace()],
       plantsByWorkspaceId: { [WS_ID]: [] },
-      nodesByWorkspaceId: { [WS_ID]: [] },
+      equipmentListByWorkspaceId: { [WS_ID]: [] },
       models: [modelNoLogs],
     })
     expect(row!.timestamp).toBe('2026-06-29T00:00:00Z') // modelNoLogs.updatedAt
@@ -551,7 +553,7 @@ describe('locationBreadcrumb', () => {
       plantsByWorkspaceId: {
         [WS_ID]: [plant(PLANT_A, 'Plant 1')],
       },
-      nodesByWorkspaceId: {
+      equipmentListByWorkspaceId: {
         [WS_ID]: [node('n1', PLANT_A, { status: 'alarm', name: 'Reactor A' })],
       },
       models: [],
@@ -563,7 +565,7 @@ describe('locationBreadcrumb', () => {
     const [row] = buildAlerts({
       workspaces: [workspace()],
       plantsByWorkspaceId: { [WS_ID]: [] },
-      nodesByWorkspaceId: { [WS_ID]: [] },
+      equipmentListByWorkspaceId: { [WS_ID]: [] },
       models: [
         failedModel('m1', 'Vibration Model', {
           node: { name: 'Pump 02', planId: PLANT_B, planName: 'Plant 2' },
@@ -577,7 +579,7 @@ describe('locationBreadcrumb', () => {
     const [row] = buildAlerts({
       workspaces: [workspace()],
       plantsByWorkspaceId: { [WS_ID]: [] },
-      nodesByWorkspaceId: { [WS_ID]: [] },
+      equipmentListByWorkspaceId: { [WS_ID]: [] },
       models: [failedModel('m2', 'Orphan Model')],
     })
     expect(locationBreadcrumb(row!)).toEqual(['Repco'])
@@ -622,7 +624,7 @@ describe('groupByWorkspace', () => {
     const rows = buildAlerts({
       workspaces: [ws(WS_A, 'Zebra Plant'), ws(WS_B, 'Alpha Plant')],
       plantsByWorkspaceId: { [WS_A]: [], [WS_B]: [] },
-      nodesByWorkspaceId: {
+      equipmentListByWorkspaceId: {
         // Zebra Plant: only a warning (least severe).
         [WS_A]: [nodeIn(WS_A, 'n1', 'warning', 'Warn Node')],
         // Alpha Plant: an alarm + a warning — alarm makes this group worse.
@@ -648,7 +650,7 @@ describe('groupByWorkspace', () => {
     const rows = buildAlerts({
       workspaces: [ws(WS_A, 'Zebra Plant'), ws(WS_B, 'Alpha Plant')],
       plantsByWorkspaceId: { [WS_A]: [], [WS_B]: [] },
-      nodesByWorkspaceId: {
+      equipmentListByWorkspaceId: {
         [WS_A]: [nodeIn(WS_A, 'n1', 'warning', 'Warn Node')],
         [WS_B]: [nodeIn(WS_B, 'n2', 'warning', 'Warn Node 2')],
       },
@@ -668,7 +670,7 @@ describe('MODEL-SERVE-024 status vocabulary', () => {
   const base = {
     workspaces: [workspace()],
     plantsByWorkspaceId: { [WS_ID]: [plant(PLANT_A, 'Plant 1')] },
-    nodesByWorkspaceId: { [WS_ID]: [] },
+    equipmentListByWorkspaceId: { [WS_ID]: [] },
   }
   const mon = (status: 'ALERT' | 'WARN' | 'FROZEN', reason: string) =>
     monitoringModel('m', 'Model', {
@@ -698,7 +700,7 @@ describe('MODEL-SERVE-024 status vocabulary', () => {
   it('writes every row detail as `Source: reason`', () => {
     const rows = buildAlerts({
       ...base,
-      nodesByWorkspaceId: {
+      equipmentListByWorkspaceId: {
         [WS_ID]: [node('n1', PLANT_A, { status: 'alarm', name: 'Reactor A' })],
       },
       models: [failedModel('m-f', 'Dead Deploy'), mon('ALERT', 'STALE')],
@@ -712,8 +714,9 @@ describe('MODEL-SERVE-024 status vocabulary', () => {
     )
   })
 
-  it('has four statuses, Abnormal only for Alert and Deploy Failed', () => {
+  it('has five statuses, Abnormal only for Alert and Deploy Failed', () => {
     expect(ALERT_STATUS_ORDER).toEqual([
+      'data',
       'failed',
       'alert',
       'offline',
@@ -723,5 +726,140 @@ describe('MODEL-SERVE-024 status vocabulary', () => {
       ALERT_STATUS_ORDER.filter(s => ALERT_STATUS_META[s].abnormal),
     ).toEqual(['failed', 'alert'])
     expect(ALERT_STATUS_LABEL.alert).toBe('Alert')
+  })
+})
+
+describe('buildAlerts — data sources', () => {
+  const source = (
+    over: Partial<DataSourceHealthRow> = {},
+  ): DataSourceHealthRow => ({
+    id: 'src-1',
+    name: 'Plant PI',
+    type: 'aveva',
+    workspaceId: WS_ID,
+    health: 'CONNECTION_FAILED',
+    checkedAt: '2026-11-16T03:00:00.000Z',
+    lastOkAt: null,
+    fetchFailingModels: 0,
+    ...over,
+  })
+  const build = (dataSources: DataSourceHealthRow[]) =>
+    buildAlerts({
+      workspaces: [workspace()],
+      equipmentListByWorkspaceId: {},
+      plantsByWorkspaceId: {},
+      models: [],
+      dataSources,
+    })
+
+  it('a source that cannot connect becomes a purple Data issue row', () => {
+    const rows = build([source()])
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      id: `src-1:${WS_ID}`,
+      kind: 'data-source',
+      status: 'data',
+      sourceName: 'Plant PI',
+      workspaceName: 'Repco',
+      typeLabel: 'Connection failed',
+      typeName: 'Data source',
+      detail: 'Data source: Connection failed',
+      href: '/data-sources',
+      timestamp: '2026-11-16T03:00:00.000Z',
+    })
+  })
+
+  it('says how many models are affected when it connects but cannot fetch', () => {
+    const [row] = build([
+      source({ health: 'FETCH_FAILED', fetchFailingModels: 2 }),
+    ])
+    expect(row?.typeLabel).toBe('Cannot fetch data')
+    expect(row?.detail).toBe(
+      "Data source: Cannot fetch data — 2 models can't read from it",
+    )
+  })
+
+  it('healthy and never-checked sources raise nothing', () => {
+    expect(
+      build([
+        source({ id: 'a', health: 'CONNECTED' }),
+        source({ id: 'b', health: 'UNKNOWN', checkedAt: null }),
+      ]),
+    ).toEqual([])
+  })
+
+  it('skips a source whose workspace the user cannot list', () => {
+    expect(build([source({ workspaceId: 'someone-elses' })])).toEqual([])
+  })
+
+  it('sorts first, above a failed deploy', () => {
+    const rows = buildAlerts({
+      workspaces: [workspace()],
+      equipmentListByWorkspaceId: {},
+      plantsByWorkspaceId: {},
+      models: [failedModel('m1', 'Model A')],
+      dataSources: [source()],
+    })
+    expect(rows.map(r => r.status)).toEqual(['data', 'failed'])
+  })
+
+  it('is counted, found by name, and not mistaken for equipment', () => {
+    const rows = build([source()])
+    expect(countByStatus(rows)).toEqual({
+      data: 1,
+      alert: 0,
+      failed: 0,
+      warning: 0,
+      offline: 0,
+    })
+    expect(
+      filterAlerts(rows, { ...EMPTY_FILTERS, search: 'plant pi' }),
+    ).toHaveLength(1)
+    expect(filterAlerts(rows, { ...EMPTY_FILTERS, status: 'alert' })).toEqual(
+      [],
+    )
+    expect(ALERT_STATUS_META.data.abnormal).toBe(false)
+    expect(ALERT_STATUS_LABEL.data).toBe('Data issue')
+  })
+
+  it('omitting dataSources changes nothing for existing callers', () => {
+    expect(
+      buildAlerts({
+        workspaces: [workspace()],
+        equipmentListByWorkspaceId: {},
+        plantsByWorkspaceId: {},
+        models: [],
+      }),
+    ).toEqual([])
+  })
+})
+
+describe('buildAlerts — one source in two workspaces', () => {
+  it('gives each workspace its own row, with distinct ids', () => {
+    const second: Workspace = { ...workspace(), id: 'ws-2', name: 'Aromatics' }
+    const base = {
+      id: 'src-1',
+      name: 'Plant PI',
+      type: 'aveva',
+      health: 'CONNECTION_FAILED' as const,
+      checkedAt: null,
+      lastOkAt: null,
+      fetchFailingModels: 0,
+    }
+    const rows = buildAlerts({
+      workspaces: [workspace(), second],
+      equipmentListByWorkspaceId: {},
+      plantsByWorkspaceId: {},
+      models: [],
+      dataSources: [
+        { ...base, workspaceId: WS_ID },
+        { ...base, workspaceId: 'ws-2' },
+      ],
+    })
+    expect(rows.map(r => r.workspaceName).sort()).toEqual([
+      'Aromatics',
+      'Repco',
+    ])
+    expect(new Set(rows.map(r => r.id)).size).toBe(2)
   })
 })

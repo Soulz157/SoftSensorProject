@@ -23,6 +23,21 @@ export interface PresetImportSummary {
   createdAt: string
 }
 
+/**
+ * One of the signed-in user's own workbook uploads (Feature Preset Manager's
+ * "Your workbook" picker). Only the caller's uploads are ever returned;
+ * `isLatest` marks their newest.
+ */
+export interface PresetUpload {
+  id: string
+  fileName: string
+  sheetCount: number
+  presetCount: number
+  hasSdta: boolean
+  createdAt: string
+  isLatest: boolean
+}
+
 export interface PresetListResult {
   /** Null when the workspace has never imported a workbook. */
   import: PresetImportSummary | null
@@ -60,6 +75,48 @@ export const featurePresetService = {
       `/api/v1/authorized/feature-preset?workspaceId=${encodeURIComponent(workspaceId)}` +
         (importId ? `&importId=${encodeURIComponent(importId)}` : ''),
       { method: 'GET' },
+    ),
+
+  /** The caller's own workbook uploads in this workspace, newest first. */
+  listImports: (workspaceId: string): Promise<ApiResponse<PresetUpload[]>> =>
+    fetchClient(
+      `/api/v1/authorized/feature-preset/imports?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: 'GET' },
+    ),
+
+  /** MODEL-IMPORT-019. The newest upload of each workbook, with presets. */
+  listWorkbooks: (
+    workspaceId: string,
+  ): Promise<
+    ApiResponse<
+      {
+        import: { id: string; fileName: string; createdAt: string }
+        presets: PresetSummary[]
+      }[]
+    >
+  > =>
+    fetchClient(
+      `/api/v1/authorized/feature-preset/workbooks?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: 'GET' },
+    ),
+
+  /** MODEL-IMPORT-019. Calculated inputs saved in this workspace. */
+  listFormulas: (
+    workspaceId: string,
+  ): Promise<ApiResponse<{ name: string; expr: string; tags: string[] }[]>> =>
+    fetchClient(
+      `/api/v1/authorized/feature-preset/formulas?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: 'GET' },
+    ),
+
+  /** MODEL-IMPORT-019. Keep these for the next model; upserts by name. */
+  saveFormulas: (
+    workspaceId: string,
+    formulas: { name: string; expr: string; tags: string[] }[],
+  ): Promise<ApiResponse<{ saved: number }>> =>
+    fetchClient(
+      `/api/v1/authorized/feature-preset/formulas?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: 'PUT', body: JSON.stringify({ formulas }) },
     ),
 
   /** The full stored preset: target, features, equations, required tags. */

@@ -10,7 +10,7 @@ import {
   dayTimeline,
   demoKpis,
   formatKpiValue,
-  psiStatusOf,
+  driftStatusOf,
   signed,
   sparkPoints,
   tagHistory,
@@ -18,15 +18,15 @@ import {
 } from './landing-demo'
 
 describe('landing demo data', () => {
-  it('grades PSI with the app cutoffs, >= at each', () => {
-    expect(psiStatusOf(0.0999)).toBe('OK')
-    expect(psiStatusOf(0.1)).toBe('WARN')
-    expect(psiStatusOf(0.2499)).toBe('WARN')
-    expect(psiStatusOf(0.25)).toBe('CRITICAL')
+  it('grades out-of-range % with the app cutoffs, >= at each', () => {
+    expect(driftStatusOf(4.99)).toBe('OK')
+    expect(driftStatusOf(5)).toBe('WARN')
+    expect(driftStatusOf(19.99)).toBe('WARN')
+    expect(driftStatusOf(20)).toBe('CRITICAL')
   })
 
   it('demo shows one drifting input and the rest stable', () => {
-    const statuses = DEMO_TAGS.map(t => psiStatusOf(t.psi))
+    const statuses = DEMO_TAGS.map(t => driftStatusOf(t.outOfRangePct))
     expect(statuses.filter(s => s === 'WARN')).toHaveLength(1)
     expect(statuses.filter(s => s === 'OK')).toHaveLength(3)
   })
@@ -87,6 +87,33 @@ describe('landing KPI tiles', () => {
     expect(gaps).toEqual([360, 360, 360, 360])
   })
 
+  it('the actual is mostly linear: straight between 2-hour turning points', () => {
+    // Inside one 2-hour stretch, the middle is exactly halfway between the ends.
+    for (const start of [4 * 60, 10 * 60, 16 * 60, 22 * 60]) {
+      const a = actualOnDay(start)
+      const b = actualOnDay(start + 120)
+      expect(actualOnDay(start + 60)).toBeCloseTo((a + b) / 2, 10)
+      expect(actualOnDay(start + 30)).toBeCloseTo(a + (b - a) / 4, 10)
+    }
+  })
+
+  it('samples on a fixed grid, so every 2-hour turning point is a vertex while "now" slides', () => {
+    for (const now of [
+      DEMO_NOW_MINUTE,
+      DEMO_NOW_MINUTE + 0.37,
+      DEMO_NOW_MINUTE + 12.8,
+    ]) {
+      const t = dayTimeline(now)
+      const minutes = new Set(t.points.map(p => p.minute))
+      for (let k = Math.ceil(t.start / 120) * 120; k < now; k += 120) {
+        expect(minutes.has(k)).toBe(true)
+      }
+      // The two ends are exact, whatever the fraction.
+      expect(t.points[0]?.minute).toBeCloseTo(now - 1440, 10)
+      expect(t.points.at(-1)?.minute).toBe(now)
+    }
+  })
+
   it('every lab sample sits on the actual line', () => {
     for (const l of dayTimeline(DEMO_NOW_MINUTE).lab) {
       expect(actualOnDay(l.minute)).toBeCloseTo(l.actual, 10)
@@ -103,7 +130,7 @@ describe('landing KPI tiles', () => {
     expect(byId.get('r2')).toBe(DEMO_MODEL.r2)
     expect(byId.get('rmse')).toBe(DEMO_MODEL.rmse)
     expect(byId.get('drift')).toBe(
-      DEMO_TAGS.filter(t => psiStatusOf(t.psi) !== 'OK').length,
+      DEMO_TAGS.filter(t => driftStatusOf(t.outOfRangePct) !== 'OK').length,
     )
   })
 

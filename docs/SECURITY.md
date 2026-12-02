@@ -76,3 +76,72 @@ This project is designed with a Defense-in-Depth approach across all system laye
   ```
 
 - **Automated Scanning:** Enable automated vulnerability scanning tools such as GitHub Dependabot or Snyk to continuously monitor dependencies
+
+---
+
+## 5. Uploaded Models (MODEL-IMPORT)
+
+A user can upload a scikit-learn model (`.joblib` / `.pkl` / `.pickle`). **Loading
+one executes the code inside it.** That is the whole threat: an uploaded file is
+untrusted code the platform is asked to run. The rules below keep it away from
+everything that matters.
+
+### Where an uploaded file may be opened
+
+| Process                                  | Opens the file? | Notes                                                                                        |
+| ---------------------------------------- | --------------- | -------------------------------------------------------------------------------------------- |
+| `apps/backend`, `apps/python`            | **Never**       | Bytes only: streamed to storage, size-capped, checksummed, never deserialised.               |
+| Trainer container, `MODE=imported`       | Yes             | The Step 3 check. Same sandbox as a training run.                                            |
+| Trainer container, `MODE=inspect`        | Yes             | Reads the input names right after upload. Its report is schema-bounded and only ever a hint. |
+| Serving, `SERVING_MODE=imported`         | Yes             | The **only** serving process that may load an uploaded model.                                |
+| Serving, `SERVING_MODE=shared` (default) | **Refuses**     | Refuses `imported` before downloading a byte. The isolated one refuses everything else.      |
+
+The backend sends an uploaded model to `SERVING_IMPORTED_API_URL` and **refuses
+(503) rather than falling back** to the shared instance when it is unset.
+
+### The sandbox
+
+Trainer containers run with all capabilities dropped, `no-new-privileges`, a
+read-only root filesystem, a size-capped tmpfs, memory and process limits, no
+host filesystem and no storage credentials (presigned URLs only). A container's
+token opens only its own claim / log / complete routes for one row and expires
+(10 minutes for `inspect`). Treat anything a container reports as untrusted: the
+inspect report is rejected unless it matches a strict schema (strings only, at
+most 2,000 names of 256 characters, a non-negative integer count), and a
+container that exits without reporting fails its row instead of leaving it
+waiting. The uploader's own output is logged, never shown to users.
+
+### Approval gate
+
+An uploaded file cannot be served, scheduled, batch-scored, evaluated live,
+**promoted or rolled back to** until a platform administrator approves it.
+Approval needs the file to have passed the sandbox check, is recorded with who
+and when, and can be withdrawn. Every upload, approval and withdrawal is a
+`WorkspaceLog` row written in the same transaction as the change. The gate sits
+where a model file's URL is minted (`ModelServingAuthorizedService
+.buildDescriptor`), so serving, live windows, batch and evaluation share one
+check, and again in `promote()` so a version that could not serve never becomes
+PRODUCTION. It fails closed: a version with no upload to point at is refused.
+Saving a model does not need approval; running it does.
+
+### Azure
+
+`app-softsensor-serving-imported` has its own managed identity with a role on the
+`serving-api-token` secret **only**. The shared Container Apps module otherwise
+grants the vault-wide Key Vault Secrets User role, which would let uploaded code
+read every secret; `scopeSecretAccessToListed` exists to avoid that and must be
+used by any app that runs user-supplied code. It holds no database or storage
+credentials.
+
+### Known limits
+
+- Container Apps gives this template no per-app egress policy and no read-only
+  root filesystem, so the isolated serving app is bounded by what the network
+  allows and by the approval gate, not by a hardened runtime. Approve a file
+  only after the reviewer is satisfied with who uploaded it and why.
+- A model fitted on a plain array cannot have its input order checked.
+- The trainer and serving images are built with the same scikit-learn version;
+  a file saved with another version is refused rather than loaded on a guess.
+- `docker-compose` has no serving service; local development runs the isolated
+  instance with `pnpm --filter serving dev:imported` and sets
+  `SERVING_IMPORTED_API_URL`.

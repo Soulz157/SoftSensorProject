@@ -4,8 +4,10 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { PrismaService } from '@softsensor/prisma';
+import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import {
+  GRID_SEARCH_RESULTS_FILENAME,
+  modelImportPrefix,
   sidecarKey,
   VALIDATE_DATA_FILENAME,
   VALIDATE_NEW_DATA_FILENAME,
@@ -17,6 +19,7 @@ import {
   presignRunObject,
   PresignedArtifact,
   presignModelRunUpload,
+  presignModelImport,
   passthroughHoldoutForRun,
   prepareHoldoutForRun,
   replayHoldoutForRun,
@@ -28,6 +31,7 @@ import {
   RESIDUAL_SD_METRIC_KEY,
 } from '@/lib/model-version-residual-sd';
 import { buildRunKey, resolveRunOwner, RunOwner } from '@/lib/model-run-owner';
+import { gridOfJob } from '@/lib/tuning-grid';
 import {
   findHoldoutArtifact,
   readNewDataValidationWindow,
@@ -568,18 +572,29 @@ export class ModelRunAuthorizedService {
             retrainStrategy: true,
             sourceVersionId: true,
             cvFolds: true,
+            candidates: true,
+            rankingMetric: true,
           },
         })
       : null;
-    const holdout = isCvRun
-      ? null
-      : job?.retrainStrategy === 'NEW_DATA_ONLY'
-        ? await this.prepareNewDataOnlyComparison(
-            run,
-            owner,
-            job.sourceVersionId,
-          )
-        : await this.tryReplayHoldout(run, owner);
+    // MODEL-FLOW-038. A grid-search job has exactly one candidate, and that
+    // candidate carries the grid; read off the JOB ROW, never the container's
+    // request, like every other training input.
+    const paramGrid = gridOfJob(job?.candidates);
+    // MODEL-IMPORT-004. An imported model is scored on the raw evaluation
+    // window only: its dataset carries no validation holdout, and a holdout
+    // replay would run the platform's scaler over a model that takes raw values.
+    const isImportedRun = run.algorithm === 'imported';
+    const holdout =
+      isCvRun || isImportedRun
+        ? null
+        : job?.retrainStrategy === 'NEW_DATA_ONLY'
+          ? await this.prepareNewDataOnlyComparison(
+              run,
+              owner,
+              job.sourceVersionId,
+            )
+          : await this.tryReplayHoldout(run, owner);
 
     // MODEL-SERVE-026-T05. The CV-gap request, only where it can be honest:
     // a NEW_DATA_ONLY job that asked for folds, with the current version's
@@ -602,6 +617,13 @@ export class ModelRunAuthorizedService {
       job?.retrainStrategy === 'AUGMENT_DATA'
         ? await this.augmentNewDataFrom(run.goldArtifactId)
         : null;
+
+    // MODEL-IMPORT-004. What the sandbox needs to load the uploaded file:
+    // a short-lived read URL and the checksum it must verify. Read off the run
+    // and its ModelImport row, never from the container's request.
+    const importedFields = isImportedRun
+      ? await this.importedClaimFields(run)
+      : null;
 
     return {
       runId: run.id,
@@ -633,7 +655,11 @@ export class ModelRunAuthorizedService {
       rowCount: presigned.row_count,
       ...(holdout ?? {}),
       ...(cvGap ? { cvGap } : {}),
+      ...(importedFields ?? {}),
       ...(augmentNewDataFrom ? { augmentNewDataFrom } : {}),
+      ...(paramGrid
+        ? { paramGrid, rankingMetric: job?.rankingMetric ?? 'rmse' }
+        : {}),
     };
   }
 
@@ -738,9 +764,33 @@ export class ModelRunAuthorizedService {
     const keyIf = (f: string) =>
       uploaded.has(f) ? buildRunKey(owner, run.id, f) : null;
 
+    // MODEL-FLOW-038. A grid-search run must come back with the winning
+    // combination AND the ranked results. A trainer image that predates grid
+    // search ignores `paramGrid`, trains the base setting and reports success;
+    // accepting that would show the user a "searched" run that searched
+    // nothing. Marked FAILED instead, naming the real fix.
+    const gridJob = run.candidateJobId
+      ? await this.prisma.modelCandidateJob.findUnique({
+          where: { id: run.candidateJobId },
+          select: { candidates: true },
+        })
+      : null;
+    const isGridRun = Boolean(gridOfJob(gridJob?.candidates));
+    const gridResultMissing =
+      isGridRun &&
+      dto.status === 'SUCCEEDED' &&
+      (!dto.bestHyperparameters || !uploaded.has(GRID_SEARCH_RESULTS_FILENAME));
+
     const data = {
-      status: dto.status,
-      failureReason: dto.failureReason ?? null,
+      status: gridResultMissing ? ('FAILED' as const) : dto.status,
+      failureReason: gridResultMissing
+        ? 'Trainer image does not support grid search — rebuild images/trainer and bump the tag.'
+        : (dto.failureReason ?? null),
+      // The winning combination replaces the base setting this run was
+      // launched with, in this same update.
+      ...(isGridRun && dto.status === 'SUCCEEDED' && dto.bestHyperparameters
+        ? { hyperparameters: dto.bestHyperparameters }
+        : {}),
       metrics: dto.metrics ?? undefined,
       // DS-LAKE-018-T05. Same shape as metrics, scored on the replayed raw
       // holdout — a SEPARATE column, never merged into metrics above.
@@ -872,9 +922,126 @@ export class ModelRunAuthorizedService {
       }
     }
 
+    // MODEL-IMPORT-004. The upload's own status follows its check.
+    if (run.algorithm === 'imported') {
+      await this.syncImportStatus(updatedRun);
+    }
+
     await this.recordReferenceResidualSd(updatedRun);
 
     return updatedRun;
+  }
+
+  /** The `ModelImport` an imported run was launched for, or null. The id is
+   *  stored on the RUN row at launch and the lookup is pinned to the run's own
+   *  draft, so a run can never name another draft's upload. */
+  private async importOfRun(run: {
+    modelDraftId: string | null;
+    hyperparameters: unknown;
+  }) {
+    const importId = (run.hyperparameters as { importId?: unknown } | null)
+      ?.importId;
+    if (typeof importId !== 'string' || !run.modelDraftId) return null;
+    return this.prisma.modelImport.findFirst({
+      where: { id: importId, modelDraftId: run.modelDraftId },
+    });
+  }
+
+  /**
+   * MODEL-IMPORT-004. The sandbox's inputs for an imported run: a presigned
+   * read URL for the uploaded file and the checksum recorded when it was
+   * uploaded. A stored object that no longer hashes to that checksum fails the
+   * run here — before any container opens it.
+   */
+  private async importedClaimFields(run: {
+    id: string;
+    modelDraftId: string | null;
+    hyperparameters: unknown;
+  }) {
+    const row = await this.importOfRun(run);
+    const refuse = async (reason: string): Promise<never> => {
+      await this.prisma.modelTrainingRun.update({
+        where: { id: run.id },
+        data: {
+          status: 'FAILED',
+          failureReason: reason,
+          finishedAt: new Date(),
+          tokenExpiresAt: new Date(0),
+        },
+      });
+      throw new BadRequestException(reason);
+    };
+    if (!row || !run.modelDraftId) {
+      return refuse('The uploaded model for this run no longer exists.');
+    }
+    const presigned = await presignModelImport({
+      key_prefix: modelImportPrefix(run.modelDraftId, row.id),
+    });
+    if (presigned.checksum !== row.checksum) {
+      return refuse(
+        'The stored model file no longer matches what was uploaded ' +
+          `(recorded ${row.checksum}, storage says ${presigned.checksum}).`,
+      );
+    }
+    return {
+      importModelUrl: presigned.data_url,
+      importModelChecksum: row.checksum,
+    };
+  }
+
+  /** Upload status after the check: VALID on success, INVALID with the reason
+   *  on failure, back to UPLOADED if it was cancelled. Best effort — the run
+   *  row is already durable and the container must never see this fail. */
+  private async syncImportStatus(run: {
+    id: string;
+    status: string;
+    failureReason: string | null;
+    modelDraftId: string | null;
+    hyperparameters: unknown;
+    metrics: unknown;
+  }) {
+    try {
+      const row = await this.importOfRun(run);
+      if (!row) return;
+      if (run.status === 'SUCCEEDED') {
+        const metrics = (run.metrics ?? {}) as Record<string, unknown>;
+        await this.prisma.modelImport.update({
+          where: { id: row.id },
+          data: {
+            status: 'VALID',
+            validation: {
+              runId: run.id,
+              rowsScored:
+                typeof metrics.test_rows === 'number'
+                  ? metrics.test_rows
+                  : null,
+              modelClass:
+                typeof metrics.model_class === 'string'
+                  ? metrics.model_class
+                  : null,
+            },
+          },
+        });
+      } else if (run.status === 'FAILED') {
+        await this.prisma.modelImport.update({
+          where: { id: row.id },
+          data: {
+            status: 'INVALID',
+            validation: {
+              runId: run.id,
+              reason: run.failureReason ?? 'The check did not finish.',
+            },
+          },
+        });
+      } else if (run.status === 'CANCELED') {
+        await this.prisma.modelImport.update({
+          where: { id: row.id },
+          data: { status: 'UPLOADED', validation: PrismaTypes.DbNull },
+        });
+      }
+    } catch (err) {
+      this.log.error(`could not sync the import status of run ${run.id}`, err);
+    }
   }
 
   /**

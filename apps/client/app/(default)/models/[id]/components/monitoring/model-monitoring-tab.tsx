@@ -1,7 +1,8 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
-import { format } from 'date-fns'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { format, formatDistanceStrict } from 'date-fns'
+import { compressTimeline } from '@/lib/time-gap-compress'
 import { Activity } from 'lucide-react'
 import type { AIModel } from '@/types'
 import { useLiveError } from '@/hooks/model/use-live-error'
@@ -14,6 +15,8 @@ import {
   buildMonitoringRows,
   formatLagDuration,
   applyHeldDeviationBand,
+  formatAxisValue,
+  unpairedBandSd,
   applyHeldValue,
   heldDeviationStats,
   heldEvalPoints,
@@ -28,6 +31,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { ChartZoomControls } from '@/components/charts/chart-zoom-controls'
 import { computeMetrics } from '@/lib/model-evaluation'
 import { MonitoringRangeBar } from './monitoring-range-bar'
+import { ModelHealthSection } from './model-health-section'
+import { rangeCovering } from '@/lib/model-health-timeline'
 import { ActualVsPredictChart } from './actual-vs-predict-chart'
 import {
   ResidualChart,
@@ -36,7 +41,7 @@ import {
   SD3_COLOR,
   type ResidualMode,
 } from './residual-chart'
-import { PsiPanel } from './psi/psi-panel'
+import { InputDriftPanel } from './input-drift/input-drift-panel'
 
 /* MODEL-SERVE-009-T05. A local `RANGE_MS` used to live here so the held
  * series could be drawn over "exactly the window the data was fetched for".
@@ -61,7 +66,7 @@ function LegendItem({ color, label }: { color: string; label: string }) {
 
 /**
  * MODEL-SERVE-005-T03. The honest no-data state, following the rule
- * `PsiPanel` already applies to its own no-PRODUCTION-version case: name
+ * `InputDriftPanel` already applies to its own no-PRODUCTION-version case: name
  * WHY there is nothing, rather than rendering an empty axis that reads as
  * a flat, healthy line.
  *
@@ -70,7 +75,7 @@ function LegendItem({ color, label }: { color: string; label: string }) {
  * the windows exist but the lab has not reported yet, or the read failed.
  */
 // Exported for direct testing, same pattern as this folder's sibling
-// components (PsiPanel) — EmptyTruth itself has no
+// components (InputDriftPanel) — EmptyTruth itself has no
 // consumer outside this file (models/[id]/page.tsx imports the default
 // ModelMonitoringTab, never this helper directly), so the export exists
 // purely so a test can render one of its four empty-cause branches without
@@ -160,6 +165,13 @@ interface Props {
    *  freshly scored live point is read without the user touching the range
    *  toggle. Defaults to 0 for every other caller. */
   refreshKey?: number
+  /** The serving version's test-split residual SD, for the Residual chart's
+   *  bands while the range is too thin for its own. */
+  referenceSd?: number | null
+  /** MODEL-IMPORT-020. Column -> equation of calculated inputs. */
+  equations?: Record<string, string>
+  /** The live version was uploaded (equations shown as input names). */
+  uploaded?: boolean
 }
 
 /**
@@ -180,7 +192,13 @@ interface Props {
  * looks like. Run Predict presses are drawn on Actual vs Predict as
  * markers; the dense /predict stream is no longer shown.
  */
-export function ModelMonitoringTab({ model, refreshKey = 0 }: Props) {
+export function ModelMonitoringTab({
+  model,
+  refreshKey = 0,
+  referenceSd = null,
+  equations,
+  uploaded = false,
+}: Props) {
   const [range, setRange] = useState<TimeRange>('24h')
   const [brush, setBrush] = useState<BrushWindow>({})
   const [residualMode, setResidualMode] = useState<ResidualMode>('abs')
@@ -205,9 +223,9 @@ export function ModelMonitoringTab({ model, refreshKey = 0 }: Props) {
   const {
     points: livePoints,
     seriesBounds,
-    psi,
-    psiLoading,
-    psiUnavailableReason,
+    inputDrift,
+    inputDriftLoading,
+    inputDriftUnavailableReason,
   } = usePredictionMonitoring(model, range, refreshKey)
 
   /**
@@ -236,9 +254,15 @@ export function ModelMonitoringTab({ model, refreshKey = 0 }: Props) {
   )
   const stats = useMemo(() => windowStats(visible), [visible])
 
+  // The SD the bands are drawn from on BOTH charts: the version's own
+  // test-split SD whenever it has one, the same one the status pill grades
+  // against. This range's SD only for a version without one.
+  const bandSd =
+    referenceSd !== null && referenceSd > 0 ? referenceSd : stats.sd
+
   const rows = useMemo(
-    () => buildMonitoringRows(points, stats.sd),
-    [points, stats.sd],
+    () => buildMonitoringRows(points, bandSd),
+    [points, bandSd],
   )
 
   // MODEL-SERVE-008-T04. The dense serving-plane series joins the SAME time
@@ -302,12 +326,26 @@ export function ModelMonitoringTab({ model, refreshKey = 0 }: Props) {
     [rowsWithLive],
   )
 
+  /**
+   * The spread the band is drawn with where no lab pair exists, in order of
+   * meaning: the serving version's own residual SD from its training test
+   * set (the error the model was expected to make — user decision
+   * 2026-10-19), else the held-deviation spread above. The held spread alone
+   * measures how STEADY the prediction is, so a flat prediction beside a
+   * flat held value gave a band of ~0 and nothing on screen (s611water:
+   * predictions within 0.0005 of each other).
+   */
+  const { sd: unpairedSd, basis: unpairedBasis } = unpairedBandSd(
+    referenceSd,
+    heldSd,
+  )
+
   const rowsWithBand = useMemo(
     // Rows carrying a REAL joined pair keep the residual band
     // `buildMonitoringRows` already gave them; this only fills rows that have
     // none, so the two never overwrite each other.
-    () => applyHeldDeviationBand(rowsWithLive, heldSd),
-    [rowsWithLive, heldSd],
+    () => applyHeldDeviationBand(rowsWithLive, unpairedSd),
+    [rowsWithLive, unpairedSd],
   )
 
   /**
@@ -380,6 +418,30 @@ export function ModelMonitoringTab({ model, refreshKey = 0 }: Props) {
     [],
   )
 
+  // Long silences (a stopped schedule, deleted history) squeezed out of the
+  // time axis of BOTH charts, so two bursts of data do not sit at opposite
+  // edges. The charts draw on the compressed position; every label and
+  // tooltip maps it back to the real time, and each silence is marked.
+  const timeline = useMemo(
+    () => compressTimeline(rowsWithBand.map(r => r.t)),
+    [rowsWithBand],
+  )
+  const chartRows = useMemo(
+    () =>
+      timeline.gaps.length === 0
+        ? rowsWithBand
+        : rowsWithBand.map(r => ({ ...r, t: timeline.toX(r.t) })),
+    [rowsWithBand, timeline],
+  )
+  const chartTick = useCallback(
+    (x: number) => tickFormatter(timeline.fromX(x)),
+    [tickFormatter, timeline],
+  )
+  const chartTooltip = useCallback(
+    (x: number) => tooltipFormatter(timeline.fromX(x)),
+    [tooltipFormatter, timeline],
+  )
+
   const yDomain = useMemo<[number, number]>(() => {
     // MODEL-SERVE-011-T19. EVERY SERIES THE CHART ACTUALLY DRAWS, read off
     // the rows it is actually handed.
@@ -400,7 +462,7 @@ export function ModelMonitoringTab({ model, refreshKey = 0 }: Props) {
     const lo = Math.min(...values)
     const hi = Math.max(...values)
 
-    const effectiveSd = stats.sd > 0 ? stats.sd : heldSd
+    const effectiveSd = bandSd > 0 ? bandSd : unpairedSd
     const bandSpan = effectiveSd * 2
     const dataSpan = hi - lo
     const span = Math.max(dataSpan, bandSpan * 3)
@@ -408,15 +470,31 @@ export function ModelMonitoringTab({ model, refreshKey = 0 }: Props) {
     const mid = (lo + hi) / 2
 
     return [mid - span / 2 - pad, mid + span / 2 + pad]
-  }, [rowsWithBand, stats.sd, heldSd])
+  }, [rowsWithBand, bandSd, unpairedSd])
 
   const changeRange = (r: TimeRange) => {
     setRange(r)
     setBrush({})
   }
 
+  // MODEL-HEALTH-TIMELINE. "Show on chart" from the Health section: the
+  // smallest range that still shows the episode, then scroll to the charts.
+  const chartsRef = useRef<HTMLDivElement>(null)
+  const showOnChart = (fromIso: string) => {
+    changeRange(rangeCovering(fromIso, Date.now()))
+    chartsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   return (
     <div className="flex flex-col gap-5">
+      <ModelHealthSection
+        modelId={model.id}
+        modelName={model.name}
+        refreshKey={refreshKey}
+        onShowOnChart={showOnChart}
+      />
+
+      <div ref={chartsRef} className="scroll-mt-4" />
       <MonitoringRangeBar
         range={range}
         onRange={changeRange}
@@ -519,7 +597,9 @@ export function ModelMonitoringTab({ model, refreshKey = 0 }: Props) {
           drifting outside it is the signal to look at. Diamonds are on-demand
           predictions from Run Predict, placed at the time of the data they
           scored
-          {targetHeld?.value == null
+          {/* Joined pairs ARE reported Actuals — only say "none yet" when
+              there is neither a pair nor a last-reported value. */}
+          {targetHeld?.value == null && points.length === 0
             ? ' — no Actual has been reported yet, so there is nothing beside them to compare'
             : ''}
           .
@@ -527,14 +607,24 @@ export function ModelMonitoringTab({ model, refreshKey = 0 }: Props) {
       JOINED range has. With no pairs the band is drawn from a
       different spread entirely, and leaving the original wording
       would have the caption describe a band that is not on screen. */}
-          {points.length === 0 && heldSd > 0 && (
-            <>
-              {' '}
-              No pair in this range, so the band is ±1 SD of the
-              prediction&apos;s distance from the last measured value —
-              consistency, not error.
-            </>
-          )}
+          {points.length === 0 &&
+            unpairedSd > 0 &&
+            (unpairedBasis === 'reference' ? (
+              <>
+                {' '}
+                No pair in this range, so the band is ±1 SD of this model&apos;s
+                residuals on its training test set (
+                {formatAxisValue(unpairedSd)}) around the last measured value —
+                the error it was expected to make.
+              </>
+            ) : (
+              <>
+                {' '}
+                No pair in this range, so the band is ±1 SD of the
+                prediction&apos;s distance from the last measured value —
+                consistency, not error.
+              </>
+            ))}
         </p>
 
         {(latest.actual || latest.predict) && (
@@ -606,13 +696,27 @@ export function ModelMonitoringTab({ model, refreshKey = 0 }: Props) {
             // that is the limit MODEL-SERVE-008-T05's own sentence states.
             <EmptyTruth error={truthError} coverage={coverage} />
           ) : (
-            <ActualVsPredictChart
-              rows={rowsWithBand}
-              brush={brush}
-              tickFormatter={tickFormatter}
-              tooltipFormatter={tooltipFormatter}
-              yDomain={yDomain}
-            />
+            <>
+              {timeline.gaps.length > 0 && (
+                <p className="mb-2 text-xs text-muted-foreground">
+                  {timeline.gaps
+                    .map(
+                      g =>
+                        `No data ${format(g.start, 'd MMM HH:mm')} → ${format(g.end, 'd MMM HH:mm')} (${formatDistanceStrict(g.start, g.end)})`,
+                    )
+                    .join(' · ')}{' '}
+                  — shortened on the time axis of both charts.
+                </p>
+              )}
+              <ActualVsPredictChart
+                rows={chartRows}
+                brush={brush}
+                tickFormatter={chartTick}
+                tooltipFormatter={chartTooltip}
+                yDomain={yDomain}
+                gaps={timeline.gaps}
+              />
+            </>
           )}
         </div>
       </div>
@@ -713,17 +817,28 @@ export function ModelMonitoringTab({ model, refreshKey = 0 }: Props) {
             <EmptyTruth error={truthError} coverage={coverage} />
           ) : (
             <ResidualChart
-              rows={rowsWithBand}
+              rows={chartRows}
               brush={brush}
-              tickFormatter={tickFormatter}
-              tooltipFormatter={tooltipFormatter}
+              tickFormatter={chartTick}
+              tooltipFormatter={chartTooltip}
+              gaps={timeline.gaps}
               // MODEL-SERVE-011-T16. The guardlines had nothing to draw with
               // before the lab joins: `stats.sd` is the residual SD, which is
               // 0 until there are at least two measured pairs. Fall back to
               // the SAME held-deviation spread the Actual-vs-Predict band
               // uses, and say which basis is on screen rather than leaving
               // two different meanings behind one identical picture.
-              sd={stats.sd > 0 ? stats.sd : heldSd}
+              //
+              // 2026-10-19: with no pair, the Actual-vs-Predict band now uses
+              // the training residual SD (`unpairedSd`). Passing 0 here when
+              // that exists hands the choice to `residualBand`, which then
+              // draws the SAME `referenceSd` and labels it "from the
+              // training test set" — one spread on both charts, as T15/T16
+              // require. The held spread is used only without a reference.
+              sd={
+                stats.sd > 0 ? stats.sd : unpairedBasis === 'held' ? heldSd : 0
+              }
+              referenceSd={referenceSd}
               sdBasis={stats.sd > 0 ? 'residual' : 'held'}
               mode={residualMode}
             />
@@ -731,28 +846,25 @@ export function ModelMonitoringTab({ model, refreshKey = 0 }: Props) {
         </div>
       </div>
 
-      {/* MODEL-SERVE-001-T13/T16, sole drift card since MODEL-SERVE-028
-          (2026-10-04): the z-score "Distribution Drift" card that sat above
-          was removed so a reader sees one drift signal, and this one drives
-          the model's drift status too. Pooled over the selected range and
-          recomputed on load — not a scheduled rolling 24h job — so
-          "Computed over" inside the card states the real window rather than
-          a cadence word here that could go stale. */}
+      {/* MODEL-SERVE-036, the sole drift card: per input tag, the share of
+          live values outside its training range, with its own trend and a
+          Deep Detail row. Read over the selected range (cut to 31 days) and
+          recomputed on load; the card states the windows it read. */}
       <div className="flex min-h-0 flex-col rounded-xl border border-border bg-card p-4">
         <div className="mb-4 space-y-1">
-          <h2 className="text-sm font-semibold text-foreground">
-            Input Drift (PSI)
-          </h2>
+          <h2 className="text-sm font-semibold text-foreground">Input Drift</h2>
           <p className="text-xs text-muted-foreground">
-            Population Stability Index: live inputs vs. the production
-            version&apos;s frozen training bins (feature_spec.json) — pooled
-            over the selected range, recomputed on load.
+            Live input values vs. the range each tag had in the production
+            version&apos;s training data. A value outside that range means the
+            model is extrapolating. Open a tag for its trend and detail.
           </p>
         </div>
-        <PsiPanel
-          report={psi}
-          loading={psiLoading}
-          unavailableReason={psiUnavailableReason}
+        <InputDriftPanel
+          report={inputDrift}
+          loading={inputDriftLoading}
+          unavailableReason={inputDriftUnavailableReason}
+          equations={equations}
+          equationAsName={uploaded}
         />
       </div>
     </div>

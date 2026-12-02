@@ -5,9 +5,12 @@ import { cn } from '@/lib/utils'
 import { signed, type DemoModel } from '@/lib/landing-demo'
 import {
   DEFAULT_TRACE,
+  actualKnotEvery,
   actualValue,
+  drawXs,
   labSamplesBetween,
   pointerPull,
+  residualSd,
   toPath,
   traceValue,
   valueToY,
@@ -31,6 +34,9 @@ const DASH_PERIOD = 10
 const HOUR_EVERY = LAB_EVERY / 6
 /** Enough dots for a ~1700px-wide line at HOUR_EVERY * PX_PER_SAMPLE apart. */
 const HOUR_DOT_POOL = 48
+/** The prediction is drawn in the foreground colour, softened a touch so a
+ *  black line does not shout. */
+const PREDICTION_OPACITY = 0.85
 
 /**
  * The one moving thing on the auth pages: a soft-sensor prediction drifting
@@ -75,16 +81,22 @@ export function SignalTrace({
   /** `line` only: draw the prediction dashed with a dot per hourly
    *  prediction — the landing KPI chart's language. */
   hourly?: boolean
-  /** Draw the actual value as a solid line (lab samples sit on it) and the
-   *  prediction dashed, with a small legend on the chart — the auth pages. */
+  /** Draw the actual value as a solid, mostly-linear line (lab samples sit
+   *  on it) inside a green ±1 SD band, and the prediction dashed, with a small
+   *  legend on the chart — the auth pages. */
   actual?: boolean
 }) {
+  // Black reads quieter than the old brand blue, so where the prediction is
+  // the only line (the hero, the tag feed) it is drawn a little heavier.
+  const predictionWidth =
+    variant === 'chart' ? 2 : actual ? 1.75 : hourly ? 2.25 : 2
   const boxRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
   const pathRef = useRef<SVGPathElement>(null)
   const leadRef = useRef<SVGPathElement>(null)
   const hourDotsRef = useRef<SVGGElement>(null)
   const actualRef = useRef<SVGPathElement>(null)
+  const bandRef = useRef<SVGPathElement>(null)
   const diamondsRef = useRef<SVGGElement>(null)
   const crossRef = useRef<SVGGElement>(null)
   const dotRef = useRef<SVGCircleElement>(null)
@@ -153,13 +165,36 @@ export function SignalTrace({
       const actualPath = actualRef.current
       if (actual && actualPath) {
         const truth: { x: number; y: number }[] = []
-        for (let x = startX; x <= width + STEP_PX; x += STEP_PX) {
+        const top: { x: number; y: number }[] = []
+        const bottom: { x: number; y: number }[] = []
+        const sd = residualSd(shape)
+        // The screen grid, plus every turning point as an exact vertex: the
+        // data slides under a fixed grid, and a corner falling between grid
+        // points would shimmer as it moves.
+        const xs = drawXs({
+          startX,
+          width,
+          stepPx: STEP_PX,
+          offset,
+          pxPerSample: PX_PER_SAMPLE,
+          knot: actualKnotEvery(LAB_EVERY),
+        })
+        for (const x of xs) {
           const p = offset + x / PX_PER_SAMPLE
-          const y = yOf(actualValue(p, LAB_EVERY, shape))
-          // Same pull as the prediction here, so the two bend together.
-          truth.push({ x, y: y + pull(x, yOf(traceValue(p, shape))) })
+          const v = actualValue(p, LAB_EVERY, shape)
+          // Same pull as the prediction here, so the lines and the band bend
+          // together.
+          const dy = pull(x, yOf(traceValue(p, shape)))
+          truth.push({ x, y: yOf(v) + dy })
+          top.push({ x, y: yOf(v + sd) + dy })
+          bottom.push({ x, y: yOf(v - sd) + dy })
         }
         actualPath.setAttribute('d', toPath(truth))
+        // ±1 SD around the actual: the top edge, then the bottom edge back.
+        bandRef.current?.setAttribute(
+          'd',
+          top.length ? `${toPath([...top, ...bottom.reverse()])} Z` : '',
+        )
       }
       const hourDots = hourDotsRef.current
       if (hourly && hourDots) {
@@ -199,14 +234,14 @@ export function SignalTrace({
         LAB_EVERY,
         shape,
       )
-      const nodes = diamonds.children
+      const equipmentList = diamonds.children
       let hit: { x: number; y: number; actual: number; p: number } | null = null
-      for (let i = 0; i < nodes.length; i++) {
-        const node = nodes[i] as SVGRectElement
+      for (let i = 0; i < equipmentList.length; i++) {
+        const equipment = equipmentList[i] as SVGRectElement
         const s = samples[i]
         // No lab marks over the lead-in wire: the line isn't drawn there.
         if (!s || (lead && (s.p - offset) * PX_PER_SAMPLE < LEAD_SPAN)) {
-          node.setAttribute('visibility', 'hidden')
+          equipment.setAttribute('visibility', 'hidden')
           continue
         }
         const x = (s.p - offset) * PX_PER_SAMPLE
@@ -218,10 +253,10 @@ export function SignalTrace({
           Math.abs(pointer.x - x) < 16 &&
           Math.abs(pointer.y - y) < 28
         if (isHit) hit = { x, y, actual: s.actual, p: s.p }
-        node.setAttribute('visibility', 'visible')
-        node.setAttribute('stroke', isHit ? 'var(--primary)' : 'none')
-        node.setAttribute('stroke-width', '2')
-        node.setAttribute('transform', `translate(${x} ${y}) rotate(45)`)
+        equipment.setAttribute('visibility', 'visible')
+        equipment.setAttribute('stroke', isHit ? 'var(--foreground)' : 'none')
+        equipment.setAttribute('stroke-width', '2')
+        equipment.setAttribute('transform', `translate(${x} ${y}) rotate(45)`)
       }
 
       const tip = tipRef.current
@@ -348,10 +383,18 @@ export function SignalTrace({
         )}
         {actual && (
           <path
+            ref={bandRef}
+            data-series="band"
+            className="fill-emerald-500/15 dark:fill-emerald-400/15"
+            stroke="none"
+          />
+        )}
+        {actual && (
+          <path
             ref={actualRef}
+            data-series="actual"
             fill="none"
-            stroke="var(--foreground)"
-            strokeOpacity={0.75}
+            stroke="var(--primary)"
             strokeWidth={variant === 'chart' ? 1.75 : 1.5}
             strokeLinejoin="round"
             strokeLinecap="round"
@@ -361,25 +404,31 @@ export function SignalTrace({
           <path
             ref={leadRef}
             fill="none"
-            stroke="var(--primary)"
-            strokeWidth={1.5}
+            stroke="var(--foreground)"
+            strokeOpacity={PREDICTION_OPACITY}
+            strokeWidth={predictionWidth}
             strokeLinecap="round"
             strokeDasharray={hourly ? DASH : undefined}
           />
         )}
         <path
           ref={pathRef}
+          data-series="predicted"
           fill="none"
-          stroke="var(--primary)"
+          // The prediction is the black line everywhere (Actual and lab are
+          // blue) — the hero, the tag feed, the auth pages and the KPI chart
+          // speak one colour language.
+          stroke="var(--foreground)"
+          strokeOpacity={PREDICTION_OPACITY}
           strokeDasharray={hourly || actual ? DASH : undefined}
-          strokeWidth={variant === 'chart' ? 2 : hourly || actual ? 1.75 : 1.5}
+          strokeWidth={predictionWidth}
           strokeLinejoin="round"
           strokeLinecap="round"
         />
         {hourly && (
           <g
             ref={hourDotsRef}
-            fill="var(--primary)"
+            fill="var(--foreground)"
             stroke="var(--background)"
             strokeWidth="1.5"
           >
@@ -388,7 +437,11 @@ export function SignalTrace({
             ))}
           </g>
         )}
-        <g ref={diamondsRef} fill="var(--foreground)" fillOpacity="0.85">
+        <g
+          ref={diamondsRef}
+          // Lab samples are the measured truth: blue, like the Actual line.
+          fill="var(--primary)"
+        >
           {Array.from({ length: DIAMOND_POOL }, (_, i) => (
             <rect
               key={i}
@@ -415,7 +468,7 @@ export function SignalTrace({
               r="4"
               cx="0"
               fill="var(--card)"
-              stroke="var(--primary)"
+              stroke="var(--foreground)"
               strokeWidth="2"
             />
           </g>
@@ -424,12 +477,16 @@ export function SignalTrace({
       {actual && variant === 'chart' && (
         <div className="absolute top-8 right-10 hidden items-center gap-4 text-xs text-muted-foreground md:flex">
           <span className="flex items-center gap-1.5">
-            <span className="h-0.5 w-4 rounded-full bg-foreground/75" />
+            <span className="h-0.5 w-4 rounded-full bg-primary" />
             Actual
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-4 border-t-2 border-dashed border-primary" />
+            <span className="w-4 border-t-2 border-dashed border-foreground/75" />
             Predicted
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-4 rounded-sm bg-emerald-500/25 dark:bg-emerald-400/25" />
+            ±1 SD
           </span>
         </div>
       )}

@@ -1,4 +1,10 @@
-import { AlertCircle, AlertTriangle, Box, Power } from 'lucide-react'
+import {
+  AlertCircle,
+  AlertTriangle,
+  Box,
+  DatabaseZap,
+  Power,
+} from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import {
   ALERT_STATUS_META,
@@ -17,6 +23,7 @@ const KPI_VISUAL: Record<
   AlertStatus,
   { icon: typeof AlertCircle; text: string; bg: string }
 > = {
+  data: { icon: DatabaseZap, text: 'text-purple-500', bg: 'bg-purple-500/10' },
   failed: { icon: Box, text: 'text-red-600', bg: 'bg-red-500/10' },
   alert: { icon: AlertCircle, text: 'text-red-500', bg: 'bg-red-500/10' },
   offline: { icon: Power, text: 'text-zinc-500', bg: 'bg-zinc-500/10' },
@@ -39,7 +46,7 @@ export function AlertsKpiCards({ counts }: { counts: AlertCounts }) {
   if (visible.length === 0) return null
 
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-5">
       {visible.map(kpi => {
         const Icon = kpi.icon
         return (

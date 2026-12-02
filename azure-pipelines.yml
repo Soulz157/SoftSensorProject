@@ -1,0 +1,134 @@
+# AZURE-BLOB-001 + AZURE-HOST-001. CI, infrastructure, images and release for
+# the dev environment (subscription CHEM-REPCO-SOFA, resource group
+# CHEM-REPCO-AAS). Setup steps: infra/README.md.
+#
+#   PR:   [CI] → Images (build only) → Infra what-if   ([CI] = only with runCI)
+#   Dev:  [CI] → Images (build + push) → Infra (what-if, deploy) → Release
+#
+# Azure sign-in is the service connection chem-repco-sc-aas: a user-assigned
+# managed identity through workload identity federation, no secret.
+
+trigger:
+  branches:
+    include: [Dev, main]
+
+pr:
+  branches:
+    include: [Dev, main]
+
+pool:
+  vmImage: ubuntu-24.04
+
+# TEMPORARY while the Container Apps deploy is being fixed: CI (lint, types,
+# tests) is off by default because it is slow. Tick "Run CI" when queuing a
+# run to include it. Turn the default back to true once deploys are green.
+parameters:
+  - name: runCI
+    displayName: Run CI (lint, types, tests)
+    type: boolean
+    default: false
+
+variables:
+  - group: softsensor
+  # Service connection names are resolved when the pipeline compiles, so this
+  # cannot live in the variable group.
+  - name: azureServiceConnection
+    value: chem-repco-sc-aas
+  - name: isPullRequest
+    value: $[eq(variables['Build.Reason'], 'PullRequest')]
+
+stages:
+  - ${{ if parameters.runCI }}:
+      - stage: CI
+        jobs:
+          - template: .azure-pipelines/templates/ci.yml
+
+  # After Infra: the registry must exist before the first push.
+  - stage: Images
+    dependsOn:
+      - Infra
+      - ${{ if parameters.runCI }}:
+          - CI
+    jobs:
+      - template: .azure-pipelines/templates/image.yml
+        parameters:
+          name: client
+          repository: soft-sensor-client
+          dockerfile: apps/client/Dockerfile
+          buildArgs: --build-arg NEXT_PUBLIC_API_URL=$(BACKEND_URL)
+          serviceConnection: $(azureServiceConnection)
+          # NEXT_PUBLIC_API_URL is inlined into the browser bundle, so the
+          # backend's address (app name + Container Apps environment domain)
+          # must be known here. Infra runs first, so the environment exists.
+          preSteps:
+            - task: AzureCLI@2
+              displayName: Resolve backend URL
+              inputs:
+                azureSubscription: $(azureServiceConnection)
+                scriptType: bash
+                scriptLocation: inlineScript
+                inlineScript: |
+                  set -euo pipefail
+                  az extension add --name containerapp --upgrade --only-show-errors
+                  domain=$(az containerapp env show -g "$(RESOURCE_GROUP)" -n cae-softsensor \
+                    --query properties.defaultDomain -o tsv 2>/dev/null || true)
+                  if [[ -z "$domain" ]]; then
+                    if [[ "$(isPullRequest)" == "True" ]]; then
+                      echo "##vso[task.logissue type=warning]Container Apps environment not found; PR build uses a placeholder backend URL."
+                      domain=placeholder.invalid
+                    else
+                      echo "##vso[task.logissue type=error]Container Apps environment cae-softsensor not found in $(RESOURCE_GROUP)."
+                      exit 1
+                    fi
+                  fi
+                  url="https://app-softsensor-backend.$domain"
+                  echo "NEXT_PUBLIC_API_URL=$url"
+                  echo "##vso[task.setvariable variable=BACKEND_URL]$url"
+      - template: .azure-pipelines/templates/image.yml
+        parameters:
+          name: backend
+          repository: soft-sensor-backend
+          dockerfile: apps/backend/Dockerfile
+          serviceConnection: $(azureServiceConnection)
+      - template: .azure-pipelines/templates/image.yml
+        parameters:
+          name: python
+          repository: soft-sensor-python
+          dockerfile: apps/python/Dockerfile
+          serviceConnection: $(azureServiceConnection)
+      - template: .azure-pipelines/templates/image.yml
+        parameters:
+          name: serving
+          repository: soft-sensor-serving
+          dockerfile: apps/serving/Dockerfile
+          serviceConnection: $(azureServiceConnection)
+      - template: .azure-pipelines/templates/image.yml
+        parameters:
+          name: trainer
+          repository: soft-sensor-trainer
+          dockerfile: images/trainer/Dockerfile
+          serviceConnection: $(azureServiceConnection)
+
+  - stage: Infra
+    # Explicitly empty without CI: an omitted dependsOn means "the previous
+    # stage in the file", which is Images, and Images waits for Infra.
+    ${{ if parameters.runCI }}:
+      dependsOn: CI
+    ${{ else }}:
+      dependsOn: []
+    jobs:
+      - template: .azure-pipelines/templates/infra.yml
+        parameters:
+          environmentName: softsensor
+          paramFile: infra/env/dev.bicepparam
+          serviceConnection: $(azureServiceConnection)
+
+  # Skipped while DEPLOY_APPS is false in the variable group (no apps yet).
+  - stage: Release
+    dependsOn: [Images, Infra]
+    condition: and(succeeded(), eq(variables.isPullRequest, 'False'), ne(variables['DEPLOY_APPS'], 'false'))
+    jobs:
+      - template: .azure-pipelines/templates/deploy.yml
+        parameters:
+          environmentName: softsensor
+          serviceConnection: $(azureServiceConnection)

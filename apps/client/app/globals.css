@@ -11,6 +11,8 @@
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.15 0.02 250);
   --primary: oklch(0.55 0.18 250);
+  /* DESIGN.md "Buttons": primary hover is the same blue, darkened. */
+  --primary-hover: oklch(0.48 0.18 250);
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.96 0.01 250);
   --secondary-foreground: oklch(0.25 0.03 250);
@@ -29,6 +31,15 @@
   --chart-3: oklch(0.66 0.22 75);
   --chart-4: oklch(0.58 0.2 195);
   --chart-5: oklch(0.55 0.2 300);
+  --chart-6: oklch(0.58 0.24 350);
+  /* 7-10 extend the tag palette (lib/tag-colors.ts): copper, orchid, olive,
+     slate. Hues kept out of the alarm-red range; each is inside sRGB and at
+     least 3:1 against the card, and none sits closer to another series
+     colour than chart-2/chart-4 already do. */
+  --chart-7: oklch(0.52 0.12 40);
+  --chart-8: oklch(0.68 0.12 325);
+  --chart-9: oklch(0.6 0.12 100);
+  --chart-10: oklch(0.55 0.03 250);
   --radius: 0.5rem;
   --sidebar: oklch(0.97 0.005 250);
   --sidebar-foreground: oklch(0.18 0.02 250);
@@ -48,6 +59,7 @@
   --popover: oklch(0.14 0.02 250);
   --popover-foreground: oklch(0.95 0.01 250);
   --primary: oklch(0.6 0.18 250);
+  --primary-hover: oklch(0.53 0.18 250);
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.2 0.02 250);
   --secondary-foreground: oklch(0.9 0.01 250);
@@ -66,6 +78,11 @@
   --chart-3: oklch(0.76 0.22 75);
   --chart-4: oklch(0.66 0.2 195);
   --chart-5: oklch(0.65 0.2 300);
+  --chart-6: oklch(0.68 0.24 350);
+  --chart-7: oklch(0.6 0.12 40);
+  --chart-8: oklch(0.76 0.12 325);
+  --chart-9: oklch(0.68 0.12 100);
+  --chart-10: oklch(0.68 0.03 250);
   --sidebar: oklch(0.08 0.015 250);
   --sidebar-foreground: oklch(0.9 0.01 250);
   --sidebar-primary: oklch(0.6 0.18 250);
@@ -86,6 +103,7 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -103,6 +121,11 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
+  --color-chart-9: var(--chart-9);
+  --color-chart-10: var(--chart-10);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -128,6 +151,13 @@
 }
 
 @layer utilities {
+  /* Primary buttons darken on hover (DESIGN.md "Buttons"). The generated
+     Button (components/ui, immutable) only gives a hover to an anchor
+     (`[a]:hover:bg-primary/80`, which also lightens), so a plain <button>
+     had none. Applied by slot + variant so every primary gets it. */
+  [data-slot='button'][data-variant='default']:hover {
+    background-color: var(--primary-hover);
+  }
   [data-slot='accordion-content'][data-state='open'] {
     animation: accordion-down 0.2s ease-out;
   }
@@ -167,6 +197,18 @@
   to {
     height: 0;
     overflow: hidden;
+  }
+}
+
+/* An indeterminate progress bar: a segment sweeping across its track, for
+   work whose length is unknown (reading an uploaded model's inputs). Used
+   only under `motion-safe:`; reduced motion shows a still bar. */
+@keyframes indeterminate-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
   }
 }
 

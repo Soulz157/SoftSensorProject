@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  CircleDashed,
   Clock,
   Loader2,
 } from 'lucide-react'
@@ -32,17 +33,21 @@ import {
   type OperandAbsence,
 } from '@/lib/acceptance-criteria'
 import {
+  labSdOf,
   residualSdOf,
   type ResidualSdAbsence,
   type ResidualSdCell,
 } from '@/lib/residual-sd'
 import { cvScoringPhaseOf } from '@/hooks/model/use-draft-run-evaluation'
-import { METRIC_META, type MetricKey } from '@/lib/model-metrics'
+import { METRIC_META, formatMetric, type MetricKey } from '@/lib/model-metrics'
 import {
   METRIC_SOURCE_LABELS,
   OOF_LOAD_FAILED_TEXT,
   candidateAbsenceText,
+  isR2Meaningful,
   metricValueOf,
+  R2_NOT_MEANINGFUL,
+  R2_NOT_MEANINGFUL_REASON,
   type CvFoldEstimate,
   type SourcedMetrics,
 } from '@/lib/metric-source'
@@ -60,6 +65,7 @@ import type {
 } from '@/services/model-draft'
 import { CandidateBaseChart } from './candidate-base-chart'
 import { useRunCvFolds } from '@/hooks/model/use-run-cv-folds'
+import { GridSearchResultsTable } from './grid-search-results-table'
 import { foldCutXs } from '@/lib/cv-oof'
 import { CandidateChart } from './candidate-chart'
 
@@ -98,7 +104,10 @@ function CandidateHyperparams({ candidate }: { candidate: CandidateResult }) {
   )
   if (rows.length === 0) return null
   return (
-    <p className="truncate text-[10px] text-muted-foreground">
+    <p
+      className="max-w-72 truncate text-[10px] text-muted-foreground"
+      title={rows.map(r => `${r.label}: ${String(r.value)}`).join(' · ')}
+    >
       {rows.map(r => `${r.label}: ${String(r.value)}`).join(' · ')}
     </p>
   )
@@ -129,10 +138,15 @@ export function isRankMetricKey(key: MetricKey): key is RankMetricKey {
   return key in RANK_DIRECTION
 }
 
+/** Test | Validate for every metric except SD, which is a Test-only column:
+ *  the compare page no longer computes a Validate SD (a CV run, with no test
+ *  split, therefore has none). */
+const columnsOf = (key: MetricKey): number => (key === 'sd' ? 1 : 2)
+
 /** MODEL-FLOW-019-T10. Fixed column order so `sd` renders beside `rmse` —
- *  `residual_SD <= RMSE` always, and the gap between them IS the model's
- *  bias, readable by eye only when the two are adjacent rather than
- *  separated by `mae`. Independent of pick order in `mpSelectedMetricsAtom`. */
+ *  readable against the error figure when the two are adjacent rather than
+ *  separated by `mae`. The SD column is the error SD (spread of the residuals)
+ *  on the test split. Independent of pick order in `mpSelectedMetricsAtom`. */
 export const STEP4_COLUMN_ORDER: readonly MetricKey[] = [
   'r2',
   'rmse',
@@ -187,13 +201,31 @@ export function MetricSourceCell({
       </TableCell>
     )
   }
+  // A constant target makes R² undefined (sklearn reports 0.0) — say so
+  // instead of printing a believable number. RMSE/MAE are unaffected.
+  if (
+    metricKey === 'r2' &&
+    metric.source !== 'cv-fold-estimate' &&
+    !isR2Meaningful(metric.targetDistinct)
+  ) {
+    return (
+      <TableCell
+        className={cn('text-right', highlighted && VALIDATE_COLUMN_CLASS)}
+        title={R2_NOT_MEANINGFUL_REASON}
+      >
+        <span className="text-[10px] text-muted-foreground italic">
+          {R2_NOT_MEANINGFUL}
+        </span>
+      </TableCell>
+    )
+  }
   const value = metricValueOf(metric, metricKey)
   return (
     <TableCell
       className={cn('text-right', highlighted && VALIDATE_COLUMN_CLASS)}
     >
       <p className="font-mono text-xs tabular-nums text-foreground">
-        {value === null ? '—' : value.toFixed(3)}
+        {value === null ? '—' : formatMetric(value)}
       </p>
     </TableCell>
   )
@@ -238,7 +270,7 @@ function SdCellBody({ cell }: { cell: ResidualSdCell }) {
   if (cell.value !== null) {
     return (
       <p className="font-mono text-xs tabular-nums text-foreground">
-        {cell.value.toFixed(3)}
+        {formatMetric(cell.value)}
       </p>
     )
   }
@@ -274,63 +306,147 @@ const OPERAND_ABSENCE_TEXT: Record<OperandAbsence, string> = {
 }
 
 /**
- * MODEL-FLOW-019-T12 AC12/AC13/AC1. One line per configured criterion — a
- * shape icon plus the comparison, e.g. "✓ Validate RMSE < Test RMSE" —
- * never a colour-coded pass/fail (red/amber are reserved for
- * workspace+plant status elsewhere in this codebase), and never hiding,
- * filtering, or disabling anything else on the row (AC13). A legacy
- * criterion (T07's or T11's shape) is filtered out before evaluation
- * rather than reaching `evaluateCriterion` with fields it does not have
- * (V19) — Step 3's own migration strip is where it is surfaced and
- * cleared.
+ * MODEL-FLOW-019-T12 AC12/AC13/AC1, compacted by layout A (user pick,
+ * 2026-10-14). A criterion's text used to repeat on every row in 9px type,
+ * with its two numbers stacked under it, which made each row as tall as the
+ * criteria list and the table too wide. Now the text is written ONCE, in a
+ * numbered legend above the table (`CriteriaLegend`); each row carries one
+ * mark per criterion plus a count (`CriteriaSummary`); the two numbers move
+ * to the row's expanded panel (`CriteriaDetail`).
+ *
+ * Unchanged: never a colour-coded pass/fail (red/amber are reserved for
+ * workspace+plant status), never hiding, filtering, or disabling anything
+ * else on the row (AC13). Three states, told apart by SHAPE and label: met
+ * (check), not met (triangle), not evaluated (dashed circle) — the last is
+ * not a failure and is never counted as one. A legacy criterion (T07's or
+ * T11's shape) is filtered out before evaluation (V19).
  */
-function RowCriteriaMarks({
+function currentCriteria(criteria: AcceptanceCriterion[]) {
+  return criteria.filter((c): c is AcceptanceCriterion => !isLegacyCriterion(c))
+}
+
+const VERDICT_ICON = {
+  pass: CheckCircle2,
+  fail: AlertTriangle,
+  'not-evaluated': CircleDashed,
+} as const
+
+const VERDICT_LABEL = {
+  pass: 'met',
+  fail: 'not met',
+  'not-evaluated': 'not evaluated',
+} as const
+
+function CriteriaLegend({ criteria }: { criteria: AcceptanceCriterion[] }) {
+  const current = currentCriteria(criteria)
+  if (current.length === 0) return null
+  return (
+    <ol
+      aria-label="Acceptance criteria"
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
+    >
+      <li className="font-medium text-foreground">Criteria</li>
+      {current.map((criterion, i) => (
+        <li key={i} className="flex items-center gap-1.5">
+          <span className="flex h-4.5 w-4.5 items-center justify-center rounded-full bg-muted font-mono text-[10px] font-semibold text-foreground">
+            {i + 1}
+          </span>
+          {criterionLabel(criterion)}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function CriteriaSummary({
   criteria,
   figures,
 }: {
   criteria: AcceptanceCriterion[]
   figures: ComparisonFigures
 }) {
-  const current = criteria.filter(
-    (c): c is AcceptanceCriterion => !isLegacyCriterion(c),
+  const current = currentCriteria(criteria)
+  if (current.length === 0) return null
+  const verdicts = current.map(c => evaluateCriterion(c, figures).verdict)
+  const met = verdicts.filter(v => v === 'pass').length
+  const unevaluated = verdicts.filter(v => v === 'not-evaluated').length
+  const evaluated = verdicts.length - unevaluated
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="flex items-center gap-0.5">
+        {verdicts.map((verdict, i) => {
+          const Icon = VERDICT_ICON[verdict]
+          return (
+            <Icon
+              key={i}
+              role="img"
+              aria-label={`Criterion ${i + 1}: ${VERDICT_LABEL[verdict]}`}
+              className={cn(
+                'h-3.5 w-3.5 shrink-0',
+                verdict === 'pass'
+                  ? 'text-foreground'
+                  : 'text-muted-foreground',
+              )}
+            />
+          )
+        })}
+      </span>
+      <span className="font-mono text-[11px] text-foreground tabular-nums">
+        {met}/{evaluated}
+      </span>
+      {unevaluated > 0 && (
+        <span className="text-[10px] text-muted-foreground">
+          · {unevaluated} not evaluated
+        </span>
+      )}
+    </div>
   )
+}
+
+function CriteriaDetail({
+  criteria,
+  figures,
+}: {
+  criteria: AcceptanceCriterion[]
+  figures: ComparisonFigures
+}) {
+  const current = currentCriteria(criteria)
   if (current.length === 0) return null
   return (
-    <div className="space-y-0.5">
+    <ul
+      aria-label="Criteria for this candidate"
+      className="grid gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2 lg:grid-cols-3"
+    >
       {current.map((criterion, i) => {
         const evaluation = evaluateCriterion(criterion, figures)
-        const label = criterionLabel(criterion)
-        if (evaluation.verdict === 'not-evaluated') {
-          const reason = evaluation.left.absence ?? evaluation.right.absence
-          return (
-            <p key={i} className="text-[9px] italic text-muted-foreground">
-              {label} — not evaluated
-              {reason && ` (${OPERAND_ABSENCE_TEXT[reason]})`}
-            </p>
-          )
-        }
-        const Icon =
-          evaluation.verdict === 'pass' ? CheckCircle2 : AlertTriangle
+        const Icon = VERDICT_ICON[evaluation.verdict]
+        const reason =
+          evaluation.verdict === 'not-evaluated'
+            ? (evaluation.left.absence ?? evaluation.right.absence)
+            : null
         return (
-          <p
-            key={i}
-            className="flex flex-col items-end gap-0 text-[9px] text-muted-foreground"
-          >
-            <span className="flex items-center gap-0.5">
-              <Icon className="h-2.5 w-2.5 shrink-0" />
-              {label}
+          <li key={i} className="flex items-start gap-1.5">
+            <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0">
+              <span className="mr-1 font-mono text-[10px] font-semibold text-muted-foreground">
+                {i + 1}
+              </span>
+              {criterionLabel(criterion)}{' '}
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                {evaluation.left.value !== null &&
+                evaluation.right.value !== null
+                  ? `${formatMetric(evaluation.left.value)} / ${formatMetric(evaluation.right.value)}`
+                  : ''}
+              </span>{' '}
+              <span className="text-[11px] text-muted-foreground">
+                · {VERDICT_LABEL[evaluation.verdict]}
+                {reason && ` (${OPERAND_ABSENCE_TEXT[reason]})`}
+              </span>
             </span>
-            {evaluation.left.value !== null &&
-              evaluation.right.value !== null && (
-                <span>
-                  {evaluation.left.value.toFixed(2)} /{' '}
-                  {evaluation.right.value.toFixed(2)}
-                </span>
-              )}
-          </p>
+          </li>
         )
       })}
-    </div>
+    </ul>
   )
 }
 
@@ -353,14 +469,12 @@ function CvEstimateCell({
   metric: CvFoldEstimate
   metricKey: RankMetricKey
 }) {
+  // The fold mean alone — the ± std beside it was dropped (2026-10-19).
   const mean = metric.mean[metricKey]
-  const std = metric.std[metricKey]
   return (
     <TableCell className="border-l text-right">
       <p className="font-mono text-xs tabular-nums text-foreground">
-        {mean === null
-          ? '—'
-          : `${mean.toFixed(3)}${std !== null ? ` ± ${std.toFixed(3)}` : ''}`}
+        {mean === null ? '—' : formatMetric(mean)}
       </p>
       <p className="text-[9px] text-muted-foreground">
         {METRIC_SOURCE_LABELS['cv-fold-estimate']}
@@ -406,6 +520,8 @@ export function CandidateTable({
   rowAction,
   chartMode = 'full',
   criteria,
+  recommendedRunId = null,
+  recommendedBasis,
 }: {
   candidates: CandidateResult[]
   resolvedRunId: string | null
@@ -438,6 +554,11 @@ export function CandidateTable({
   /** MODEL-FLOW-019-T07. Advisory thresholds — annotates cells, never
    *  filters/hides/blocks a row. Defaults to none set. */
   criteria?: AcceptanceCriterion[]
+  /** The job's own winner (`bestRunId`), badged Recommended. Absent where
+   *  there is no job to have picked one (runs launched one at a time). */
+  recommendedRunId?: string | null
+  /** What the winner was picked on, e.g. "lowest Test RMSE". */
+  recommendedBasis?: string
 }) {
   const ranking = useMemo(
     () => rankCandidates(candidates, sortMetric),
@@ -471,14 +592,24 @@ export function CandidateTable({
   )
   const hasCriteria = (criteria ?? []).length > 0
 
-  // rank + algorithm + status + two columns per selected metric + an
-  // optional criteria column + actions — the chart row spans every column
+  // rank + algorithm (status folded in) + two columns per selected metric +
+  // an optional criteria column + actions — the chart row spans every column
   // so it reads as one panel, not a cell.
-  const totalCols = 3 + visibleMetrics.length * 2 + (hasCriteria ? 1 : 0) + 1
+  const totalCols =
+    2 +
+    visibleMetrics.reduce((n, key) => n + columnsOf(key), 0) +
+    (hasCriteria ? 1 : 0) +
+    1
 
   return (
     <div className="space-y-2">
-      <p className="text-[11px] text-muted-foreground">{summary}</p>
+      <p className="text-[11px] text-muted-foreground">
+        <span>{summary}</span>
+        {recommendedRunId && recommendedBasis && (
+          <span> ★ Recommended is the {recommendedBasis}.</span>
+        )}
+      </p>
+      {hasCriteria && <CriteriaLegend criteria={criteria ?? []} />}
       <div className="rounded-xl border">
         <Table>
           <TableHeader>
@@ -489,16 +620,13 @@ export function CandidateTable({
               <TableHead rowSpan={2} className="align-bottom">
                 Algorithm
               </TableHead>
-              <TableHead rowSpan={2} className="align-bottom">
-                Status
-              </TableHead>
               {visibleMetrics.map(key => {
                 const sortable = isRankMetricKey(key)
                 const active = sortable && sortMetric === key
                 return (
                   <TableHead
                     key={key}
-                    colSpan={2}
+                    colSpan={columnsOf(key)}
                     aria-sort={
                       !active ? 'none' : RANK_ARIA[key as RankMetricKey]
                     }
@@ -543,20 +671,22 @@ export function CandidateTable({
                   <TableHead className="border-l text-right text-[10px] font-normal">
                     {testColumnLabel}
                   </TableHead>
-                  <TableHead
-                    className={cn(
-                      'text-right text-[10px] font-normal',
-                      VALIDATE_COLUMN_CLASS,
-                    )}
-                  >
-                    Validate
-                  </TableHead>
+                  {key !== 'sd' && (
+                    <TableHead
+                      className={cn(
+                        'text-right text-[10px] font-normal',
+                        VALIDATE_COLUMN_CLASS,
+                      )}
+                    >
+                      Validate
+                    </TableHead>
+                  )}
                 </Fragment>
               ))}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {ranking.entries.map(entry => {
+            {ranking.entries.map((entry, entryIndex) => {
               const candidate = entry.row
               const algorithmLabel =
                 ALGORITHM_LABELS[candidate.algorithm as Algorithm] ??
@@ -587,39 +717,28 @@ export function CandidateTable({
               // though comparable is `StandaloneRunRow`'s own "drop the
               // pre-scoring note once scored" rule, inherited here.
               const cvPhase = cvScoringPhaseOf(candidate)
-              // MODEL-FLOW-019-T10. Computed once per row and reused for
-              // both the SD column and the Criteria column's ratio
-              // evaluation, so the two never disagree about which
-              // population this run's SD is a figure of.
-              // MODEL-FLOW-019-T33. TWO cells, one per column, each read
-              // from the batch its own column belongs to — no third fetch,
-              // since T20 already issues both and T28 already passes both
-              // down. Before this, ONE cell was derived and routed to
-              // whichever column its own source happened to name, leaving
-              // the other column a bare dash that explained nothing: a
-              // non-CV run's Validate SD and a scored CV run's Test SD were
-              // equally silent, though only one of them is definitional.
+              // The error SD, computed once per row and reused by the SD
+              // column and the Criteria column so they never disagree. Test
+              // split only: a CV run has no test split, so its cell says so.
               const sdTest = residualSdOf(
                 candidate,
                 candidate.runId ? byRunId.get(candidate.runId) : undefined,
                 predictionsLoading,
                 'test-split',
               )
-              const sdValidate = residualSdOf(
-                candidate,
-                candidate.runId
-                  ? holdoutByRunId.get(candidate.runId)
-                  : undefined,
-                holdoutLoading,
-                'holdout',
-              )
               const comparisonFigures: ComparisonFigures = {
                 sourcedMetrics: candidate.sourcedMetrics,
-                // Both, so a criterion comparing a Validate SD against a Test
-                // SD reads the same two numbers the row displays. Passing one
-                // cell for both operands is the conflation this feature
-                // exists to prevent, arriving through the criteria path.
-                residualSd: { 'test-split': sdTest, holdout: sdValidate },
+                // The same two Test-split SDs the row can show: the errors'
+                // spread (the SD column) and the lab values' spread, both from
+                // the one test-split batch — no extra fetch.
+                sd: {
+                  error: sdTest,
+                  lab: labSdOf(
+                    candidate,
+                    candidate.runId ? byRunId.get(candidate.runId) : undefined,
+                    predictionsLoading,
+                  ),
+                },
                 holdoutAbsence: candidate.holdoutAbsence,
               }
               const canChart =
@@ -627,7 +746,11 @@ export function CandidateTable({
               const isExpanded = Boolean(
                 candidate.runId && expandedRunIds.has(candidate.runId),
               )
-              const rowKey = `${candidate.algorithm}-${candidate.phase}-${candidate.runId ?? 'pending'}`
+              // The index too: two candidates may share an algorithm and both
+              // still be pending (no runId), which used to collide.
+              const rowKey = `${candidate.algorithm}-${candidate.phase}-${candidate.runId ?? `pending-${entryIndex}`}`
+              const isRecommended =
+                candidate.runId !== null && candidate.runId === recommendedRunId
               return (
                 <Fragment key={rowKey}>
                   <TableRow data-state={isSelected ? 'selected' : undefined}>
@@ -652,27 +775,42 @@ export function CandidateTable({
                         <span className="font-medium text-foreground">
                           {algorithmLabel}
                         </span>
+                        {/* The Status column folded in here (layout A): the
+                            icon already says it, so the word is only needed
+                            when the run is not a finished one. */}
+                        {candidate.status !== 'SUCCEEDED' && (
+                          <span className="text-[11px] text-muted-foreground">
+                            {status.label}
+                          </span>
+                        )}
+                        {isRecommended && (
+                          <Badge
+                            className="h-4 px-1.5 text-[10px]"
+                            title={
+                              recommendedBasis
+                                ? `Recommended: the ${recommendedBasis}`
+                                : undefined
+                            }
+                          >
+                            ★ Recommended
+                          </Badge>
+                        )}
                         {isSelected && (
                           <Badge
                             variant="secondary"
-                            className="h-4 px-1.5 text-[9px]"
+                            className="h-4 px-1.5 text-[10px]"
                           >
                             Selected
                           </Badge>
                         )}
                       </div>
                       <CandidateHyperparams candidate={candidate} />
-                      {candidate.runId && rowNote?.(candidate.runId)}
-                    </TableCell>
-                    <TableCell>
-                      <span className="text-xs text-muted-foreground">
-                        {status.label}
-                      </span>
                       {candidate.failureReason && (
-                        <p className="text-[11px] text-red-500">
+                        <p className="text-[11px] text-destructive">
                           {candidate.failureReason}
                         </p>
                       )}
+                      {candidate.runId && rowNote?.(candidate.runId)}
                     </TableCell>
                     {visibleMetrics.map(key =>
                       isRankMetricKey(key) ? (
@@ -711,17 +849,12 @@ export function CandidateTable({
                           <TableCell className="border-l text-right">
                             <SdCellBody cell={sdTest} />
                           </TableCell>
-                          <TableCell
-                            className={cn('text-right', VALIDATE_COLUMN_CLASS)}
-                          >
-                            <SdCellBody cell={sdValidate} />
-                          </TableCell>
                         </Fragment>
                       ),
                     )}
                     {hasCriteria && (
                       <TableCell className="border-l">
-                        <RowCriteriaMarks
+                        <CriteriaSummary
                           criteria={criteria ?? []}
                           figures={comparisonFigures}
                         />
@@ -771,6 +904,22 @@ export function CandidateTable({
                   {isExpanded && candidate.runId && (
                     <TableRow>
                       <TableCell colSpan={totalCols} className="bg-muted/30">
+                        {hasCriteria && (
+                          <div className="px-2 pt-2">
+                            <CriteriaDetail
+                              criteria={criteria ?? []}
+                              figures={comparisonFigures}
+                            />
+                          </div>
+                        )}
+                        {/* MODEL-FLOW-038. A grid-search candidate is ONE run whose
+                            hyperparameters are the winning combination; the
+                            search that picked it is this table. */}
+                        {candidate.gridSearch && (
+                          <GridSearchResultsTable
+                            gridSearch={candidate.gridSearch}
+                          />
+                        )}
                         <div className="grid gap-4 p-2 sm:grid-cols-1">
                           {/* MODEL-FLOW-019-T28. The same Test/Validate pair
                               the group overlay above already draws, now per

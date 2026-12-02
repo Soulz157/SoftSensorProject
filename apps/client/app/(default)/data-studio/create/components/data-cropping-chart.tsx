@@ -43,7 +43,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { chartColorVar, resolveTagMeta } from '@/lib/mock-readings'
+import { resolveTagMeta } from '@/lib/mock-readings'
+import { useTagColor } from '@/hooks/use-tag-color'
 import { formatDayMonth } from '@/lib/chart-format'
 import type { SensorChartRow } from '@/hooks/use-sensor-readings'
 import { cn } from '@/lib/utils'
@@ -137,6 +138,7 @@ export function DataCroppingChart({
   exclusions = [],
   onClearExclusions,
 }: Props) {
+  const { colorOf } = useTagColor()
   const timestamps = useMemo(
     () => rawDataset.rows.map(r => r.timestamp),
     [rawDataset],
@@ -231,7 +233,13 @@ export function DataCroppingChart({
     return () => clearTimeout(timer)
   }, [range01, committed, lastIdx, timestamps, pending])
 
-  const chartRows = useMemo(() => toChartRows(chartDataset), [chartDataset])
+  // `chartDataset` is the cleaned frame: show non-Good readings as gaps, the
+  // same as the before/after preview (an Exclude keeps the value but marks it
+  // Bad, and GOLD drops its row).
+  const chartRows = useMemo(
+    () => toChartRows(chartDataset, { goodOnly: true }),
+    [chartDataset],
+  )
   const [startIdx, endIdx] = range01
   const cropped = !(startIdx <= 0 && endIdx >= lastIdx)
   const disabled = timestamps.length < 2
@@ -250,9 +258,7 @@ export function DataCroppingChart({
     curVal: number
   } | null>(null)
 
-  const color = tag
-    ? chartColorVar(resolveTagMeta(tag).chartIndex)
-    : 'var(--chart-1)'
+  const color = tag ? colorOf(tag) : 'var(--chart-1)'
   const config = useMemo<ChartConfig>(
     () => (tag ? { [tag]: { label: resolveTagMeta(tag).label, color } } : {}),
     [tag, color],

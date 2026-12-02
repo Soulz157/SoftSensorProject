@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return -- jest mocks are `any` by design */
 import { ModelAuthorizedService } from './model.authorized.service';
 
 /**
@@ -57,7 +58,14 @@ const CLIENT_CONFIG = {
 };
 
 function buildPrisma(model: Record<string, unknown> = MODEL_ROW) {
-  return {
+  const prisma = {
+    // The edit's workspace-log row is written in the same transaction.
+    workspaceLog: { create: jest.fn() },
+    $transaction: jest.fn((arg: unknown) =>
+      typeof arg === 'function'
+        ? (arg as (t: unknown) => unknown)(prisma)
+        : Promise.all(arg as unknown[]),
+    ),
     model: {
       findUnique: jest.fn().mockResolvedValue(model),
       findFirst: jest.fn().mockResolvedValue(null), // no name collision
@@ -86,14 +94,11 @@ function buildPrisma(model: Record<string, unknown> = MODEL_ROW) {
       groupBy: jest.fn().mockResolvedValue([]),
     },
   };
+  return prisma;
 }
 
 function makeService(prisma: ReturnType<typeof buildPrisma>) {
-  return new ModelAuthorizedService(
-    prisma as unknown as ConstructorParameters<
-      typeof ModelAuthorizedService
-    >[0],
-  );
+  return new ModelAuthorizedService(prisma);
 }
 
 function writtenConfig(prisma: ReturnType<typeof buildPrisma>) {

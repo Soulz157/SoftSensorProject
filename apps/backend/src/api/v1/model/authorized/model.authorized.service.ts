@@ -1,4 +1,7 @@
+import { logEntry } from '@/lib/workspace-log';
 import { Injectable } from '@nestjs/common';
+import { assertWorkspaceCapacity } from '@/lib/workspace-limits';
+import { noteIfAtLimit } from '@/lib/activity';
 import { AppException } from '@softsensor/common';
 import { PrismaService } from '@softsensor/prisma';
 import { z } from 'zod';
@@ -240,17 +243,30 @@ export class ModelAuthorizedService {
       logs: [],
       ...(dto.config && { config: dto.config }),
     };
-    const model = await this.prisma.model.create({
-      data: {
+    const model = await this.prisma.$transaction(async (tx) => {
+      // MODEL-SERVE-035: refuse when the workspace is at its model limit.
+      await assertWorkspaceCapacity(tx, dto.workspaceId, 'models');
+      const created = await tx.model.create({
+        data: {
+          workspaceId: dto.workspaceId,
+          name: dto.name,
+          nodesId: dto.nodeId ?? null,
+          datasetId: dto.datasetId ?? null,
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          data: JSON.parse(JSON.stringify(initData)),
+        },
+        include: NODE_INCLUDE,
+      });
+      await logEntry(tx, {
         workspaceId: dto.workspaceId,
-        name: dto.name,
-        nodesId: dto.nodeId ?? null,
-        datasetId: dto.datasetId ?? null,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        data: JSON.parse(JSON.stringify(initData)),
-      },
-      include: NODE_INCLUDE,
+        userId,
+        action: 'MODEL_ADDED',
+        details: { subject: created.name },
+      });
+      return created;
     });
+    // After the commit; never throws (the bell's "workspace is full").
+    await noteIfAtLimit(this.prisma, dto.workspaceId, 'models', userId);
     return {
       statusCode: 201,
       message: 'Model created',
@@ -353,16 +369,36 @@ export class ModelAuthorizedService {
       ...editFields,
     };
 
-    const updated = await this.prisma.model.update({
-      where: { id: modelId },
-      data: {
-        ...(dto.name !== undefined && { name: dto.name }),
-        ...('nodeId' in dto && { nodesId: dto.nodeId ?? null }),
-        ...('datasetId' in dto && { datasetId: dto.datasetId ?? null }),
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        data: JSON.parse(JSON.stringify(newData)),
-      },
-      include: NODE_INCLUDE,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const next = await tx.model.update({
+        where: { id: modelId },
+        data: {
+          ...(dto.name !== undefined && { name: dto.name }),
+          ...('nodeId' in dto && { nodesId: dto.nodeId ?? null }),
+          ...('datasetId' in dto && { datasetId: dto.datasetId ?? null }),
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          data: JSON.parse(JSON.stringify(newData)),
+        },
+        include: NODE_INCLUDE,
+      });
+      await logEntry(tx, {
+        workspaceId: existing.workspaceId,
+        userId,
+        action: 'MODEL_UPDATED',
+        details: {
+          subject: next.name,
+          // WHAT was edited (labels, never the values: a config can be large).
+          detail: `(${editedLabels.join(', ').toLowerCase()})`,
+          ...(existing.name !== next.name
+            ? {
+                changed: [
+                  { field: 'name', from: existing.name, to: next.name },
+                ],
+              }
+            : {}),
+        },
+      });
+      return next;
     });
     const status = await this.deployStatusFor(modelId);
     return {
@@ -434,7 +470,31 @@ export class ModelAuthorizedService {
     if (userRole !== 'ADMIN') {
       await this.assertCanEdit(existing.workspaceId, userId);
     }
-    await this.prisma.model.delete({ where: { id: modelId } });
+    // `focusModelIds` is a plain id array (no FK), so drop the model from
+    // every channel in the same transaction — a stale id would make the
+    // channel's next save fail validation.
+    const channels = await this.prisma.notificationChannel.findMany({
+      where: { focusModelIds: { has: modelId } },
+      select: { id: true, focusModelIds: true },
+    });
+    await this.prisma.$transaction([
+      ...channels.map((c) =>
+        this.prisma.notificationChannel.update({
+          where: { id: c.id },
+          data: {
+            focusModelIds: c.focusModelIds.filter((id) => id !== modelId),
+          },
+        }),
+      ),
+      this.prisma.model.delete({ where: { id: modelId } }),
+      // Name read before the delete, so the trail still says which model.
+      logEntry(this.prisma, {
+        workspaceId: existing.workspaceId,
+        userId,
+        action: 'MODEL_REMOVED',
+        details: { subject: existing.name },
+      }),
+    ]);
     return {
       statusCode: 200,
       message: 'Model deleted',

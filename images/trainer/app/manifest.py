@@ -42,6 +42,17 @@ def framework_versions(algorithm: str) -> dict[str, str]:
         import torch
 
         versions["torch"] = torch.__version__
+    elif algorithm == "imported":
+        # MODEL-IMPORT-004. The estimator inside an uploaded Pipeline is not
+        # known by name, but loading it imported whatever it needs, so what is
+        # in `sys.modules` NOW is what the pickle depends on. Serving checks
+        # sklearn (and torch); the rest is recorded for the human reading this.
+        import sys
+
+        for lib in ("numpy", "pandas", "scipy", "joblib", "lightgbm", "xgboost", "torch"):
+            version = getattr(sys.modules.get(lib), "__version__", None)
+            if version:
+                versions[lib] = str(version)
     return versions
 
 
@@ -96,4 +107,16 @@ def build_run_manifest(
         "model_sha256": sha256_of(model_path),
         "duration_ms": duration_ms,
         "framework_versions": framework_versions(spec["algorithm"]),
+        # MODEL-FLOW-038. Present only for a grid-search run: the grid searched
+        # and its ranking metric. `hyperparameters` above is the WINNING combo.
+        **(
+            {
+                "search": {
+                    "param_grid": spec["paramGrid"],
+                    "ranking_metric": spec.get("rankingMetric"),
+                }
+            }
+            if spec.get("paramGrid")
+            else {}
+        ),
     }

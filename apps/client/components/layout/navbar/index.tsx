@@ -1,6 +1,7 @@
 // components/layout/navbar/index.tsx
 'use client'
 
+import { useAtom } from 'jotai'
 import Link from 'next/link'
 import { Menu, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -10,6 +11,8 @@ import type { NavbarProps } from './types'
 import { NavbarSkeleton } from './components/skeleton'
 import { useNavbar } from '@/hooks/layout/use-navbar'
 import { NavbarSearch } from './components/navbar-search'
+import { NavbarBreadcrumb } from './components/navbar-breadcrumb'
+import { globalSearchOpenAtom } from '@/store/workspace'
 import { NavbarNotifications } from './components/navbar-notification'
 import { NavbarUserMenu } from './components/user-menu'
 import { useAlerts } from '@/hooks/alerts/use-alerts'
@@ -18,25 +21,45 @@ export function Navbar({ onMenuClick }: NavbarProps) {
   const { session, profile, loading } = useNavbar()
   // Alerts fan out ~3N requests; keep them OFF the navbar's render gate so the
   // chrome paints immediately. The status pill carries its own loading state.
-  const { alerts, loading: alertsLoading } = useAlerts()
+  const {
+    alerts,
+    searchSources,
+    loading: alertsLoading,
+    error: alertsError,
+  } = useAlerts()
+  // Opened from the sidebar's Search button too (and ⌘K); the palette is
+  // rendered here because the navbar owns the search sources.
+  const [searchOpen, setSearchOpen] = useAtom(globalSearchOpenAtom)
 
   if (loading) return <NavbarSkeleton />
 
   return (
     <header className="flex h-16 items-center justify-between border-b border-border bg-card px-4 lg:px-6">
-      <div className="flex items-center gap-3">
+      <div className="flex min-w-0 items-center gap-3">
         <button
           onClick={onMenuClick}
           className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:hidden"
         >
           <Menu className="h-5 w-5" />
         </button>
-        <button className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:hidden">
+        <button
+          type="button"
+          aria-label="Search"
+          onClick={() => setSearchOpen(true)}
+          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:hidden"
+        >
           <Search className="h-5 w-5" />
         </button>
+        <NavbarBreadcrumb />
       </div>
 
-      <NavbarSearch />
+      <NavbarSearch
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        sources={searchSources}
+        loading={alertsLoading}
+        error={alertsError}
+      />
 
       <div className="flex items-center gap-2 sm:gap-3">
         {alertsLoading ? (
@@ -76,10 +99,10 @@ export function Navbar({ onMenuClick }: NavbarProps) {
         ) : (
           <>
             <Button variant="ghost" size="sm" asChild>
-              <Link href="/login">Log in</Link>
+              <Link href="/auth/login">Log in</Link>
             </Button>
             <Button variant="outline" size="sm" asChild>
-              <Link href="/register">Register</Link>
+              <Link href="/auth/register">Register</Link>
             </Button>
           </>
         )}

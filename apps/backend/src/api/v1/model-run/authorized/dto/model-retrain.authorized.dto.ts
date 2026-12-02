@@ -77,7 +77,10 @@ export function usesNewData(
  *  figure twice; same units (R² never meets an error); and not a pair that is
  *  algebraically one-way within one version (RMSE vs its own MAE or error
  *  SD). `target-sd` (SD of the lab values) belongs to the window, not a
- *  version. No field carries a typed number. Change both copies together. */
+ *  version. `retrain-threshold` (added 2026-11-10 at the user's request)
+ *  compares one shared-window figure with a typed number, refused where the
+ *  number would decide nothing (`isAdmissibleRetrainThreshold`). Change both
+ *  copies together. */
 const RetrainOperandSchema = z
   .object({
     metric: z.enum(['rmse', 'mae', 'r2', 'residual-sd', 'target-sd']),
@@ -117,6 +120,18 @@ export function isOfferableRetrainPair(
   return true;
 }
 
+/** A typed number may face only a shared-window figure, and only where it can
+ *  come out either way: an error in target units is never below 0 (so the
+ *  number must be above 0) and R² is never above 1 (so it must be below 1). */
+export function isAdmissibleRetrainThreshold(
+  left: RetrainOperandInput,
+  value: number,
+): boolean {
+  if (left.population !== 'shared-window') return false;
+  if (!Number.isFinite(value)) return false;
+  return left.metric === 'r2' ? value < 1 : value > 0;
+}
+
 export const RetrainCriterionSchema = z.discriminatedUnion('kind', [
   z
     .object({
@@ -132,6 +147,20 @@ export const RetrainCriterionSchema = z.discriminatedUnion('kind', [
         'validation window, in the same units, and able to come out either way.',
     }),
   z.object({ kind: z.literal('retrain-r2-floor') }).strict(),
+  z
+    .object({
+      kind: z.literal('retrain-threshold'),
+      left: RetrainOperandSchema,
+      operator: z.enum(['lt', 'gt']),
+      value: z.number(),
+    })
+    .strict()
+    .refine((c) => isAdmissibleRetrainThreshold(c.left, c.value), {
+      message:
+        'This threshold is not offered: the figure must be on the shared ' +
+        'validation window, and the number must let it come out either way ' +
+        '(above 0 for an error, below 1 for R²).',
+    }),
 ]);
 
 export const TriggerRetrainSchema = z

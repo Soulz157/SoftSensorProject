@@ -1,130 +1,36 @@
 'use client'
 
-import React, { use, memo, useEffect, useRef } from 'react'
-import { isNodeAbnormal } from '@/lib/overview-status'
+import React, { use, useEffect, useRef } from 'react'
+import { BINARY_STATUS_META, countBinary } from '@/lib/overview-status'
 import {
+  AlertCircle,
   ChevronLeft,
   ChevronRight,
   Plus,
   Building2,
   Grid2X2,
   Map,
-  Cpu,
-  AlertTriangle,
+  Database,
+  MoreHorizontal,
 } from 'lucide-react'
+import Link from 'next/link'
 import { IsometricMap } from './components/isometric-map'
-import { NodeDetailPanel } from './components/node-detail-panel'
-import type { CanvasNode } from '@/services/canvas'
+import { EquipmentGridView } from './components/equipment-grid-view'
+import { EquipmentDetailPanel } from './components/equipment-detail-panel'
 import { Button } from '@/components/ui/button'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Skeleton } from '@/components/ui/skeleton'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { AddPlanDialog } from './components/plant-dialog'
 import { AddEquipmentDialog } from './components/add-equipment-dialog'
 import { cn } from '@/lib/utils'
 import { usePlantsController } from '@/hooks/plants/use-plant-controller'
-
-// Binary equipment status through THE one rule (MODEL-SERVE-024-D02): red
-// Abnormal only for an alerting node or one carrying an abnormal model;
-// warning/offline read green Normal.
-const BINARY_DOT = { normal: 'bg-green-500', abnormal: 'bg-red-500' } as const
-const BINARY_TEXT = {
-  normal: 'text-green-700 dark:text-green-400',
-  abnormal: 'text-red-700 dark:text-red-400',
-} as const
-
-const EquipmentGridView = memo(function EquipmentGridView({
-  nodes,
-  selectedNodeId,
-  onNodeClick,
-  failedNodeIds,
-  abnormalModelNodeIds,
-}: {
-  nodes: CanvasNode[]
-  selectedNodeId: string | null
-  onNodeClick: (nodeId: string) => void
-  failedNodeIds: Set<string>
-  /** MODEL-SERVE-024-D02. Equipment carrying an abnormal model. */
-  abnormalModelNodeIds: ReadonlySet<string>
-}) {
-  if (nodes.length === 0) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 bg-background text-center">
-        <Cpu className="h-10 w-10 text-muted-foreground/30" />
-        <div>
-          <p className="text-sm font-medium text-foreground">
-            No equipment in this plant
-          </p>
-          <p className="text-xs text-muted-foreground">
-            Create nodes in Canvas to populate this operations grid.
-          </p>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="h-full overflow-auto bg-background p-4">
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {nodes.map(node => {
-          const binary = isNodeAbnormal(node, abnormalModelNodeIds)
-            ? 'abnormal'
-            : 'normal'
-          const hasFailedModel = failedNodeIds.has(node.id)
-          const selected = selectedNodeId === node.id
-          return (
-            <div
-              key={node.id}
-              onClick={() => onNodeClick(node.id)}
-              className={cn(
-                'group flex flex-col justify-between rounded-xl border border-border bg-card p-4 text-left shadow-sm transition-all hover:border-primary/60 hover:shadow-md cursor-pointer',
-                selected && 'border-primary bg-primary/5 ring-1 ring-primary',
-              )}
-            >
-              <div>
-                <div className="mb-3 flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-base font-semibold text-foreground">
-                      {node.data.name}
-                    </p>
-                    <p className="text-xs capitalize text-muted-foreground">
-                      {node.data.type} node
-                    </p>
-                  </div>
-                  <span
-                    className={cn(
-                      'mt-1 h-2.5 w-2.5 shrink-0 rounded-full shadow-sm',
-                      BINARY_DOT[binary],
-                      binary === 'abnormal' &&
-                        'animate-pulse ring-2 ring-red-500/30',
-                    )}
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="rounded-md bg-muted/50 p-2.5">
-                    <p className="text-muted-foreground mb-1">Status</p>
-                    <p className={cn('font-semibold', BINARY_TEXT[binary])}>
-                      {binary === 'abnormal' ? 'Abnormal' : 'Normal'}
-                    </p>
-                  </div>
-                  <div className="rounded-md bg-muted/50 p-2.5">
-                    <p className="text-muted-foreground mb-1">AI Models</p>
-                    <p className="font-semibold text-foreground">
-                      {node.models?.length || 0} Connected
-                    </p>
-                  </div>
-                  {hasFailedModel && (
-                    <div className="col-span-2 mt-1 flex items-center gap-1.5 rounded-md bg-amber-500/10 px-2.5 py-1.5 font-medium text-amber-600">
-                      <AlertTriangle className="h-3 w-3 shrink-0" />
-                      Model deploy failed
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
-})
+import { PlantMaintenanceButton } from './components/plant-maintenance-button'
 
 interface PlantsPageProps {
   params: Promise<{
@@ -132,16 +38,18 @@ interface PlantsPageProps {
   }>
   searchParams: Promise<{
     nodeId?: string
+    planId?: string
   }>
 }
 
 export default function PlantsPage({ params, searchParams }: PlantsPageProps) {
   const { id } = use(params)
-  const { nodeId } = use(searchParams)
+  const { nodeId: equipmentId, planId } = use(searchParams)
 
   const { state, data, setters, handlers } = usePlantsController(
     id,
-    nodeId ?? null,
+    equipmentId ?? null,
+    planId ?? null,
   )
 
   const panelRef = useRef<HTMLDivElement>(null)
@@ -159,127 +67,239 @@ export default function PlantsPage({ params, searchParams }: PlantsPageProps) {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [state.isPanelOpen, handlers])
 
-  if (data.loading) return null
+  if (data.loading) {
+    return (
+      <div
+        className="flex h-full flex-col overflow-hidden bg-background"
+        aria-busy="true"
+        aria-label="Loading plants"
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-3">
+          <div className="space-y-2">
+            <Skeleton className="h-3.5 w-28" />
+            <Skeleton className="h-5 w-56" />
+          </div>
+          <Skeleton className="h-8 w-64" />
+        </div>
+        <div className="grid flex-1 grid-cols-1 gap-4 p-4 md:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} className="h-36 rounded-xl" />
+          ))}
+        </div>
+      </div>
+    )
+  }
 
   if (data.error) {
     return (
-      <div className="flex flex-1 items-center justify-center text-sm text-destructive">
+      <div className="flex flex-1 items-center justify-center text-sm text-red-700 dark:text-red-400">
         {data.error}
       </div>
     )
   }
 
+  // Binary count through the one rule (alert / warning / abnormal model).
+  const abnormalEquipmentCount = countBinary(
+    data.visibleGridEquipmentList,
+    data.abnormalModelEquipmentIds,
+  ).abnormal
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card/70 px-4 py-3 backdrop-blur">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-3">
         <div className="min-w-0">
-          <div className="mb-1 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            <span>Plants Overview</span>
-            {data.alarmCount > 0 && (
-              <span className="inline-flex items-center gap-1 text-red-500">
-                <AlertTriangle className="h-3 w-3" />
-                {data.alarmCount} Alarm
-              </span>
-            )}
-            {data.warningCount > 0 && (
-              <span className="text-amber-500">
-                {data.warningCount} Warning
+          <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-muted-foreground">
+            <span>{state.viewMode === 'plants' ? 'Plants' : 'Equipment'}</span>
+            {abnormalEquipmentCount > 0 && (
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1',
+                  BINARY_STATUS_META.abnormal.text,
+                )}
+              >
+                <AlertCircle aria-hidden="true" className="size-3.5" />
+                {abnormalEquipmentCount} Abnormal
               </span>
             )}
             {data.deployFailedCount > 0 && (
-              <span className="inline-flex items-center gap-1 text-amber-500">
-                <AlertTriangle className="h-3 w-3" />
-                {data.deployFailedCount} Model Failed
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1',
+                  BINARY_STATUS_META.abnormal.text,
+                )}
+              >
+                <AlertCircle aria-hidden="true" className="size-3.5" />
+                {data.deployFailedCount} Model deploy failed
               </span>
             )}
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
-            <Building2 className="h-4 w-4 shrink-0 text-primary" />
+          <nav
+            aria-label="Breadcrumb"
+            className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm"
+          >
+            <Building2
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-primary"
+            />
 
             {/* Optimizatin 4: เอา Callback มาผูกแทน Arrow Function */}
             <button
+              type="button"
               onClick={handlers.handleResetToPlantsView}
-              className="max-w-40 truncate font-semibold text-foreground hover:text-primary transition-all cursor-pointer"
+              className="max-w-40 cursor-pointer truncate rounded-sm font-semibold text-foreground outline-none transition-colors hover:text-primary focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               {data.selectedWorkspace?.name ?? 'No Workspace'}
             </button>
 
             {data.breadcrumbPlant && (
               <>
-                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50" />
+                <ChevronRight
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 text-muted-foreground"
+                />
                 <button
+                  type="button"
                   onClick={handlers.handleResetToEquipmentView}
-                  className="max-w-36 truncate font-semibold text-foreground hover:text-primary transition-all cursor-pointer"
+                  className="max-w-36 cursor-pointer truncate rounded-sm font-semibold text-foreground outline-none transition-colors hover:text-primary focus-visible:ring-3 focus-visible:ring-ring/50"
                 >
                   {data.breadcrumbPlant.name}
                 </button>
               </>
             )}
 
-            {data.selectedNode && (
+            {data.selectedEquipment && (
               <>
-                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50" />
+                <ChevronRight
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 text-muted-foreground"
+                />
                 <span className="flex items-center gap-2">
-                  <span className="max-w-36 truncate font-semibold text-foreground">
-                    {data.selectedNode.data.name}
+                  <span
+                    aria-current="page"
+                    className="max-w-36 truncate font-semibold text-foreground"
+                  >
+                    {data.selectedEquipment.data.name}
                   </span>
                 </span>
               </>
             )}
-          </div>
+          </nav>
         </div>
 
         <div className="flex items-center gap-2">
           {state.viewMode === 'equipment' && data.selectedPlan && (
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={handlers.handleBack}
-              className="flex h-8 items-center gap-1 rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
-              <ChevronLeft className="h-4 w-4" />
+              <ChevronLeft aria-hidden="true" className="h-4 w-4" />
               All Plants
-            </button>
+            </Button>
           )}
-          <div className="flex h-8 rounded-md border border-border bg-muted/30 p-0.5">
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={state.displayMode}
+            onValueChange={mode => {
+              // A single-type group reports '' when the active item is pressed
+              // again: a view can't be switched off, so ignore it.
+              if (mode === 'map' || mode === 'grid')
+                setters.setDisplayMode(mode)
+            }}
+            aria-label="Plant view"
+          >
             {(['map', 'grid'] as const).map(mode => {
               const Icon = mode === 'map' ? Map : Grid2X2
               return (
-                <button
+                <ToggleGroupItem
                   key={mode}
-                  type="button"
-                  onClick={() => setters.setDisplayMode(mode)}
-                  className={cn(
-                    'flex items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium capitalize text-muted-foreground transition-colors',
-                    state.displayMode === mode &&
-                      'bg-primary text-primary-foreground shadow-sm',
-                  )}
-                  aria-pressed={state.displayMode === mode}
+                  value={mode}
+                  className="cursor-pointer gap-1.5 px-2.5 text-xs capitalize"
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon aria-hidden="true" className="h-3.5 w-3.5" />
                   {mode}
-                </button>
+                </ToggleGroupItem>
               )
             })}
-          </div>
+          </ToggleGroup>
+          {/* Laws of UX: the toolbar is two groups split by a divider
+              (Proximity / Common Region). Left changes how THIS page is
+              viewed; right leaves for, or adds to, the workspace. Data
+              Management uses the sidebar's label and icon (Jakob's Law).
+              The single primary action sits last, where the eye ends
+              (Serial Position Effect). */}
+          <div
+            aria-hidden="true"
+            className="mx-1 hidden h-5 w-px bg-border lg:block"
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            className="hidden gap-1.5 lg:inline-flex"
+            asChild
+          >
+            <Link href={`/analytics/${state.activeWorkspaceId || id}`}>
+              <Database className="h-4 w-4" />
+              Data Management
+            </Link>
+          </Button>
+          {state.viewMode === 'equipment' && data.selectedPlan && (
+            <PlantMaintenanceButton
+              plantId={data.selectedPlan.id}
+              plantName={data.selectedPlan.name}
+            />
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            className="hidden gap-1.5 lg:inline-flex"
+            onClick={handlers.handleOpenAddPlan}
+          >
+            <Plus className="h-4 w-4" />
+            Create Plant
+          </Button>
+          {/* On a narrow window the two secondary actions fold into one
+              menu, so the primary action never wraps off the row. */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="icon-sm"
+                variant="outline"
+                className="lg:hidden"
+                aria-label="More actions"
+              >
+                <MoreHorizontal aria-hidden="true" className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem asChild className="cursor-pointer">
+                <Link href={`/analytics/${state.activeWorkspaceId || id}`}>
+                  <Database aria-hidden="true" className="size-4" />
+                  Data Management
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="cursor-pointer"
+                onSelect={handlers.handleOpenAddPlan}
+              >
+                <Plus aria-hidden="true" className="size-4" />
+                Create Plant
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           {state.viewMode === 'equipment' && state.selectedPlanId && (
             <Button
               size="sm"
-              className="h-8 gap-1.5"
+              className="gap-1.5"
               onClick={handlers.handleOpenAddEquipment}
             >
               <Plus className="h-4 w-4" />
               Add Equipment
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5"
-            onClick={handlers.handleOpenAddPlan}
-          >
-            <Plus className="h-4 w-4" />
-            Create Plant
-          </Button>
         </div>
       </div>
 
@@ -294,63 +314,70 @@ export default function PlantsPage({ params, searchParams }: PlantsPageProps) {
                     ? [data.selectedPlan]
                     : []
               }
-              nodes={data.filteredNodes}
-              workspaceNodes={data.workspaceNodes}
-              zoneNodeKey="planId"
+              equipmentList={data.filteredEquipmentList}
+              workspaceEquipmentList={data.workspaceEquipmentList}
+              zoneEquipmentKey="planId"
               selectedZoneId={state.selectedPlanId}
-              selectedNodeId={state.selectedNodeId}
+              selectedEquipmentId={state.selectedEquipmentId}
               onZoneSelect={handlers.handleZoneSelect}
               onZoneDoubleClick={handlers.handleDrillDown}
-              onNodeClick={handlers.handleNodeClick}
+              onEquipmentClick={handlers.handleEquipmentClick}
               viewMode={state.viewMode}
-              abnormalModelNodeIds={data.abnormalModelNodeIds}
+              abnormalModelEquipmentIds={data.abnormalModelEquipmentIds}
             />
           ) : (
             <EquipmentGridView
-              nodes={data.visibleGridNodes}
-              selectedNodeId={state.selectedNodeId}
-              onNodeClick={handlers.handleNodeClick}
-              failedNodeIds={data.failedNodeIds}
-              abnormalModelNodeIds={data.abnormalModelNodeIds}
+              equipmentList={data.visibleGridEquipmentList}
+              selectedEquipmentId={state.selectedEquipmentId}
+              onEquipmentClick={handlers.handleEquipmentClick}
+              failedEquipmentIds={data.failedEquipmentIds}
+              abnormalModelEquipmentIds={data.abnormalModelEquipmentIds}
             />
           )}
         </main>
 
-        {state.isPanelOpen && (data.selectedNode || data.breadcrumbPlant) && (
-          <>
-            <div
-              className="fixed inset-0 z-10 bg-black/30 sm:hidden"
-              onClick={handlers.handleClosePanel}
-              aria-hidden="true"
-            />
-            <div
-              ref={panelRef}
-              role="dialog"
-              aria-modal="true"
-              aria-label={
-                data.selectedNode
-                  ? `${data.selectedNode.data.name} — equipment details`
-                  : `${data.breadcrumbPlant?.name} — plant details`
-              }
-              tabIndex={-1}
-              className="fixed inset-x-0 bottom-0 z-20 h-[65svh] overflow-hidden rounded-t-2xl outline-none sm:relative sm:inset-auto sm:z-auto sm:h-full sm:rounded-none"
-            >
-              <NodeDetailPanel
-                viewMode={state.inspectorMode}
-                node={data.selectedNode}
-                plan={data.breadcrumbPlant}
-                planNodes={data.filteredNodes.filter(
-                  n => n.planId === state.selectedPlanId,
-                )}
-                workspaceId={state.activeWorkspaceId}
-                onDrillDown={handlers.handleDrillDown}
-                onEditClick={node => handlers.handleOpenEditEquipment(node.id)}
-                onDeleteClick={node => handlers.handleDeleteEquipment(node.id)}
-                onClose={handlers.handleClosePanel}
+        {state.isPanelOpen &&
+          (data.selectedEquipment || data.breadcrumbPlant) && (
+            <>
+              <div
+                className="fixed inset-0 z-10 bg-black/30 sm:hidden"
+                onClick={handlers.handleClosePanel}
+                aria-hidden="true"
               />
-            </div>
-          </>
-        )}
+              <div
+                ref={panelRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={
+                  data.selectedEquipment
+                    ? `${data.selectedEquipment.data.name} — equipment details`
+                    : `${data.breadcrumbPlant?.name} — plant details`
+                }
+                tabIndex={-1}
+                className="fixed inset-x-0 bottom-0 z-20 h-[65svh] overflow-hidden rounded-t-2xl outline-none sm:relative sm:inset-auto sm:z-auto sm:h-full sm:rounded-none"
+              >
+                <EquipmentDetailPanel
+                  viewMode={state.inspectorMode}
+                  equipment={data.selectedEquipment}
+                  plan={data.breadcrumbPlant}
+                  planEquipmentList={data.filteredEquipmentList.filter(
+                    n => n.planId === state.selectedPlanId,
+                  )}
+                  workspaceId={state.activeWorkspaceId}
+                  abnormalModelEquipmentIds={data.abnormalModelEquipmentIds}
+                  modelStatusById={data.modelStatusById}
+                  onDrillDown={handlers.handleDrillDown}
+                  onEditClick={equipment =>
+                    handlers.handleOpenEditEquipment(equipment.id)
+                  }
+                  onDeleteClick={equipment =>
+                    handlers.handleDeleteEquipment(equipment.id)
+                  }
+                  onClose={handlers.handleClosePanel}
+                />
+              </div>
+            </>
+          )}
       </div>
 
       <AddPlanDialog
@@ -370,10 +397,12 @@ export default function PlantsPage({ params, searchParams }: PlantsPageProps) {
       {/* MODEL-SERVE-025-D02. The same form in edit mode (name, type,
           status) — the canvas page it used to live on is gone. */}
       <AddEquipmentDialog
-        open={state.editingNodeId !== null}
+        open={state.editingEquipmentId !== null}
         plantName={data.breadcrumbPlant?.name ?? ''}
-        node={
-          data.workspaceNodes.find(n => n.id === state.editingNodeId) ?? null
+        equipment={
+          data.workspaceEquipmentList.find(
+            n => n.id === state.editingEquipmentId,
+          ) ?? null
         }
         onClose={handlers.handleCloseEditEquipment}
         onSubmit={handlers.handleEditEquipment}

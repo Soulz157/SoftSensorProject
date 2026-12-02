@@ -145,7 +145,6 @@ export function DatasetDetailSheet({
   // one. Passing null (rather than skipping the hook call) keeps hook order
   // stable — each hook no-ops on a null id.
   const datasetId = open ? (dataset?.id ?? null) : null
-  const versionId = open ? (dataset?.currentVersionId ?? null) : null
   const artifactId = open ? (dataset?.currentArtifactId ?? null) : null
   const tags = useMemo(() => dataset?.tags ?? [], [dataset?.tags])
 
@@ -263,7 +262,7 @@ export function DatasetDetailSheet({
   // same "FINAL exists" gate `startExportService` itself enforces
   // server-side (404 otherwise), so a disabled/hidden control here never
   // needs to render a 404 error state.
-  const exportHook = useDatasetExport(datasetId)
+  const exportHook = useDatasetExport(datasetId, dataset?.name)
 
   // Ordered by the DATASET's own tag list, not the sidecar's key order: the
   // Tags section directly above renders `dataset.tags`, and two lists in one
@@ -336,7 +335,7 @@ export function DatasetDetailSheet({
                       disabled={compareBlockedReason !== null}
                       title={
                         compareBlockedReason ??
-                        'Compare against the validation data'
+                        'Compare the training or raw data against the validation data'
                       }
                       onClick={() => setCompareOpen(true)}
                     >
@@ -349,9 +348,18 @@ export function DatasetDetailSheet({
                         Exporting…
                       </Button>
                     ) : exportHook.status === 'ready' ? (
-                      <Button onClick={() => void exportHook.download()}>
-                        <FileDown className="mr-2 h-4 w-4" />
-                        Download CSV
+                      <Button
+                        disabled={exportHook.downloading}
+                        onClick={() => void exportHook.download()}
+                      >
+                        {exportHook.downloading ? (
+                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        ) : (
+                          <FileDown className="mr-2 h-4 w-4" />
+                        )}
+                        {exportHook.downloading
+                          ? 'Downloading…'
+                          : 'Download CSV'}
                       </Button>
                     ) : (
                       <Button onClick={() => void exportHook.start()}>
@@ -808,6 +816,9 @@ export function DatasetDetailSheet({
         artifactId={artifactId}
         availableTags={tags}
         holdout={holdout}
+        // Same as Model Phase 2's Data Review: offers the "Raw (Bronze)"
+        // left side too; `null` makes the modal say why it is unavailable.
+        rawArtifactId={dataset?.adoptedBronzeArtifactId ?? null}
       />
     </Dialog>
   )

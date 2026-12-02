@@ -46,17 +46,23 @@ export interface MetricMeta {
   accent?: (v: number) => string | undefined
 }
 
-const fmt2 = (v: number) =>
+/** Decimals every model metric is shown with (R², RMSE, MAE, SD), on every
+ *  screen that compares models — runs, candidates, CV folds, retrain — so
+ *  two models that differ in the 4th decimal never read as a tie. */
+export const METRIC_DECIMALS = 4
+
+/** A metric value, always 4 decimals: "0.9123", "1,234.5678". */
+export const formatMetric = (v: number): string =>
   v.toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: METRIC_DECIMALS,
+    maximumFractionDigits: METRIC_DECIMALS,
   })
 
 export const METRIC_META: Record<MetricKey, MetricMeta> = {
   r2: {
     label: 'R²',
     hint: 'Coefficient of determination',
-    format: v => v.toFixed(3),
+    format: formatMetric,
     accent: v =>
       v >= 0.85
         ? 'text-emerald-500'
@@ -67,17 +73,17 @@ export const METRIC_META: Record<MetricKey, MetricMeta> = {
   rmse: {
     label: 'RMSE',
     hint: 'Root mean squared error',
-    format: fmt2,
+    format: formatMetric,
   },
   mae: {
     label: 'MAE',
     hint: 'Mean absolute error',
-    format: fmt2,
+    format: formatMetric,
   },
   sd: {
     label: 'SD',
     hint: 'Residual standard deviation',
-    format: fmt2,
+    format: formatMetric,
   },
 }
 

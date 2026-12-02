@@ -69,12 +69,12 @@ export function NotificationDeliveryHistoryDialog({
         if (!next) setPage(1)
       }}
     >
-      <DialogContent className="w-full sm:max-w-5xl">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[85vh] w-full flex-col overflow-hidden sm:max-w-5xl">
+        <DialogHeader className="shrink-0">
           <DialogTitle>Delivery history — {channel.name}</DialogTitle>
         </DialogHeader>
 
-        <div className="rounded-md border border-border overflow-hidden">
+        <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-border">
           <Table className="w-full">
             <TableHeader>
               <TableRow>
@@ -151,7 +151,7 @@ export function NotificationDeliveryHistoryDialog({
         </div>
 
         {data && data.total > PAGE_SIZE && (
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <div className="flex shrink-0 items-center justify-between text-xs text-muted-foreground">
             <span>
               Page {page} of {totalPages}
             </span>

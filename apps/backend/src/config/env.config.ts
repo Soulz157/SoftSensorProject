@@ -1,9 +1,45 @@
+import type { JwtSignOptions } from '@nestjs/jwt';
+
+type JwtExpiry = Extract<NonNullable<JwtSignOptions['expiresIn']>, string>;
+
+const JWT_EXPIRY_RE =
+  /^\d+(\.\d+)? ?(years?|yrs?|y|weeks?|w|days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s|milliseconds?|msecs?|ms)?$/;
+
+function isJwtExpiry(value: string): value is JwtExpiry {
+  return JWT_EXPIRY_RE.test(value);
+}
+
+function optionalNumber(raw: string | undefined): number | undefined {
+  return raw === undefined || raw === '' ? undefined : Number(raw);
+}
+
+function containerRuntime(raw: string | undefined): 'docker' | 'aca' {
+  const value = raw?.trim() || 'docker';
+  if (value !== 'docker' && value !== 'aca') {
+    throw new Error(`CONTAINER_RUNTIME="${value}" must be "docker" or "aca".`);
+  }
+  return value;
+}
+
+/** Access-token lifetime from JWT_ACCESS_EXPIRES (e.g. "30m", "1h"),
+ * defaulting to 30 minutes. A malformed value fails at boot rather than at
+ * the first login, where jsonwebtoken would throw on every sign. */
+function accessTokenExpiry(raw: string | undefined): JwtExpiry {
+  const value = raw?.trim() || '30m';
+  if (!isJwtExpiry(value)) {
+    throw new Error(
+      `JWT_ACCESS_EXPIRES="${value}" is not a duration like "30m" or "1h".`,
+    );
+  }
+  return value;
+}
+
 export const env = {
   JWT_SECRET: process.env.JWT_SECRET!,
   JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET!,
   JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET!,
   JWT_REFRESH_EXPIRES_IN: process.env.JWT_REFRESH_EXPIRES_IN!,
-  JWT_ACCESS_EXPIRES: process.env.JWT_ACCESS_EXPIRES!,
+  JWT_ACCESS_EXPIRES: accessTokenExpiry(process.env.JWT_ACCESS_EXPIRES),
   JWT_REFRESH_EXPIRES: process.env.JWT_REFRESH_EXPIRES!,
   // Base URL of the FastAPI data-connector service (server-side only).
   PYTHON_API_URL: process.env.PYTHON_API_URL ?? 'http://localhost:8000',
@@ -119,10 +155,8 @@ export const env = {
 
   // MODEL-SERVE-002. Shared secret the apps/serving process presents to
   // reach the descriptor endpoints (`ServingTokenGuard`) — not a JWT,
-  // because JwtAccessStrategy's `validate()` carries an unconditional
-  // 100ms delay (strategies/jwt-access.strategy.ts) that has no business
-  // being on a path whose whole point is being bounded, and a serving
-  // process is not a logged-in user. No default: an unset token must fail
+  // because a serving process is not a logged-in user. No default: an
+  // unset token must fail
   // closed, never silently accept every bearer value.
   SERVING_API_TOKEN: process.env.SERVING_API_TOKEN,
 
@@ -134,6 +168,13 @@ export const env = {
   // base URL and not a credential — nothing here fails closed, because
   // there is nothing to fail closed ON.
   SERVING_API_URL: process.env.SERVING_API_URL ?? 'http://localhost:8100',
+  // MODEL-IMPORT-004. The dedicated, isolated serving instance for models a
+  // user uploaded (apps/serving with SERVING_MODE=imported). DELIBERATELY NO
+  // DEFAULT and no fallback to SERVING_API_URL: loading an uploaded pickle
+  // executes its author's code in the process that loads it, so when this is
+  // unset an uploaded model is REFUSED rather than quietly served by the
+  // shared instance.
+  SERVING_IMPORTED_API_URL: process.env.SERVING_IMPORTED_API_URL ?? '',
 
   // How often the driver WAKES, which is not how often a model is scored:
   // each schedule carries its own `livePredictCadenceMinutes` (default 10,
@@ -150,29 +191,24 @@ export const env = {
   // and DRIFT_CRITICAL_SD with the z-score mean-shift drift signal. PSI
   // (below) is the only input-drift metric.
 
-  // MODEL-SERVE-001-T13. PSI thresholds — 0.1/0.25 are the CONVENTIONAL
-  // credit-scoring cutoffs (commonly cited: <0.1 stable, 0.1-0.25 moderate
-  // shift, >0.25 major shift), never measured against this project's own
-  // process data (T13's own explicit warning: writing these on screen as
-  // if measured would be "a guess wearing a formula", the exact defect
-  // MODEL-FLOW-020's finding 3 names) — the UI must label them as
-  // convention, not fact. PSI_MIN_SAMPLES_PER_BIN is T13's own resolved
-  // openDecision #2: below `binCount * PSI_MIN_SAMPLES_PER_BIN` live
-  // samples, a PSI figure is not published at all (INSUFFICIENT_DATA,
-  // never a numeric value at noise-level sample sizes).
-  PSI_WARN: Number(process.env.PSI_WARN ?? 0.1),
-  PSI_CRITICAL: Number(process.env.PSI_CRITICAL ?? 0.25),
-  PSI_MIN_SAMPLES_PER_BIN: Number(process.env.PSI_MIN_SAMPLES_PER_BIN ?? 20),
-  // MODEL-SERVE-029. Out-of-range grading — the share of live samples
-  // (percent of liveTotal) outside a tag's frozen trained edges, graded by
-  // its own rule beside PSI because PSI's formula cannot see that mass at
-  // all (the reference has no below/above bin to compare against). 5/20
-  // are a CONVENTIONAL starting point chosen 2026-10-05, not measured
-  // against this plant's data — label them as convention, like PSI_WARN.
-  PSI_OUT_OF_RANGE_WARN_PCT: Number(process.env.PSI_OUT_OF_RANGE_WARN_PCT ?? 5),
-  PSI_OUT_OF_RANGE_CRITICAL_PCT: Number(
-    process.env.PSI_OUT_OF_RANGE_CRITICAL_PCT ?? 20,
+  // MODEL-SERVE-036. Input drift by training range (replaces PSI): the share
+  // of live values outside a tag's training [min, max]. 5/20 are a
+  // CONVENTIONAL starting point (chosen 2026-10-05 for MODEL-SERVE-029), not
+  // measured against this plant's data — the UI labels them as convention.
+  // The PSI_OUT_OF_RANGE_* names are still read as a fallback so deployed
+  // .env files keep their values.
+  INPUT_DRIFT_OUT_OF_RANGE_WARN_PCT: Number(
+    process.env.INPUT_DRIFT_OUT_OF_RANGE_WARN_PCT ??
+      process.env.PSI_OUT_OF_RANGE_WARN_PCT ??
+      5,
   ),
+  INPUT_DRIFT_OUT_OF_RANGE_CRITICAL_PCT: Number(
+    process.env.INPUT_DRIFT_OUT_OF_RANGE_CRITICAL_PCT ??
+      process.env.PSI_OUT_OF_RANGE_CRITICAL_PCT ??
+      20,
+  ),
+  // Below this many live values a tag is INSUFFICIENT_DATA, never graded.
+  INPUT_DRIFT_MIN_SAMPLES: Number(process.env.INPUT_DRIFT_MIN_SAMPLES ?? 30),
 
   // MODEL-SERVE-006. The scheduler tick — same `<= 0` disables / `.unref()`
   // shape ModelDraftCleanupAdminService's own MODEL_DRAFT_SWEEP_INTERVAL_MS
@@ -182,6 +218,29 @@ export const env = {
   INFERENCE_TICK_INTERVAL_MS: Number(
     process.env.INFERENCE_TICK_INTERVAL_MS ?? 300_000,
   ),
+  // Data source health probe: how often DataSourceHealthService runs Test
+  // Connection against every source shared to a workspace. 15 min keeps the
+  // load on a plant's PI server to ~4 calls/hour per source. `<= 0` disables
+  // it, same shape as the ticks above.
+  DATA_SOURCE_PROBE_INTERVAL_MS: Number(
+    process.env.DATA_SOURCE_PROBE_INTERVAL_MS ?? 900_000,
+  ),
+  // CSV data sources: the largest file one upload may carry (10 GiB). The
+  // python connector reads the SAME variable as its backstop. The file is
+  // streamed to a temp file here and on to python, never held in memory, so
+  // the real bound is free disk in os.tmpdir() (and python's temp dir), plus
+  // whatever the proxy in front allows (nginx client_max_body_size, ingress
+  // timeouts) — those live outside this repo.
+  CSV_MAX_UPLOAD_BYTES: Number(
+    process.env.CSV_MAX_UPLOAD_BYTES ?? 10 * 1024 * 1024 * 1024,
+  ),
+  // MODEL-IMPORT-003. The largest model file (.joblib / .pkl) one upload may
+  // carry, in MB. A fitted scikit-learn Pipeline is normally a few MB to a few
+  // hundred; a random forest on wide data can reach more. The python connector
+  // keeps its own, larger ceiling (MODEL_IMPORT_MAX_UPLOAD_BYTES, 1 GiB) as a
+  // backstop. Streamed to a temp file, never held in memory.
+  MODEL_IMPORT_MAX_UPLOAD_BYTES:
+    Number(process.env.MODEL_IMPORT_MAX_UPLOAD_MB ?? 256) * 1024 * 1024,
   // Per-model defaults when a schedule doesn't set its own — T04's own
   // ingestion lag is NEVER zero and NEVER derived from the cadence; 15 is a
   // CHOSEN default (PI unreachable from dev to measure worst-case tag
@@ -199,9 +258,54 @@ export const env = {
   INFERENCE_BACKFILL_HORIZON_HOURS: Number(
     process.env.INFERENCE_BACKFILL_HORIZON_HOURS ?? 48,
   ),
-  // Containers spawned per tick, across all schedules — bounds a first
-  // boot with a long backfill horizon from spawning dozens at once.
-  INFERENCE_MAX_CONCURRENCY: Number(process.env.INFERENCE_MAX_CONCURRENCY ?? 1),
+  // CONTAINER-QUEUE-001. Windows fetched from PI at once, before they queue
+  // for a container. Not a container limit; ContainerDispatchService owns that.
+  INFERENCE_PREP_CONCURRENCY: Number(
+    process.env.INFERENCE_PREP_CONCURRENCY ?? 2,
+  ),
+  // CONTAINER-QUEUE-001. Server-only: the URL carries the Redis password.
+  REDIS_URL: process.env.REDIS_URL ?? 'redis://localhost:6379',
+  // AZURE-HOST-001. Where train/score/batch/infer containers run: the local
+  // Docker socket, or Azure Container Apps Job executions.
+  CONTAINER_RUNTIME: containerRuntime(process.env.CONTAINER_RUNTIME),
+  // Full resource id of the trainer job. Required when CONTAINER_RUNTIME=aca.
+  ACA_JOB_RESOURCE_ID: process.env.ACA_JOB_RESOURCE_ID ?? '',
+  // The admission ceiling on ACA, where there is no host to measure. Keeps
+  // concurrent executions, and the bill, bounded.
+  ACA_MAX_CPUS: Number(process.env.ACA_MAX_CPUS ?? 8),
+  ACA_MAX_MEMORY_BYTES: Number(
+    process.env.ACA_MAX_MEMORY_BYTES ?? 16 * 1024 ** 3,
+  ),
+  ACA_POLL_INTERVAL_MS: Number(process.env.ACA_POLL_INTERVAL_MS ?? 15_000),
+  // Set either to override what Docker reports for the host.
+  CONTAINER_BUDGET_CPUS: optionalNumber(process.env.CONTAINER_BUDGET_CPUS),
+  CONTAINER_BUDGET_MEMORY_BYTES: optionalNumber(
+    process.env.CONTAINER_BUDGET_MEMORY_BYTES,
+  ),
+  // Left for Postgres, MinIO and Redis when the budget comes from Docker.
+  CONTAINER_HOST_RESERVE_CPUS: Number(
+    process.env.CONTAINER_HOST_RESERVE_CPUS ?? 1,
+  ),
+  CONTAINER_HOST_RESERVE_MEMORY_BYTES: Number(
+    process.env.CONTAINER_HOST_RESERVE_MEMORY_BYTES ?? 1.5 * 1024 ** 3,
+  ),
+  // Train and batch may not use this slice: room for one inference container.
+  CONTAINER_HELD_CPUS: Number(process.env.CONTAINER_HELD_CPUS ?? 1),
+  CONTAINER_HELD_MEMORY_BYTES: Number(
+    process.env.CONTAINER_HELD_MEMORY_BYTES ?? 1024 ** 3,
+  ),
+  CONTAINER_MAX_ACTIVE_PER_WORKSPACE: Number(
+    process.env.CONTAINER_MAX_ACTIVE_PER_WORKSPACE ?? 2,
+  ),
+  CONTAINER_QUEUE_RECHECK_MS: Number(
+    process.env.CONTAINER_QUEUE_RECHECK_MS ?? 3_000,
+  ),
+  CONTAINER_QUEUE_SWEEP_MS: Number(
+    process.env.CONTAINER_QUEUE_SWEEP_MS ?? 60_000,
+  ),
+  CONTAINER_QUEUE_MAX_WAIT_MS: Number(
+    process.env.CONTAINER_QUEUE_MAX_WAIT_MS ?? 24 * 60 * 60 * 1000,
+  ),
   // Below this row count (post drop_bad_feature_rows), a window is SKIPPED
   // rather than scored — a real terminal status, not a synonym for FAILED
   // (T01's own finding). Default is half an hourly window at the observed
@@ -277,6 +381,10 @@ export const env = {
     process.env.NOTIFY_DELIVERY_MAX_ATTEMPTS ?? 5,
   ),
   NOTIFY_SEND_TIMEOUT_MS: Number(process.env.NOTIFY_SEND_TIMEOUT_MS ?? 10_000),
+  // Daily summary (Teams / e-mail): the plant-local hour (Bangkok, +07:00 —
+  // lib/plant-time.ts) after which each subscribed channel gets its one
+  // summary of the last 24 h. `< 0` disables the sweep.
+  NOTIFY_DAILY_SUMMARY_HOUR: Number(process.env.NOTIFY_DAILY_SUMMARY_HOUR ?? 8),
 
   // The link a notification points at (models/[id]) — the first env var this
   // codebase has needed for "where does the frontend live", since every
@@ -290,7 +398,25 @@ export const env = {
   NOTIFY_EVENT_RETENTION_DAYS: Number(
     process.env.NOTIFY_EVENT_RETENTION_DAYS ?? 90,
   ),
+  // The workspace Activity log is evidence of who did what, so it is kept far
+  // longer than the notification history above. Same safety: `<= 0` skips the
+  // delete rather than wiping the table.
+  WORKSPACE_LOG_RETENTION_DAYS: Number(
+    process.env.WORKSPACE_LOG_RETENTION_DAYS ?? 365,
+  ),
+  // The Summary tab reads up to a calendar year back, so its daily snapshots
+  // outlive the 90-day notification history. `<= 0` keeps them forever.
+  DAILY_SUMMARY_RETENTION_DAYS: Number(
+    process.env.DAILY_SUMMARY_RETENTION_DAYS ?? 400,
+  ),
   NOTIFY_RETENTION_SWEEP_INTERVAL_MS: Number(
     process.env.NOTIFY_RETENTION_SWEEP_INTERVAL_MS ?? 6 * 60 * 60 * 1000,
+  ),
+
+  // Subscription expiry: how often the sweep looks for plans that are close
+  // to, or past, their endDate. Hourly is plenty — thresholds are in days.
+  // `<= 0` disables the sweep (nothing is notified or expired).
+  SUBSCRIPTION_SWEEP_INTERVAL_MS: Number(
+    process.env.SUBSCRIPTION_SWEEP_INTERVAL_MS ?? 60 * 60 * 1000,
   ),
 };

@@ -14,6 +14,8 @@ import { readModelConfig, configTargets } from '@/lib/model-config'
 import { buildInputFeatureRows } from '@/lib/model-input-features'
 import type { TimeRange } from '@/lib/mock-readings'
 import { Card } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { DataSourceImpactDialog } from '@/components/data-source/data-source-impact-dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TimeRangeToggle } from './monitoring/time-range-toggle'
 import { TargetSummary } from './input-data/target-summary'
@@ -21,6 +23,9 @@ import { InputFeatureTable } from './input-data/input-feature-table'
 
 interface Props {
   model: AIModel
+  /** MODEL-IMPORT-020. The live version was uploaded: calculated inputs
+   *  are shown by their equation, not the model's description name. */
+  uploaded?: boolean
   /**
    * MODEL-SERVE-001-T30. Frozen tag names from the page's OWN health read
    * (`useInferenceStatus`), passed down rather than re-fetched here: the
@@ -41,8 +46,8 @@ interface Props {
 
 /**
  * The trained X feature list (`featureColumns`, from `GET
- * .../input-schema`) plus the Y target, each X row carrying a live PSI
- * drift status, its last logged value, and when it was last seen.
+ * .../input-schema`) plus the Y target, each X row carrying a live
+ * out-of-range drift status, its last logged value, and when it was last seen.
  *
  * This used to read ONLY `points[].features` off the single most recent
  * `/predict` request (see git history) — a model with no served traffic
@@ -57,15 +62,20 @@ interface Props {
  * failure — both wrong for a display read on a model that may not be
  * deployed yet.
  *
- * `usePredictionMonitoring`'s `psi`/`points` are still the traffic side:
+ * `usePredictionMonitoring`'s `inputDrift`/`points` are still the traffic side:
  * they answer "is this feature's live input healthy" and "what was its
  * last value", overlaid onto the schema's authoritative column list by
  * `buildInputFeatureRows` — a left join, so a column with no traffic still
  * renders (status UNKNOWN, value/seen em-dash) instead of disappearing.
  */
-export function InputDataTab({ model, frozenColumns, frozenSince }: Props) {
+export function InputDataTab({
+  model,
+  frozenColumns,
+  frozenSince,
+  uploaded = false,
+}: Props) {
   const [range, setRange] = useState<TimeRange>('24h')
-  const { points, pointsLoading, pointsTruncated, psi } =
+  const { points, pointsLoading, pointsTruncated, inputDrift } =
     usePredictionMonitoring(model, range)
   const {
     schema,
@@ -76,6 +86,7 @@ export function InputDataTab({ model, frozenColumns, frozenSince }: Props) {
   // reaches PI, so it is allowed to fail on its own without blanking the
   // feature list.
   const { status: piStatus } = useModelInputStatus(model.id)
+  const [impactOpen, setImpactOpen] = useState(false)
 
   // MODEL-SERVE-009-T04. The scheduled fetch's OWN per-tag record. A THIRD
   // read beside the schema and the PI snapshot, and separate from both on
@@ -111,14 +122,22 @@ export function InputDataTab({ model, frozenColumns, frozenSince }: Props) {
       featureColumns: schema.featureColumns,
       versionId: schema.versionId,
       points,
-      psi,
+      inputDrift,
       piStatus,
       derivedFeatures: schema.derivedFeatures,
       frozenColumns,
       tagObservations,
       frozenSince,
     })
-  }, [schema, points, psi, piStatus, frozenColumns])
+  }, [
+    schema,
+    points,
+    inputDrift,
+    piStatus,
+    frozenColumns,
+    tagObservations,
+    frozenSince,
+  ])
 
   const latest = points[points.length - 1] ?? null
 
@@ -170,13 +189,37 @@ export function InputDataTab({ model, frozenColumns, frozenSince }: Props) {
       {schema?.featureColumns && (
         <p className="text-xs text-muted-foreground">
           Status is PI&apos;s own quality flag for each tag, read live — for a
-          derived feature, its source tags&apos; verdict. Drift (PSI) is a
-          separate question: how far live inputs have moved from this
-          version&apos;s training distribution.
+          derived feature, its source tags&apos; verdict. Out of range is a
+          separate question: how much of each input&apos;s live data falls
+          outside the range this version was trained on.
           {piStatus?.unavailableReason
             ? ` Status unavailable: ${piStatus.unavailableReason}`
             : ''}
         </p>
+      )}
+
+      {piStatus?.sourceId && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setImpactOpen(true)}
+          >
+            <Database className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+            View source tags &amp; models
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            Which other models read the same tags
+          </span>
+          {impactOpen && (
+            <DataSourceImpactDialog
+              sourceId={piStatus.sourceId}
+              onOpenChange={open => {
+                if (!open) setImpactOpen(false)
+              }}
+            />
+          )}
+        </div>
       )}
 
       <Card className="overflow-hidden border-border bg-card">
@@ -208,13 +251,14 @@ export function InputDataTab({ model, frozenColumns, frozenSince }: Props) {
           </div>
         ) : (
           // `rows` is already the full `featureColumns` list at this point
-          // — a left join, never conditioned on `points`/`psi` having
+          // — a left join, never conditioned on `points`/`inputDrift` having
           // resolved — so the table renders immediately and its status
-          // column fills in as PSI/traffic loads, rather than blocking
+          // column fills in as drift/traffic loads, rather than blocking
           // the whole X list behind a second spinner.
           <InputFeatureTable
             rows={rows}
-            psiThresholds={psi?.basis.thresholds}
+            driftThresholds={inputDrift?.basis.thresholds}
+            equationAsName={uploaded}
           />
         )}
       </Card>

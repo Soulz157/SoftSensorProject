@@ -45,9 +45,16 @@ export function AppLayout({ children }: AppLayoutProps) {
         onToggleCollapse={() => setSidebarCollapsed(prev => !prev)}
         onCreateWorkspace={() => setCreateDialogOpen(true)}
       />
-      <div className="flex flex-1 flex-col overflow-hidden">
+      {/* min-w-0: a flex item will not shrink below its content's width by
+          default, so one long unbreakable string on a page squeezed the
+          sidebar instead of wrapping or scrolling inside the page. */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <Navbar onMenuClick={() => setSidebarOpen(true)} />
-        <main className="flex-1 overflow-y-auto">{children}</main>
+        {/* relative: absolutely positioned children (e.g. `sr-only` file
+            inputs) otherwise take the viewport as containing block, escape
+            this scroll box and make the whole document scroll, carrying the
+            sidebar away with it. */}
+        <main className="relative flex-1 overflow-y-auto">{children}</main>
       </div>
 
       <CreateWorkspaceDialog

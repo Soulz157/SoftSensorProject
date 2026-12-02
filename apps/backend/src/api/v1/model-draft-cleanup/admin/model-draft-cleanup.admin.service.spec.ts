@@ -3,10 +3,17 @@ import { Logger } from '@nestjs/common';
 import { ModelDraftCleanupAdminService } from './model-draft-cleanup.admin.service';
 import { postToPython } from '@/lib/python-client';
 import { env } from '@/config/env.config';
+import { reclaimDraftImports } from '@/lib/model-import-reclaim';
 
 jest.mock('@/lib/python-client', () => ({
   postToPython: jest.fn(),
   PYTHON_TIMEOUT: { test: 1, metadata: 2, fetch: 3, preprocess: 4 },
+}));
+
+// MODEL-IMPORT-006-T05. The upload path's reclaim has its own spec; here it
+// only has to be called, and to keep a draft eligible when it fails.
+jest.mock('@/lib/model-import-reclaim', () => ({
+  reclaimDraftImports: jest.fn().mockResolvedValue({ files: 0, artifacts: 0 }),
 }));
 
 jest.mock('@/config/env.config', () => ({
@@ -21,6 +28,9 @@ jest.mock('@/config/env.config', () => ({
 }));
 
 const post = postToPython as jest.MockedFunction<typeof postToPython>;
+const reclaimImports = reclaimDraftImports as jest.MockedFunction<
+  typeof reclaimDraftImports
+>;
 
 const NOW = new Date('2026-08-31T00:00:00.000Z');
 const OLD = new Date('2026-08-01T00:00:00.000Z'); // > 168h before NOW
@@ -327,6 +337,50 @@ describe('ModelDraftCleanupAdminService', () => {
       service.onApplicationShutdown();
       warnSpy.mockRestore();
       env.MODEL_DRAFT_SWEEP_INTERVAL_MS = 0;
+    });
+  });
+
+  describe("MODEL-IMPORT-006-T05: an abandoned draft's upload leftovers", () => {
+    it('reclaims the uploaded file and import dataset with the runs, then stamps', async () => {
+      post.mockResolvedValue({ prefix: 'drafts/d1/runs/', deleted: 3 });
+      reclaimImports.mockResolvedValue({ files: 1, artifacts: 2 });
+      const prisma = buildPrismaMock([
+        draft({
+          id: 'd1',
+          updatedAt: OLD,
+          trainingRuns: [{ id: 'r1', status: 'SUCCEEDED', modelId: null }],
+        }),
+      ]);
+
+      await makeService(prisma).run({ dryRun: false, now: NOW } as never);
+
+      expect(reclaimImports).toHaveBeenCalledWith(prisma, 'd1');
+      expect(prisma.modelDraft.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'd1' },
+          data: expect.objectContaining({ status: 'ABANDONED' }),
+        }),
+      );
+    });
+
+    it('leaves the draft unstamped, to retry next pass, when that reclaim fails', async () => {
+      post.mockResolvedValue({ prefix: 'drafts/d1/runs/', deleted: 3 });
+      reclaimImports.mockRejectedValueOnce(new Error('connector down'));
+      const prisma = buildPrismaMock([
+        draft({
+          id: 'd1',
+          updatedAt: OLD,
+          trainingRuns: [{ id: 'r1', status: 'SUCCEEDED', modelId: null }],
+        }),
+      ]);
+
+      const res = await makeService(prisma).run({
+        dryRun: false,
+        now: NOW,
+      } as never);
+
+      expect(prisma.modelDraft.update).not.toHaveBeenCalled();
+      expect(res).toMatchObject({ failed: 1 });
     });
   });
 });

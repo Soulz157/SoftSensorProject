@@ -182,6 +182,59 @@ def to_model_ready(
     return out, scaling_params
 
 
+#: MODEL-IMPORT-001. Algorithms whose stored model takes RAW tag values: an
+#: uploaded scikit-learn Pipeline carries its own preprocessing, so the
+#: platform must not scale (or round) what reaches it. `algorithm` is already
+#: on every descriptor, run manifest and claim, so this marker needs no new
+#: field anywhere. Every other algorithm trains on scaled values and goes
+#: through `to_model_ready` exactly as before.
+RAW_INPUT_ALGORITHMS: frozenset[str] = frozenset({"imported"})
+
+
+def takes_raw_input(algorithm: str | None) -> bool:
+    return algorithm in RAW_INPUT_ALGORITHMS
+
+
+def assert_model_input_coverage(
+    tags: list[str],
+    scalers: Mapping[str, str],
+    scaling_params: Mapping[str, Mapping[str, float]],
+    *,
+    algorithm: str | None = None,
+) -> None:
+    """`assert_scaling_coverage` for a model's prediction path. A raw-input
+    model records no scaling params and needs none, so it has nothing to
+    cover; every other algorithm is checked exactly as before."""
+    if takes_raw_input(algorithm):
+        return
+    assert_scaling_coverage(tags, scalers, scaling_params)
+
+
+def to_model_input(
+    df: pd.DataFrame,
+    tags: list[str],
+    scalers: Mapping[str, str],
+    fitted_params: Mapping[str, Mapping[str, float]] | None = None,
+    *,
+    algorithm: str | None = None,
+) -> tuple[pd.DataFrame, dict[str, dict[str, float]]]:
+    """`to_model_ready` for a model's prediction path.
+
+    A raw-input model gets the tag columns as float64 and nothing else — no
+    scaling, and NOT the `"none"` scaler either, which rounds every value to
+    3 decimals and would corrupt a small-magnitude tag. Non-finite values
+    pass through for the pipeline's own imputer to deal with. Every other
+    algorithm is delegated to `to_model_ready` unchanged.
+    """
+    if not takes_raw_input(algorithm):
+        return to_model_ready(df, tags, scalers, fitted_params)
+    out = df.copy()
+    for tag in tags:
+        if tag in out.columns:
+            out[tag] = out[tag].to_numpy(dtype="float64")
+    return out, {}
+
+
 class NotInvertibleError(ValueError):
     """A recorded scaler whose transform cannot be undone from what it stored.
 

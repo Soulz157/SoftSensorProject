@@ -1,3 +1,4 @@
+import { derivedFeatureDisplays } from '@/lib/feature-display';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '@softsensor/prisma';
 import { AppException } from '@softsensor/common';
@@ -6,6 +7,7 @@ import {
   readFeatureSpec,
 } from '@/lib/python-preprocess-client';
 import { canReadWithGrant } from '@/lib/workspace-permission';
+import { baselineResidualSd } from '@/lib/model-version-residual-sd';
 
 /**
  * The Input Data tab's read of a saved Model's trained schema — the
@@ -151,6 +153,9 @@ export class ModelInputSchemaAuthorizedService {
           rmse: readMetric(version.metrics, 'rmse'),
           r2: readMetric(version.metrics, 'r2'),
           mae: readMetric(version.metrics, 'mae'),
+          // The test split's residual SD — the reference the Residual chart
+          // draws its ±SD guardrails with until live data has its own.
+          sd: baselineResidualSd(version.metrics),
         },
         featureColumns,
         unavailableReason,
@@ -211,7 +216,9 @@ export class ModelInputSchemaAuthorizedService {
    *  T12. Widened from `resolveScalingParams` (which this replaces) to also
    *  return each `formula` feature's human-readable equation — one MinIO
    *  read already made for `scalingParams`, so this is not a second I/O
-   *  call. Scoped to `kind === 'formula'` deliberately: `config.display` and
+   *  call. MODEL-IMPORT-020: see lib/feature-display.ts (formula display,
+   *  rebuilt from expr + vars when absent; lag/rolling/delta of a formula).
+   *  Originally scoped to `kind === 'formula'` deliberately: `config.display` and
    *  `config.vars` are formula's OWN config keys (feature_spec_service.py's
    *  `build_feature_spec`); `ratio`/`arith`/`lag`/`delta`/`rolling` carry
    *  different config shapes (feature_service.py's `_compute_feature_column`
@@ -223,24 +230,7 @@ export class ModelInputSchemaAuthorizedService {
   }> {
     try {
       const { spec } = await readFeatureSpec(goldObjectKey);
-      const derivedFeatures = (spec.features ?? [])
-        .filter(
-          (
-            f,
-          ): f is typeof f & {
-            name: string;
-            kind: 'formula';
-            config: { display: string };
-          } =>
-            f.kind === 'formula' &&
-            typeof f.name === 'string' &&
-            typeof f.config?.display === 'string',
-        )
-        .map((f) => ({
-          name: f.name,
-          kind: f.kind,
-          display: f.config.display,
-        }));
+      const derivedFeatures = derivedFeatureDisplays(spec.features ?? []);
       return {
         scalingParams: spec.scalingParams ?? null,
         derivedFeatures,

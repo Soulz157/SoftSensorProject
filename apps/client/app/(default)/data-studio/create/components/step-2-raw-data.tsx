@@ -26,7 +26,10 @@ import { usePreloadedProgress } from '@/hooks/dataset/use-preloaded-progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useCsvMaterialize } from '@/hooks/dataset/use-csv-materialize'
+import { useCsvSourceRows } from '@/hooks/dataset/use-csv-source-rows'
+import { CsvSourceRowsStatus } from './csv-source-rows-status'
 import { useDatasetStudioFetch } from '@/hooks/dataset/use-dataset-studio-fetch'
+import { useDatasetResumeRefetch } from '@/hooks/dataset/use-dataset-resume-refetch'
 import { useDatasetStudioPreview } from '@/hooks/dataset/use-dataset-studio-preview'
 import { useSourceConnectionVerify } from '@/hooks/dataset/use-source-connection-verify'
 import { ConnectionVerifyPanel } from './source-configs/connection-verify-panel'
@@ -56,11 +59,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { RawReadingsTable } from './raw-readings-table'
+import { LabStaleNotice } from './lab-stale-notice'
 import { EditLockBanner } from './step-1-tags'
 import {
   SourceFetchConfigCard,
   configFromSource,
   defaultConfigForKind,
+  refreshIdentityFields,
 } from './source-configs/source-fetch-config-card'
 import { UseDatasetPipelineNavResult } from '@/hooks/dataset/use-dataset-pipeline-nav'
 
@@ -100,14 +105,20 @@ export function Step2RawData({ nav }: Props) {
   const range = nav.timeRange
   const raw = useAtomValue(dwRawDatasetAtom)
   const fetch = useDatasetStudioFetch()
+  // DS-LAKE-037. After a draft resume, re-run this same fetch and then jump to
+  // the step the user left; a no-op in every other session.
+  useDatasetResumeRefetch(fetch, fetchTags, range)
   // All-CSV runs need no fetch — this materializes the uploaded file into the
   // raw dataset and settles the fetch state, so the step gate passes untouched.
   const csv = useCsvMaterialize()
+  // A CSV SOURCE (as opposed to a file uploaded in Step 1) supplies its rows from
+  // the server; this loads them into the same atoms `useCsvMaterialize` reads.
+  const csvRows = useCsvSourceRows()
   const preview = useDatasetStudioPreview()
   const verify = useSourceConnectionVerify()
   const [customInterval, setCustomInterval] = useAtom(dwCustomIntervalAtom)
 
-  const selectedSources = useAtomValue(dwSelectedSourcesAtom)
+  const [selectedSources, setSelectedSources] = useAtom(dwSelectedSourcesAtom)
 
   const [sourceConfigs, setSourceConfigs] = useAtom(dwSourceFetchConfigsAtom)
   const [fetchConfig, setFetchConfig] = useAtom(dwFetchConfigAtom)
@@ -139,7 +150,10 @@ export function Step2RawData({ nav }: Props) {
   const advanceOnDone = useRef(false)
 
   const now = new Date()
+  // Top of the hour, so the default window starts on a bucket boundary rather
+  // than on whatever minute the page was opened.
   const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000)
+  oneHourAgo.setMinutes(0, 0, 0)
 
   // MODEL-SERVE-017. The earliest start a retrain-built dataset may have, as
   // a `datetime-local` value. Formatted field by field in LOCAL time, never
@@ -160,13 +174,19 @@ export function Step2RawData({ nav }: Props) {
     )
   }, [retrainCutTimestamp])
 
-  // Defaults to one hour ago — EXCEPT in a retrain session, where that is
-  // almost always before the split boundary and would open the step on a
-  // window the server refuses. Computed above for exactly this reason.
-  const [customFrom, setCustomFrom] = useState(
+  // Defaults to the top of the hour one hour ago — EXCEPT in a retrain
+  // session, where that is almost always before the split boundary and would
+  // open the step on a window the server refuses. Computed above for exactly
+  // this reason.
+  const [defaultFrom] = useState(
     () => retrainMinStart ?? toDateTimeLocal(oneHourAgo),
   )
-  const [customTo, setCustomTo] = useState(() => toDateTimeLocal(now))
+  const [defaultTo] = useState(() => toDateTimeLocal(now))
+  // The atom is the single source of truth: the pickers show exactly the
+  // window `useDatasetStudioFetch` will send, also after a remount or a draft
+  // resume. The defaults only stand in until the init effect below writes them.
+  const customFrom = nav.customDateRange?.from ?? defaultFrom
+  const customTo = nav.customDateRange?.to ?? defaultTo
 
   // How far the Interval calendars page. Nothing is fetched yet, so there is
   // no first reading to bound by: the retrain split floor when there is one,
@@ -221,12 +241,10 @@ export function Step2RawData({ nav }: Props) {
   }
 
   const handleCustomFromChange = (v: string) => {
-    setCustomFrom(v)
     nav.setCustomRange(v, customTo)
   }
 
   const handleCustomToChange = (v: string) => {
-    setCustomTo(v)
     nav.setCustomRange(customFrom, v)
   }
 
@@ -312,6 +330,21 @@ export function Step2RawData({ nav }: Props) {
               fetching. CSV uploaded successfully — ready to continue.
             </span>
           </div>
+          {csvRows.state.status === 'done' && csvRows.state.interval && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-md bg-muted p-2.5 text-xs text-muted-foreground"
+            >
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                The whole file is averaged into {csvRows.state.interval} steps,
+                and the dataset is built from the same averages on the server. A
+                step with no reading shows as missing.
+                {csvRows.state.truncated &&
+                  ` Only the first ${csvRows.state.rowLimit.toLocaleString()} steps are shown here; choose fewer tags to see more.`}
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -331,13 +364,27 @@ export function Step2RawData({ nav }: Props) {
               onChange={cfg =>
                 setSourceConfigs(prev => ({ ...prev, [source.id]: cfg }))
               }
+              onSourceUpdate={updated => {
+                setSelectedSources(prev =>
+                  prev.map(s => (s.id === updated.id ? updated : s)),
+                )
+                setSourceConfigs(prev => ({
+                  ...prev,
+                  [updated.id]: refreshIdentityFields(
+                    prev[updated.id],
+                    updated,
+                  ),
+                }))
+              }}
               disabled={controlsDisabled}
             />
           ))}
         </div>
       )}
 
-      {/* ── Fetch Period + Interval — only for sources that need fetching ───── */}
+      {/* ── Interval (the PI bucket) — only for sources that need fetching.
+           Was titled "Fetch Period", which read as a date range; these
+           buttons set how far apart the rows are (2026-10-19). ─────────── */}
       {!csvBypass && (
         <div
           className={cn(
@@ -347,7 +394,10 @@ export function Step2RawData({ nav }: Props) {
         >
           <div className="flex items-center gap-2">
             <ClipboardClock className="h-4 w-4 text-muted-foreground" />
-            <p className="text-sm font-medium text-foreground">Fetch Period</p>
+            <p className="text-sm font-medium text-foreground">Interval</p>
+            <span className="text-xs text-muted-foreground">
+              How far apart the fetched rows are
+            </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {(['1min', '5min', '10min', '1h', '1d'] as const).map(p => (
@@ -448,6 +498,7 @@ export function Step2RawData({ nav }: Props) {
                 allowed={{ min: retrainMinStart, max: customTo }}
                 dataBounds={fetchCalendarBounds}
                 defaultTime="00:00"
+                resetTimeOnDayPick
                 disabled={isFetching}
                 onChange={handleCustomFromChange}
                 className="w-full"
@@ -464,6 +515,7 @@ export function Step2RawData({ nav }: Props) {
                 allowed={{ min: customFrom, max: nowStamp }}
                 dataBounds={fetchCalendarBounds}
                 defaultTime="23:59"
+                resetTimeOnDayPick
                 disabled={isFetching}
                 onChange={handleCustomToChange}
                 className="w-full"
@@ -757,7 +809,11 @@ export function Step2RawData({ nav }: Props) {
               </div>
             </div>
           </div>
+          <LabStaleNotice dataset={raw} />
         </div>
+      ) : csvBypass && csvRows.active ? (
+        /* A CSV source: its rows are read from the stored file. */
+        <CsvSourceRowsStatus state={csvRows.state} onRetry={csvRows.retry} />
       ) : csvBypass ? (
         /* CSV with nothing uploaded yet — Step 1 owns the file. */
         <div className="flex items-start gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
@@ -782,8 +838,8 @@ export function Step2RawData({ nav }: Props) {
               {fetchTags.length === 1 ? '' : 's'}
             </p>
             <p className="text-xs text-muted-foreground">
-              Set the fetch period and interval above, then click “Fetch Data”
-              to load the raw readings.
+              Set the date range and interval above, then click “Fetch Data” to
+              load the raw readings.
             </p>
           </div>
         </div>

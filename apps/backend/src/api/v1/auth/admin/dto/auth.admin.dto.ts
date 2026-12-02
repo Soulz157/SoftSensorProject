@@ -27,6 +27,18 @@ export const ActivityLogItemSchema = z.object({
   }),
 });
 
+/** A user's place in one workspace (WorkspaceMember + 7 days of WorkspaceLog). */
+export const UserWorkspaceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  icon: z.string(),
+  color: z.string(),
+  /** Null: worked there without being a member. */
+  role: z.enum(['OWNER', 'STAFF', 'VIEWER']).nullable(),
+  actions7d: z.number().int().nonnegative(),
+  lastActionAt: z.iso.datetime().nullable(),
+});
+
 export const UserStatItemSchema = z.object({
   id: z.string(),
   firstName: z.string().nullable(),
@@ -35,7 +47,31 @@ export const UserStatItemSchema = z.object({
   role: z.enum(['USER', 'ADMIN']),
   createdAt: z.iso.datetime(),
   logins7d: z.number().int().nonnegative(),
+  workspaces: z.array(UserWorkspaceSchema),
 });
+
+export const ActivitySummarySchema = z.object({
+  signedInUsers7d: z.number().int().nonnegative(),
+  logins7d: z.number().int().nonnegative(),
+  activeUsers7d: z.number().int().nonnegative(),
+  activeWorkspaces7d: z.number().int().nonnegative(),
+  actions7d: z.number().int().nonnegative(),
+  workspaces: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      icon: z.string(),
+      color: z.string(),
+      activeUsers: z.number().int().nonnegative(),
+      actions7d: z.number().int().nonnegative(),
+      lastActionAt: z.iso.datetime().nullable(),
+    }),
+  ),
+});
+
+export const ActivitySummaryResponseSchema = createStandardResponseSchema(
+  ActivitySummarySchema,
+);
 
 export const ActivityLogResponseSchema = createStandardResponseSchema(
   z.object({
@@ -63,6 +99,10 @@ export class ActivityLogResponseDto extends createZodDto(
   ActivityLogResponseSchema,
 ) {}
 
+export class ActivitySummaryResponseDto extends createZodDto(
+  ActivitySummaryResponseSchema,
+) {}
+
 export class UserStatsResponseDto extends createZodDto(
   UserStatsResponseSchema,
 ) {}
@@ -79,6 +119,14 @@ export const UpdateUserRoleSchema = z.object({
   role: z.enum(['USER', 'ADMIN']),
 });
 
+/** The plan to show for a user: the current one, or the latest that ended. */
+export const AdminUserPlanSchema = z.object({
+  status: z.enum(['ACTIVE', 'TRIALING', 'EXPIRED']),
+  startDate: z.iso.datetime(),
+  endDate: z.iso.datetime(),
+  plan: z.object({ id: z.string(), name: z.string() }),
+});
+
 export const AdminUserItemSchema = z.object({
   id: z.string(),
   email: z.string(),
@@ -90,7 +138,22 @@ export const AdminUserItemSchema = z.object({
   blockedAt: z.iso.datetime().nullable(),
   deletedAt: z.iso.datetime().nullable(),
   _count: z.object({ workspaces: z.number().int() }),
+  /** One entry, or none for a user who never had a plan. */
+  subscriptions: z.array(AdminUserPlanSchema),
 });
+
+export const UsersSummarySchema = z.object({
+  totalUsers: z.number().int().nonnegative(),
+  /** Paid plans still running (FREE is not counted: it never expires). */
+  paidRunning: z.number().int().nonnegative(),
+  /** Of those, ending within 30 days. */
+  endingSoon: z.number().int().nonnegative(),
+  /** People whose paid plan ended and who have not renewed. */
+  expired: z.number().int().nonnegative(),
+});
+
+export const UsersSummaryResponseSchema =
+  createStandardResponseSchema(UsersSummarySchema);
 
 export const AdminUserListResponseSchema = createStandardResponseSchema(
   z.object({
@@ -100,6 +163,10 @@ export const AdminUserListResponseSchema = createStandardResponseSchema(
     limit: z.number().int().positive(),
   }),
 );
+
+export class UsersSummaryResponseDto extends createZodDto(
+  UsersSummaryResponseSchema,
+) {}
 
 export class AdminUserQueryDto extends createZodDto(AdminUserQuerySchema) {}
 export class UpdateUserRoleDto extends createZodDto(UpdateUserRoleSchema) {}

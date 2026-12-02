@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '@softsensor/prisma';
+import { assertImportedModelApproved } from '@/lib/model-import-approval';
 import { AppException } from '@softsensor/common';
+import { sequenceLengthFor } from '@/lib/sequence-model';
 import {
   getRunManifest,
   presignRunObject,
@@ -75,7 +77,7 @@ export class ModelServingAuthorizedService {
   async listProductionVersionsService() {
     const versions = await this.prisma.modelVersion.findMany({
       where: { stage: 'PRODUCTION' },
-      select: { id: true, modelId: true, version: true },
+      select: { id: true, modelId: true, version: true, algorithm: true },
     });
     return {
       statusCode: 200,
@@ -85,6 +87,10 @@ export class ModelServingAuthorizedService {
         modelId: v.modelId,
         versionId: v.id,
         version: v.version,
+        // MODEL-IMPORT-004. So each serving instance can skip, quietly, the
+        // models it is not built to serve (an uploaded model on the shared
+        // instance, a trained one on the isolated instance).
+        algorithm: v.algorithm,
       })),
     };
   }
@@ -143,6 +149,7 @@ export class ModelServingAuthorizedService {
       id: string;
       version: number;
       algorithm: string;
+      hyperparameters: unknown;
       modelObjectKey: string;
       modelChecksum: string | null;
       goldObjectKey: string;
@@ -152,6 +159,12 @@ export class ModelServingAuthorizedService {
       sourceRun: { targetY: string; manifestKey: string | null };
     },
   ) {
+    // MODEL-IMPORT-004. BEFORE the file is presigned: an uploaded model may not
+    // be handed to anything that would load it until an administrator has
+    // approved it. This is the one place a deployed model's URL is minted, so
+    // serving, live windows, batch jobs and evaluation are all covered.
+    await assertImportedModelApproved(this.prisma, version, modelId);
+
     const presigned = await presignRunObject({
       source_key: version.modelObjectKey,
     });
@@ -209,6 +222,12 @@ export class ModelServingAuthorizedService {
         versionId: version.id,
         version: version.version,
         algorithm: version.algorithm,
+        // MODEL-SERVE-043. History length a sequence model (lstm/gru) scores
+        // from; null for every other algorithm. The pickle never stored it.
+        sequenceLength: sequenceLengthFor(
+          version.algorithm,
+          version.hyperparameters,
+        ),
         targetY: version.sourceRun.targetY,
         modelUrl: presigned.data_url,
         modelChecksum: version.modelChecksum,

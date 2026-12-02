@@ -53,12 +53,14 @@ _ROUTES: dict[str, dict[str, str]] = {
         "score": "/score-claim",
         "batch": "/batch-claim",
         "infer": "/infer-claim",
+        "inspect": "/inspect-claim",
     },
     "log": {
         "train": "/log",
         "score": "/score-log",
         "batch": "/batch-log",
         "infer": "/infer-log",
+        "inspect": "/inspect-log",
     },
     "upload-urls": {
         "train": "/upload-urls",
@@ -71,6 +73,7 @@ _ROUTES: dict[str, dict[str, str]] = {
         "score": "/score-complete",
         "batch": "/batch-complete",
         "infer": "/infer-complete",
+        "inspect": "/inspect-complete",
     },
 }
 

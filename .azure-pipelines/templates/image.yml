@@ -1,0 +1,44 @@
+parameters:
+  - name: name
+    type: string
+  - name: repository
+    type: string
+  - name: dockerfile
+    type: string
+  - name: serviceConnection
+    type: string
+  # Space-separated `--build-arg KEY=value` flags.
+  - name: buildArgs
+    type: string
+    default: ''
+  # Run before the build, e.g. to set a variable that buildArgs reads.
+  - name: preSteps
+    type: stepList
+    default: []
+
+jobs:
+  - job: image_${{ parameters.name }}
+    displayName: Image ${{ parameters.name }}
+    timeoutInMinutes: 60
+    steps:
+      - ${{ each step in parameters.preSteps }}:
+          - ${{ step }}
+      # Build context is the repo root for every image (workspace packages and
+      # packages/py-scaling live outside the app folders).
+      - script: >
+          DOCKER_BUILDKIT=1 docker build
+          -f ${{ parameters.dockerfile }}
+          ${{ parameters.buildArgs }}
+          -t "$(ACR_NAME).azurecr.io/${{ parameters.repository }}:$(Build.SourceVersion)" .
+        displayName: Build
+      - task: AzureCLI@2
+        displayName: Push
+        condition: and(succeeded(), eq(variables.isPullRequest, 'False'))
+        inputs:
+          azureSubscription: ${{ parameters.serviceConnection }}
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -euo pipefail
+            az acr login --name "$(ACR_NAME)"
+            docker push "$(ACR_NAME).azurecr.io/${{ parameters.repository }}:$(Build.SourceVersion)"

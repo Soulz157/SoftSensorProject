@@ -8,10 +8,12 @@ import { PrismaService, PrismaTypes } from '@softsensor/prisma';
 import { env } from '@/config/env.config';
 import { deriveDeployStatuses } from '@/lib/deploy-status';
 import {
+  baselineEvent,
   evaluateMonitoringTransition,
   type MonitoringSnapshot,
 } from '@/lib/notification-transition';
 import { monitoringTransitionDetail } from '@/lib/notification-message';
+import { notificationHeadline } from '@/lib/notification-headline';
 import { monitoringStatusFromHealth } from '@/lib/notification-monitoring-status';
 import {
   buildDigestData,
@@ -21,6 +23,12 @@ import {
 } from '@/lib/notification-digest';
 import type { DigestChange } from '@/lib/notification-digest';
 import { NotificationOutboxService } from '@/api/v1/notification/core/notification-outbox.service';
+import {
+  closeAcks,
+  loadHandling,
+  raiseAckLevel,
+} from '@/api/v1/notification/core/notification-handling';
+import { decideDelivery } from '@/lib/notification-suppression';
 import { InferenceWindowMonitoringService } from './inference-window-monitoring.authorized.service';
 
 /**
@@ -37,6 +45,9 @@ import { InferenceWindowMonitoringService } from './inference-window-monitoring.
  * freshly enabled schedule is never starved behind a fleet of already-
  * tracked ones).
  */
+/** MODEL-HEALTH-V2. Health statuses that are a problem someone can own. */
+const PROBLEM_STATUSES = new Set(['WARN', 'CRITICAL', 'ALERT', 'FROZEN']);
+
 const SEVERITY_RANK: Record<NotifiedTransition['severity'], number> = {
   INFO: 0,
   WARNING: 1,
@@ -176,6 +187,10 @@ export class NotificationEvaluatorService
     };
 
     const result = evaluateMonitoringTransition(prev, next);
+    // MODEL-HEALTH-TIMELINE. What the model's feed records: the notified
+    // event, or — on a first evaluation that is already a problem — the
+    // baseline event that opens its episode (recorded, never delivered).
+    const recorded = result.notify ?? baselineEvent(prev, next);
 
     // MODEL-SERVE-031. Written on EVERY pass, not only on a change: the
     // digest reads these numbers back from `ModelAlertState`, so they must
@@ -185,10 +200,11 @@ export class NotificationEvaluatorService
       health.status,
       deployStatus as Parameters<typeof monitoringTransitionDetail>[3],
     );
-    const metrics = buildMetrics({
-      psiSummary: health.psiSummary,
+    const metricsData = buildMetrics({
+      driftSummary: health.driftSummary,
       sdRatio: health.residualSd.ratio,
       thresholds: health.thresholds,
+      residual: health.residualSd,
       statusWord,
       statusSince: resolveStatusSince({
         prevMetrics: prevRow ? parseMetrics(prevRow.metrics) : null,
@@ -198,7 +214,8 @@ export class NotificationEvaluatorService
         nextWord: statusWord,
         now: new Date(),
       }),
-    }) as unknown as PrismaTypes.InputJsonValue;
+    });
+    const metrics = metricsData as unknown as PrismaTypes.InputJsonValue;
 
     if (!result.changed) {
       await this.prisma.modelAlertState.upsert({
@@ -237,7 +254,14 @@ export class NotificationEvaluatorService
         },
       });
 
-      if (!result.notify) return;
+      // MODEL-HEALTH-V2. Leaving the problem ends the episode an
+      // acknowledgement was about — including the silent exits (stopped
+      // mid-alert, restarted) that send no notification.
+      if (!PROBLEM_STATUSES.has(next.status)) {
+        await closeAcks(tx, modelId, now);
+      }
+
+      if (!recorded) return;
 
       const deployArg = deployStatus as Parameters<
         typeof monitoringTransitionDetail
@@ -262,9 +286,14 @@ export class NotificationEvaluatorService
         modelName: model.name,
         workspaceName: model.workspace.name,
         axis: 'MONITORING',
-        event: result.notify.event,
-        severity: result.notify.severity,
-        title: `${model.name}: ${result.notify.event.replace(/_/g, ' ').toLowerCase()}`,
+        event: recorded.event,
+        severity: recorded.severity,
+        title: notificationHeadline({
+          kind: recorded.event,
+          modelName: model.name,
+          fromStatus,
+          toStatus,
+        }).headline,
         detail,
         fromStatus,
         toStatus,
@@ -276,12 +305,55 @@ export class NotificationEvaluatorService
                 flatMinutes: f.flatMinutes,
               }))
             : undefined,
+        // MODEL-HEALTH-TIMELINE. Why it fired, kept on the event row.
+        evidence: {
+          worstColumn: metricsData.worstColumn,
+          maxOutOfRangePct: metricsData.maxOutOfRangePct,
+          sdRatio: metricsData.sdRatio,
+          warnSd: metricsData.warnSd,
+          criticalSd: metricsData.criticalSd,
+          sdStatus: metricsData.sdStatus,
+          frozenColumns: next.frozenColumns,
+        },
         at: now,
         eventKeySeed: `${next.status}:${next.reason ?? 'none'}:${now.getTime()}`,
         // The bell keeps its per-model event; the Teams/e-mail message is
         // the workspace digest `sendDigests` writes after the loop.
         deliver: false,
       });
+
+      // A baseline is recorded for the feed only: no digest, no ack level.
+      if (!result.notify) return;
+
+      // MODEL-HEALTH-V2. How the team is handling it decides whether this
+      // transition reaches the workspace digest (rule B, shelve, plant
+      // maintenance). The event above is the record either way.
+      const handling = await loadHandling(tx, modelId, now);
+      // A transition out of normal / offline opens a NEW episode: an older
+      // acknowledgement never speaks for it.
+      const opening =
+        fromStatus === null ||
+        fromStatus === 'normal' ||
+        fromStatus === 'offline';
+      if (opening && handling.ack) await closeAcks(tx, modelId, now);
+      const decision = decideDelivery(
+        opening ? { ...handling, ack: null } : handling,
+        {
+          kind: result.notify.event,
+          severity: result.notify.severity,
+          reason: next.reason,
+          toStatus,
+        },
+      );
+      if (
+        toStatus !== 'normal' &&
+        decision.deliver &&
+        (decision.why === 'worse' || decision.why === 'new-problem')
+      ) {
+        await raiseAckLevel(tx, modelId, result.notify.severity, next.reason);
+      }
+      if (!decision.deliver) return;
+
       transition = {
         workspaceId: model.workspace.id,
         workspaceName: model.workspace.name,
@@ -316,10 +388,8 @@ export class NotificationEvaluatorService
       ]);
     }
     const legend = {
-      warn: env.PSI_WARN,
-      critical: env.PSI_CRITICAL,
-      outOfRangeWarnPct: env.PSI_OUT_OF_RANGE_WARN_PCT,
-      outOfRangeCriticalPct: env.PSI_OUT_OF_RANGE_CRITICAL_PCT,
+      outOfRangeWarnPct: env.INPUT_DRIFT_OUT_OF_RANGE_WARN_PCT,
+      outOfRangeCriticalPct: env.INPUT_DRIFT_OUT_OF_RANGE_CRITICAL_PCT,
     };
 
     for (const [workspaceId, wsTransitions] of byWorkspace) {

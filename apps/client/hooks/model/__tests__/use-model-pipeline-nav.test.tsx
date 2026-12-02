@@ -3,11 +3,17 @@ import { renderHook, act } from '@testing-library/react'
 import { createStore, Provider } from 'jotai'
 import { useModelPipelineNav } from '../use-model-pipeline-nav'
 import {
+  mpEquipmentIdAtom,
+  mpNameAtom,
+  mpPlantIdAtom,
+  mpWorkspaceIdAtom,
   mpCurrentStepAtom,
   mpHighestUnlockedAtom,
   mpTrainStateAtom,
 } from '@/store/model-pipeline'
 import type { SavedDataset } from '@/store/datasets'
+import { mpImportFileAtom, mpPathAtom } from '@/store/model-import'
+import type { ModelImportInfo } from '@/services/model-import'
 
 /**
  * MODEL-FLOW-010-T02 / V01, superseded by MODEL-FLOW-013-T01. The wizard
@@ -125,5 +131,59 @@ describe('useModelPipelineNav — 6-step renumbering (MODEL-FLOW-013-T01)', () =
 
     expect(result.current.currentStep).toBe(3)
     expect(result.current.highestUnlocked).toBe(3)
+  })
+})
+
+/**
+ * MODEL-IMPORT-005. On the upload path Step 1 also needs the model file; the
+ * trained path must not care about it at all.
+ */
+describe('useModelPipelineNav — Step 1 on the upload path (MODEL-IMPORT-005)', () => {
+  const FILE = {
+    id: 'imp-1',
+    fileName: 'boiler.joblib',
+    sizeBytes: 2048,
+    status: 'UPLOADED',
+    approvedAt: null,
+  } as ModelImportInfo
+
+  function filledStepOne() {
+    store.set(mpNameAtom, 'Boiler')
+    store.set(mpWorkspaceIdAtom, 'ws-1')
+    store.set(mpPlantIdAtom, 'plant-1')
+    store.set(mpEquipmentIdAtom, 'eq-1')
+  }
+
+  it('needs the uploaded file as well as the dataset', () => {
+    filledStepOne()
+    store.set(mpPathAtom, 'upload')
+    const { result } = renderNav()
+
+    act(() => result.current.setSelectedDataset(DATASET))
+    expect(result.current.canAdvance(1)).toBe(false)
+
+    act(() => store.set(mpImportFileAtom, FILE))
+    expect(result.current.canAdvance(1)).toBe(true)
+  })
+
+  it('does not ask a trained model for a file', () => {
+    filledStepOne()
+    const { result } = renderNav()
+
+    act(() => result.current.setSelectedDataset(DATASET))
+
+    expect(store.get(mpPathAtom)).toBe('train')
+    expect(result.current.canAdvance(1)).toBe(true)
+  })
+
+  it('resetPipeline (a workspace or plant change) keeps Upload chosen but drops the old draft’s file', () => {
+    store.set(mpPathAtom, 'upload')
+    store.set(mpImportFileAtom, FILE)
+    const { result } = renderNav()
+
+    act(() => result.current.resetPipeline())
+
+    expect(store.get(mpPathAtom)).toBe('upload')
+    expect(store.get(mpImportFileAtom)).toBeNull()
   })
 })

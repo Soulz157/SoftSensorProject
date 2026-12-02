@@ -1,8 +1,8 @@
 'use client'
 
 import { useMemo, useRef, useState } from 'react'
-import { Sun, Moon } from 'lucide-react'
-import { MachineNode } from './machine-node'
+import { Maximize, Minus, Moon, Plus, Sun } from 'lucide-react'
+import { EquipmentMachine } from './equipment-machine'
 import { ZoneHoverCard } from './zone-hover-card'
 import { calculateIsometricLayout } from '@/lib/isomatric'
 import type { ZoneItem } from '@/lib/isomatric'
@@ -14,10 +14,12 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import { useTheme } from 'next-themes'
 import {
+  BINARY_STATUS_META,
   countBinary,
-  isNodeAbnormal,
+  isEquipmentAbnormal,
   deriveBinaryStatus,
 } from '@/lib/overview-status'
 
@@ -26,47 +28,42 @@ const VIEWPORT_H = 420
 const CX = VIEWPORT_W / 2
 const CY = VIEWPORT_H / 2 - 20
 const FLOOR_EDGE_LAYERS = 10
-
-const COLOR_HEX: Record<string, string> = {
-  blue: '#3b82f6',
-  violet: '#8b5cf6',
-  emerald: '#10b981',
-  amber: '#f59e0b',
-  rose: '#f43f5e',
-  cyan: '#06b6d4',
-}
+const MIN_ZOOM = 0.6
+const MAX_ZOOM = 2.5
+const ZOOM_STEP = 1.25
 
 interface IsometricMapProps {
   zones: ZoneItem[]
-  nodes: CanvasNode[]
-  workspaceNodes?: CanvasNode[]
-  zoneNodeKey: 'planId' | 'workspaceId'
+  equipmentList: CanvasNode[]
+  workspaceEquipmentList?: CanvasNode[]
+  zoneEquipmentKey: 'planId' | 'workspaceId'
   selectedZoneId: string | null
-  selectedNodeId: string | null
-  onNodeClick: (nodeId: string) => void
+  selectedEquipmentId: string | null
+  onEquipmentClick: (equipmentId: string) => void
   onZoneSelect?: (zoneId: string) => void
   onZoneDoubleClick?: (zoneId: string) => void
   viewMode?: 'plants' | 'equipment'
   /** MODEL-SERVE-024-D02. Equipment with an abnormal model on it. */
-  abnormalModelNodeIds?: ReadonlySet<string>
+  abnormalModelEquipmentIds?: ReadonlySet<string>
 }
 
 export function IsometricMap({
   zones,
-  nodes,
-  workspaceNodes,
-  zoneNodeKey,
+  equipmentList,
+  workspaceEquipmentList,
+  zoneEquipmentKey,
   selectedZoneId,
-  selectedNodeId,
-  onNodeClick,
+  selectedEquipmentId,
+  onEquipmentClick,
   onZoneSelect,
   onZoneDoubleClick,
   viewMode,
-  abnormalModelNodeIds,
+  abnormalModelEquipmentIds,
 }: IsometricMapProps) {
   const { resolvedTheme, setTheme } = useTheme()
   const isDark = resolvedTheme !== 'light'
   const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [zoom, setZoom] = useState(1)
   const [isDragging, setIsDragging] = useState(false)
   const dragStart = useRef({ x: 0, y: 0 })
   const [hoveredZoneId, setHoveredZoneId] = useState<string | null>(null)
@@ -86,31 +83,38 @@ export function IsometricMap({
 
   const handleMouseUp = () => setIsDragging(false)
 
+  const zoomBy = (factor: number) =>
+    setZoom(z => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z * factor)))
+  /** Back to the whole plant: no pan, no zoom. */
+  const fitView = () => {
+    setPan({ x: 0, y: 0 })
+    setZoom(1)
+  }
+  const isFit = zoom === 1 && pan.x === 0 && pan.y === 0
+
   const layoutData = useMemo(() => {
     const map = new Map<string, CanvasNode[]>()
-    for (const node of nodes) {
-      const key = node[zoneNodeKey]
+    for (const equipment of equipmentList) {
+      const key = equipment[zoneEquipmentKey]
       const arr = map.get(key) ?? []
-      arr.push(node)
+      arr.push(equipment)
       map.set(key, arr)
     }
     return calculateIsometricLayout(zones, map, CX, CY)
-  }, [zones, nodes, zoneNodeKey])
+  }, [zones, equipmentList, zoneEquipmentKey])
 
-  const equipmentNodes = workspaceNodes ?? nodes
-  const totalEquipment = equipmentNodes.length
-  const statusCounts = countBinary(equipmentNodes, abnormalModelNodeIds)
-  const overallBinary = deriveBinaryStatus(equipmentNodes, abnormalModelNodeIds)
+  const equipmentEquipmentList = workspaceEquipmentList ?? equipmentList
+  const totalEquipment = equipmentEquipmentList.length
+  const statusCounts = countBinary(
+    equipmentEquipmentList,
+    abnormalModelEquipmentIds,
+  )
+  const overallBinary = deriveBinaryStatus(
+    equipmentEquipmentList,
+    abnormalModelEquipmentIds,
+  )
   const abnormalCount = statusCounts.abnormal
-  const overallHealth = overallBinary === 'abnormal' ? 'ABNORMAL' : 'NORMAL'
-  const healthColor =
-    overallBinary === 'abnormal'
-      ? isDark
-        ? '#ef4444'
-        : '#dc2626'
-      : isDark
-        ? '#10b981'
-        : '#059669'
+  const healthMeta = BINARY_STATUS_META[overallBinary]
 
   const palette = isDark
     ? {
@@ -129,57 +133,36 @@ export function IsometricMap({
   return (
     <TooltipProvider>
       <div className="relative h-full w-full">
-        {/* HUD Status Box */}
-        <div
-          className={cn(
-            'absolute top-3 left-3 z-10 rounded-xl border px-3 py-2.5',
-            isDark
-              ? 'bg-zinc-900 border-white/10 text-white'
-              : 'bg-white border-black/10 text-foreground',
-          )}
-        >
-          <div className="mb-2 text-[9px] font-bold uppercase tracking-widest opacity-60">
+        {/* HUD Status Box — a card like any other (ring, no border/shadow),
+            status as dot AND word from BINARY_STATUS_META. */}
+        <div className="absolute top-3 left-3 z-10 rounded-xl bg-card px-3 py-2.5 text-card-foreground ring-1 ring-foreground/10">
+          <div className="mb-2 text-xs font-medium text-muted-foreground">
             System Status
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 text-xs">
             <div className="flex items-center gap-2">
               <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: healthColor }}
+                aria-hidden="true"
+                className={cn('size-2 rounded-full', healthMeta.dot)}
               />
-              <span
-                className="text-[11px] font-semibold"
-                style={{ color: healthColor }}
-              >
-                {overallHealth}
+              <span className={cn('font-semibold', healthMeta.text)}>
+                {healthMeta.label}
               </span>
             </div>
-            <div
-              className={cn(
-                'text-[11px]',
-                isDark ? 'text-white/60' : 'text-gray-600',
-              )}
-            >
-              <span
-                className="font-semibold"
-                style={{ color: isDark ? '#fff' : '#111' }}
-              >
+            <div className="text-muted-foreground">
+              <span className="font-semibold text-foreground tabular-nums">
                 {totalEquipment}
               </span>{' '}
               Equipment
             </div>
-            <div
-              className={cn(
-                'text-[11px]',
-                isDark ? 'text-white/60' : 'text-gray-600',
-              )}
-            >
+            <div className="text-muted-foreground">
               <span
-                className="font-semibold"
-                style={{
-                  color:
-                    abnormalCount > 0 ? '#ef4444' : isDark ? '#fff' : '#111',
-                }}
+                className={cn(
+                  'font-semibold tabular-nums',
+                  abnormalCount > 0
+                    ? BINARY_STATUS_META.abnormal.text
+                    : 'text-foreground',
+                )}
               >
                 {abnormalCount}
               </span>{' '}
@@ -188,7 +171,6 @@ export function IsometricMap({
           </div>
         </div>
 
-        {/* Theme toggle */}
         <div
           role="group"
           aria-label="Map theme"
@@ -200,7 +182,7 @@ export function IsometricMap({
             aria-pressed={!isDark}
             onClick={() => setTheme('light')}
             className={cn(
-              'flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-200',
+              'flex h-10 w-10 cursor-pointer items-center justify-center rounded-full outline-none transition-colors duration-200 focus-visible:ring-3 focus-visible:ring-ring/50',
               !isDark
                 ? 'bg-white/90 text-gray-900 shadow-sm'
                 : 'text-white/60 hover:text-white/90',
@@ -214,7 +196,7 @@ export function IsometricMap({
             aria-pressed={isDark}
             onClick={() => setTheme('dark')}
             className={cn(
-              'flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-200',
+              'flex h-10 w-10 cursor-pointer items-center justify-center rounded-full outline-none transition-colors duration-200 focus-visible:ring-3 focus-visible:ring-ring/50',
               isDark
                 ? 'bg-white/20 text-white shadow-sm'
                 : 'text-white/60 hover:text-white/90',
@@ -222,6 +204,73 @@ export function IsometricMap({
           >
             <Moon className="h-3.5 w-3.5" />
           </button>
+        </div>
+
+        {/* Legend (the dot on a machine is the only status mark) and what a
+            click / double-click does — both were invisible before. */}
+        {zones.length > 0 && (
+          <div className="absolute bottom-3 left-3 z-10 space-y-1.5 rounded-md bg-card px-2.5 py-2 text-xs text-muted-foreground ring-1 ring-foreground/10">
+            <ul className="flex items-center gap-3" aria-label="Status legend">
+              {(['normal', 'abnormal'] as const).map(key => (
+                <li key={key} className="flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'size-2 rounded-full',
+                      BINARY_STATUS_META[key].dot,
+                    )}
+                  />
+                  {BINARY_STATUS_META[key].label}
+                </li>
+              ))}
+            </ul>
+            <p>
+              {viewMode === 'plants'
+                ? 'Click a plant to inspect · double-click to open it · drag to pan'
+                : 'Click equipment to inspect · drag to pan'}
+            </p>
+          </div>
+        )}
+
+        {/* Zoom + fit */}
+        <div
+          role="group"
+          aria-label="Map zoom"
+          className="absolute right-3 bottom-3 z-10 flex flex-col gap-1 rounded-lg bg-card p-1 ring-1 ring-foreground/10"
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Zoom in"
+            title="Zoom in"
+            disabled={zoom >= MAX_ZOOM}
+            onClick={() => zoomBy(ZOOM_STEP)}
+          >
+            <Plus aria-hidden="true" className="size-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Zoom out"
+            title="Zoom out"
+            disabled={zoom <= MIN_ZOOM}
+            onClick={() => zoomBy(1 / ZOOM_STEP)}
+          >
+            <Minus aria-hidden="true" className="size-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Fit view"
+            title="Fit view"
+            disabled={isFit}
+            onClick={fitView}
+          >
+            <Maximize aria-hidden="true" className="size-4" />
+          </Button>
         </div>
 
         <svg
@@ -235,29 +284,48 @@ export function IsometricMap({
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseUp}
         >
-          <g transform={`translate(${pan.x}, ${pan.y})`}>
+          <g
+            transform={`translate(${pan.x}, ${pan.y}) translate(${CX}, ${CY}) scale(${zoom}) translate(${-CX}, ${-CY})`}
+          >
             {layoutData.map(
-              ({ zone, mappedNodes, floorPath, labelX, labelY }) => {
-                const accentHex = COLOR_HEX[zone.color ?? 'blue'] ?? '#3b82f6'
+              ({ zone, mappedEquipmentList, floorPath, labelX, labelY }) => {
                 const isSelected = selectedZoneId === zone.id
                 const isHovered = hoveredZoneId === zone.id
 
                 const zoneCounts = countBinary(
-                  mappedNodes.map(m => m.node),
-                  abnormalModelNodeIds,
+                  mappedEquipmentList.map(m => m.node),
+                  abnormalModelEquipmentIds,
                 )
                 const zoneAbnormal = zoneCounts.abnormal
 
+                const zoneMeta =
+                  BINARY_STATUS_META[zoneAbnormal > 0 ? 'abnormal' : 'normal']
                 const zoneStatusText =
-                  zoneAbnormal > 0 ? `${zoneAbnormal} ABNORMAL` : 'NORMAL'
-                const zoneStatusColor = zoneAbnormal > 0 ? '#ef4444' : '#10b981'
+                  zoneAbnormal > 0
+                    ? `${zoneAbnormal} ${zoneMeta.label}`
+                    : zoneMeta.label
+                const zoneStatusColor = zoneMeta.color
 
                 return (
                   <g key={zone.id}>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <g
-                          className="cursor-pointer transition-all duration-300"
+                          tabIndex={0}
+                          role="button"
+                          aria-pressed={isSelected}
+                          aria-label={`${zone.name}, ${
+                            zoneAbnormal > 0
+                              ? `${zoneAbnormal} abnormal`
+                              : 'normal'
+                          }. Press Enter to inspect.`}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              onZoneSelect?.(zone.id)
+                            }
+                          }}
+                          className="cursor-pointer outline-none transition-all duration-300 [&:focus-visible>g>path:last-of-type]:stroke-primary [&:focus-visible>g>path:last-of-type]:stroke-[3px]"
                           onMouseEnter={() =>
                             !isDragging && setHoveredZoneId(zone.id)
                           }
@@ -325,32 +393,39 @@ export function IsometricMap({
                         <ZoneHoverCard
                           name={zone.name}
                           counts={zoneCounts}
-                          deviceCount={mappedNodes.length}
+                          deviceCount={mappedEquipmentList.length}
                         />
                       </TooltipContent>
                     </Tooltip>
 
-                    {mappedNodes.map(({ node, isoX, isoY }) => (
-                      <MachineNode
-                        key={node.id}
-                        type={node.data.type}
-                        icon={node.data.icon}
-                        // Binary display through THE one rule
-                        // (MODEL-SERVE-024-D02): only an alerting node is red
-                        // + pulse; warning/offline read normal. SVGs unchanged.
-                        status={
-                          isNodeAbnormal(node, abnormalModelNodeIds)
-                            ? 'alarm'
-                            : 'normal'
-                        }
-                        label={node.data.name}
-                        isoX={isoX}
-                        isoY={isoY}
-                        selected={selectedNodeId === node.id}
-                        onClick={() => !isDragging && onNodeClick(node.id)}
-                        isViewMode={viewMode === 'equipment'}
-                      />
-                    ))}
+                    {mappedEquipmentList.map(
+                      ({ node: equipment, isoX, isoY }) => (
+                        <EquipmentMachine
+                          key={equipment.id}
+                          type={equipment.data.type}
+                          icon={equipment.data.icon}
+                          // Binary display through THE one rule
+                          // (MODEL-SERVE-024-D02): only an alerting node is red
+                          // + pulse; warning/offline read normal. SVGs unchanged.
+                          status={
+                            isEquipmentAbnormal(
+                              equipment,
+                              abnormalModelEquipmentIds,
+                            )
+                              ? 'alarm'
+                              : 'normal'
+                          }
+                          label={equipment.data.name}
+                          isoX={isoX}
+                          isoY={isoY}
+                          selected={selectedEquipmentId === equipment.id}
+                          onClick={() =>
+                            !isDragging && onEquipmentClick(equipment.id)
+                          }
+                          isViewMode={viewMode === 'equipment'}
+                        />
+                      ),
+                    )}
 
                     {viewMode === 'plants' && (
                       <g style={{ pointerEvents: 'none' }}>
@@ -358,45 +433,47 @@ export function IsometricMap({
                           x={labelX}
                           y={labelY - 100}
                           textAnchor="middle"
-                          fontSize={11}
-                          fontWeight={800}
-                          fill={
+                          fontSize={13}
+                          fontWeight={600}
+                          // Selected / hovered reads in Signal Blue — the one
+                          // active-state colour — not a per-plant status hue.
+                          style={
                             isSelected || isHovered
-                              ? accentHex
-                              : palette.labelFill
+                              ? { fill: 'var(--primary)' }
+                              : undefined
                           }
+                          fill={palette.labelFill}
                           stroke={palette.labelStroke}
                           strokeWidth="4"
                           paintOrder="stroke fill"
-                          letterSpacing={3}
-                          fontFamily="monospace"
+                          fontFamily="ui-sans-serif, system-ui, sans-serif"
                         >
-                          {zone.name.toUpperCase()}
+                          {zone.name}
                         </text>
 
                         <g transform={`translate(${labelX}, ${labelY + 5})`}>
                           <rect
-                            x="-35"
-                            y="-100"
-                            width="70"
-                            height="16"
-                            rx="8"
+                            x="-46"
+                            y="-102"
+                            width="92"
+                            height="20"
+                            rx="10"
                             fill={`${zoneStatusColor}20`}
                             stroke={zoneStatusColor}
                             strokeWidth="1"
                           />
                           <circle
-                            cx="-25"
+                            cx="-34"
                             cy="-92"
-                            r="3"
+                            r="3.5"
                             fill={zoneStatusColor}
                           />
                           <text
-                            x="3"
-                            y="-89"
+                            x="6"
+                            y="-88"
                             textAnchor="middle"
-                            fontSize={8}
-                            fontWeight="bold"
+                            fontSize={11}
+                            fontWeight={600}
                             fill={zoneStatusColor}
                           >
                             {zoneStatusText}

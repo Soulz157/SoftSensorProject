@@ -32,8 +32,20 @@ from typing import Any, Mapping, Sequence
 from .scaling import FeatureError
 
 
+#: MODEL-IMPORT-015. Kinds whose column name is generated from their fields
+#: and may instead be given by `output` (an uploaded model's own column name).
+_OUTPUT_NAMEABLE = frozenset({"lag", "rolling", "ratio", "delta", "arith", "log"})
+
+
 def feature_column_name(cfg: Mapping[str, Any]) -> str:
     kind = cfg.get("kind")
+    # MODEL-IMPORT-015. An uploaded model was trained on its own column names
+    # (e.g. "FIC307.PV_lag24h"); `output` makes the step produce exactly that
+    # column. A field no existing recipe carries, so every saved recipe keeps
+    # the names it has today.
+    output = cfg.get("output")
+    if kind in _OUTPUT_NAMEABLE and isinstance(output, str) and output.strip():
+        return output.strip()
     if kind == "lag":
         return f"{cfg['tag']}__lag{cfg['k']}"
     if kind == "rolling":
@@ -48,6 +60,9 @@ def feature_column_name(cfg: Mapping[str, Any]) -> str:
         return f"{cfg['tag']}__log"
     if kind == "datetime":
         return f"__dt_{cfg['part']}"
+    if kind == "group":
+        # `name` IS the column (e.g. AI602__grp_mean), as for a formula.
+        return cfg["name"].strip()
     if kind == "formula":
         name = (cfg.get("name") or "").strip()
         return name or cfg["expr"]

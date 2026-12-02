@@ -32,6 +32,44 @@ enum WorkspaceAction {
   NODE_ADDED
   NODE_REMOVED
   NODE_UPDATED
+  // Members
+  MEMBER_INVITED
+  MEMBER_ROLE_CHANGED
+  MEMBER_REMOVED
+  MEMBER_LEFT
+  MEMBER_MOVED
+  // Canvas
+  PLANT_CREATED
+  PLANT_UPDATED
+  PLANT_DELETED
+  // Data
+  DATASET_CREATED
+  DATASET_UPDATED
+  DATASET_DELETED
+  DATA_SOURCE_SHARED
+  DATA_SOURCE_UNSHARED
+  // Model lifecycle
+  MODEL_STARTED
+  MODEL_STOPPED
+  VERSION_PROMOTED
+  VERSION_ROLLED_BACK
+  VERSION_RENAMED
+  VERSION_REMOVED
+  RETRAIN_TRIGGERED
+  RETRAIN_CANCELLED
+  BACKFILL_RUN
+  // Alerts
+  ALERT_ACKNOWLEDGED
+  ALERT_SHELVED
+  ALERT_UNSHELVED
+  MODEL_IMPORT_UPLOADED
+  MODEL_IMPORT_APPROVED
+  MODEL_IMPORT_REVOKED
+  ALERT_NOTE_ADDED
+  // Notification channels
+  CHANNEL_CREATED
+  CHANNEL_UPDATED
+  CHANNEL_DELETED
 }
 
 enum SubscriptionStatus {
@@ -47,9 +85,14 @@ enum WorkspaceRole {
   VIEWER
 }
 
+/// MONITORING_VIEW / NOTIFICATIONS_VIEW: read-only grants for a VIEWER.
+/// MEMBER_ROLE_ASSIGN / MEMBER_INVITE: member-management grants for a STAFF
+/// (MODEL-SERVE-034). Stored per role — see normalizePermissions.
 enum WorkspacePermission {
   MONITORING_VIEW
   NOTIFICATIONS_VIEW
+  MEMBER_ROLE_ASSIGN
+  MEMBER_INVITE
 }
 
 enum NotificationChannelKind {
@@ -62,7 +105,6 @@ enum NotificationSeverity {
   WARNING
   CRITICAL
 }
-
 
 enum NotificationDeliveryStatus {
   PENDING
@@ -108,12 +150,17 @@ model User {
   datasetArtifacts       DatasetArtifact[]
   datasetDrafts          DatasetDraft[]
   modelDrafts            ModelDraft[]
+  modelImports           ModelImport[]            @relation("ModelImportCreator")
+  approvedModelImports   ModelImport[]            @relation("ModelImportApprover")
   modelCandidateJobs     ModelCandidateJob[]
   preprocessingJobs      PreprocessingJob[]
   presetImports          FeaturePresetImport[]
+  importFormulas         ImportFormula[]
   loaderJobs             LoaderJob[]
   promotedModelVersions  ModelVersion[]
   manualPredictions      ManualPrediction[]
+  piWriteBatches         PiWriteBatch[]
+  writeBackConfigs       ModelWriteBackConfig[]
   predictionJobs         PredictionJob[]
   inferenceSchedules     InferenceSchedule[]
   notificationChannels   NotificationChannel[]
@@ -122,6 +169,19 @@ model User {
   notificationReadMarker NotificationReadMarker?
   notificationUserMutes  NotificationUserMute[]
   notificationDismissals NotificationDismissal[]
+  /// The bell's platform activity: events addressed to this user alone, and
+  /// the ones they hid.
+  activityEvents         ActivityEvent[]
+  activityDismissals     ActivityDismissal[]
+  healthAcks             ModelHealthAck[]
+  healthNotes            ModelHealthNote[]
+  healthShelves          ModelHealthShelve[]
+  maintenanceWindows     PlantMaintenanceWindow[]
+
+  /// Subscription-expiry notices. Email is on by default; the user opts out
+  /// in Settings. Governs email only — the in-app notice is always created.
+  subscriptionEmailOptIn Boolean            @default(true)
+  userNotifications      UserNotification[]
 }
 
 model Account {
@@ -140,16 +200,20 @@ model Account {
 }
 
 model Workspace {
-  id                   String                @id @default(uuid())
+  id                   String                 @id @default(uuid())
   ownerId              String
-  owner                User                  @relation(fields: [ownerId], references: [id])
+  owner                User                   @relation(fields: [ownerId], references: [id])
   name                 String
   icon                 String
   color                String
   description          String?
   thumbnailUrl         String?
-  createdAt            DateTime              @default(now())
-  updatedAt            DateTime              @updatedAt
+  /// MODEL-SERVE-035. Admin-set caps; null = no limit. A cap below the
+  /// current count is allowed: nothing is removed, new adds are refused.
+  maxModels            Int?
+  maxMembers           Int?
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
   deletedAt            DateTime?
   logs                 WorkspaceLog[]
   members              WorkspaceMember[]
@@ -161,10 +225,13 @@ model Workspace {
   datasetDrafts        DatasetDraft[]
   modelDrafts          ModelDraft[]
   presetImports        FeaturePresetImport[]
+  importFormulas       ImportFormula[]
   /// MODEL-SERVE-022-D07. Channels configured, per workspace, per D-scope
   /// (workspace channels + per-channel per-model mute, not per-model channels).
   notificationChannels NotificationChannel[]
   notificationEvents   NotificationEvent[]
+  activityEvents       ActivityEvent[]
+  dailySummaries       DailySummarySnapshot[]
 
   @@index([ownerId])
 }
@@ -179,8 +246,9 @@ model WorkspacePlant {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  nodes     Nodes[]
+  workspace          Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  nodes              Nodes[]
+  maintenanceWindows PlantMaintenanceWindow[]
 
   @@index([workspaceId])
 }
@@ -234,6 +302,8 @@ model Model {
   candidateJobs         ModelCandidateJob[]
   predictionLogs        PredictionLog[]
   manualPredictions     ManualPrediction[]
+  writeBackConfig       ModelWriteBackConfig?
+  piWriteBatches        PiWriteBatch[]
   inferenceWindows      InferenceWindow[]
   inferenceSchedule     InferenceSchedule?
   tagObservations       TagObservation[]
@@ -243,6 +313,9 @@ model Model {
   alertStates           ModelAlertState[]
   notificationEvents    NotificationEvent[]
   notificationUserMutes NotificationUserMute[]
+  healthAcks            ModelHealthAck[]
+  healthNotes           ModelHealthNote[]
+  healthShelves         ModelHealthShelve[]
 
   @@unique([workspaceId, name])
   @@index([workspaceId])
@@ -250,11 +323,16 @@ model Model {
 }
 
 model Plan {
-  id             String @id @default(uuid())
-  name           String @unique
-  maxWorkspaces  Int    @default(1)
-  price          Float?
-  durationMonths Int    @default(1)
+  id                     String @id @default(uuid())
+  name                   String @unique
+  maxWorkspaces          Int    @default(1)
+  /// MODEL-SERVE-040. Per-workspace quota for workspaces this plan's
+  /// subscriber owns; null = no limit. A Workspace.maxModels / maxMembers an
+  /// admin set overrides it.
+  maxModelsPerWorkspace  Int?
+  maxMembersPerWorkspace Int?
+  price                  Float?
+  durationMonths         Int    @default(1)
 
   subscriptions Subscription[]
 
@@ -284,13 +362,19 @@ model Subscription {
 }
 
 model RefreshToken {
-  id        String    @id @default(uuid())
-  token     String    @unique
-  userId    String
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  expiresAt DateTime
-  revokedAt DateTime?
-  createdAt DateTime  @default(now())
+  id           String    @id @default(uuid())
+  token        String    @unique
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  /// The id of the token this one was rotated into. Set together with
+  /// `revokedAt`; lets a refresh that raced the rotation (same old token, a
+  /// few seconds later) receive the SAME new token instead of a 401 — see
+  /// `refreshService`'s grace window. An id, not the token value, so the
+  /// secret is never stored twice; no FK, so cleanup deletes never cascade.
+  replacedById String?
+  createdAt    DateTime  @default(now())
 
   @@index([userId])
   @@index([token])
@@ -316,12 +400,16 @@ model WorkspaceLog {
   userId      String
   user        User            @relation(fields: [userId], references: [id])
   action      WorkspaceAction
+  /// Structured, names snapshotted at the time (lib/workspace-log.ts) so a
+  /// deleted dataset or renamed model still reads. Never an e-mail address.
   details     Json?
   createdAt   DateTime        @default(now())
 
   @@index([workspaceId])
   @@index([userId])
   @@index([createdAt])
+  /// The Activity log page: one workspace, newest first, paged.
+  @@index([workspaceId, createdAt])
 }
 
 model PasswordResetToken {
@@ -337,16 +425,16 @@ model PasswordResetToken {
 }
 
 model DataSource {
-  id               String     @id @default(uuid())
+  id               String                 @id @default(uuid())
   name             String
   type             String
-  host             String     @default("")
-  username         String     @default("")
-  secretCiphertext String     @default("")
-  dbName           String     @default("")
-  status           String     @default("connected")
+  host             String                 @default("")
+  username         String                 @default("")
+  secretCiphertext String                 @default("")
+  dbName           String                 @default("")
+  status           String                 @default("connected")
   config           Json?
-  createdBy        User       @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  createdBy        User                   @relation(fields: [createdById], references: [id], onDelete: Cascade)
   createdById      String
   /// Workspace the source is shared with. Members (owner or WorkspaceMember)
   /// can list it and run queries through it with the stored credentials;
@@ -355,12 +443,50 @@ model DataSource {
   /// using it). SetNull on workspace delete: the source falls back to
   /// private rather than disappearing with its credentials.
   workspaceId      String?
-  workspace        Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
-  createdAt        DateTime   @default(now())
-  updatedAt        DateTime   @updatedAt
+  workspace        Workspace?             @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  /// Result of the last connection check: the background probe
+  /// (DataSourceHealthService, shared sources only) or a user's own Test
+  /// Connection. Null = never checked. Independent of `status`, which is
+  /// written once at create and never re-checked.
+  probeStatus      DataSourceProbeStatus?
+  probeCheckedAt   DateTime?
+  /// Last check that connected. Lets the UI say "failing since".
+  probeOkAt        DateTime?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  healthState DataSourceHealthState?
 
   @@index([createdById])
   @@index([workspaceId])
+}
+
+/// What the data source notifications need to remember between probes. A
+/// table of its own, not columns on DataSource: DataSource.updatedAt is the
+/// picker's "last used", and these are written every 15 minutes.
+model DataSourceHealthState {
+  sourceId String     @id
+  source   DataSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  /// Consecutive failed BACKGROUND probes (a user's own Test Connection
+  /// never adds to it; a success resets it).
+  failStreak    Int       @default(0)
+  /// When the current run of failures began; null while connected.
+  firstFailedAt DateTime?
+
+  /// A "data source down" went out and no "back online" has followed yet.
+  /// Flipped by compare-and-swap in the same transaction as the deliveries,
+  /// so a second backend instance cannot send it twice.
+  notifiedDown   Boolean   @default(false)
+  /// Anchors the episode's delivery keys (down and back-online share it).
+  notifiedDownAt DateTime?
+
+  updatedAt DateTime @updatedAt
+}
+
+enum DataSourceProbeStatus {
+  CONNECTED
+  FAILED
 }
 
 model Dataset {
@@ -425,6 +551,12 @@ model DatasetDraft {
   savedDatasetId String?
 
   editingDatasetId String?
+
+  // DS-LAKE-037. The wizard's configuration (never rows) so an interrupted
+  // create-mode session can be resumed. Version is a separate Int so list /
+  // sweep filters do not depend on Json null semantics.
+  wizardState        Json?
+  wizardStateVersion Int?
 
   createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Cascade)
   createdById String
@@ -785,6 +917,32 @@ model FeaturePreset {
   @@index([importId])
 }
 
+/// MODEL-IMPORT-019. A calculated input ("Tag Cal") a user wrote for an
+/// uploaded model, kept per workspace so the next model with the same input
+/// name is offered the same formula instead of typing it again. A suggestion
+/// only: the user confirms it on the upload page, and the reference file the
+/// model is checked and saved with stays the record of what was used.
+model ImportFormula {
+  id          String    @id @default(uuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  /// The model input column the formula computes, exactly as the model names it.
+  name String
+  /// Arithmetic over real tag names: + - * / and parentheses.
+  expr String
+  /// Every base tag `expr` reads (matched longest-first: names may hold "/").
+  tags String[]
+
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId])
+}
+
 enum ModelDraftStatus {
   ACTIVE
   /// Set when a run owned by this draft completes SUCCEEDED
@@ -827,6 +985,12 @@ model ModelDraft {
 
   savedModelId String?
 
+  /// MODEL-IMPORT-006-T04. Set when this draft is a NEW VERSION of an existing
+  /// uploaded model rather than a new model: Save Model then adds the next
+  /// version to that Model instead of creating one. Plain id, like
+  /// `savedModelId` (no relation).
+  targetModelId String?
+
   objectsReclaimedAt DateTime?
 
   createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Cascade)
@@ -836,10 +1000,105 @@ model ModelDraft {
 
   trainingRuns  ModelTrainingRun[]
   candidateJobs ModelCandidateJob[]
+  /// MODEL-IMPORT-003. Externally trained model files uploaded into this draft.
+  imports       ModelImport[]
 
   @@index([workspaceId])
   @@index([createdById])
   @@index([status])
+  @@index([targetModelId])
+}
+
+/// MODEL-IMPORT-003. Where an uploaded model is in its check.
+/// MODEL-IMPORT-005. Progress of reading an upload's inputs (see
+/// `ModelImport.inspectStatus`).
+enum ModelImportInspectStatus {
+  /// Waiting for a container slot.
+  PENDING
+  RUNNING
+  DONE
+  /// The file could not be read; `inspectError` says why.
+  FAILED
+}
+
+enum ModelImportStatus {
+  /// Stored as bytes, never opened. Nothing has run it.
+  UPLOADED
+  /// The sandbox container is loading and scoring it (MODEL-IMPORT-004).
+  VALIDATING
+  VALID
+  /// Refused; `validation` says why.
+  INVALID
+}
+
+/// MODEL-IMPORT-003. An externally trained scikit-learn Pipeline (.joblib /
+/// .pkl) a user brought into the Create Model flow instead of training one.
+///
+/// The file is stored as BYTES ONLY: loading a pickle runs arbitrary code, so
+/// nothing in apps/backend or apps/python ever deserialises it. It is loaded
+/// by the trainer container (MODEL-IMPORT-004) and, once deployed, by
+/// whatever serves it — apps/serving is a shared long-lived process, so where
+/// an imported model may be served is a security decision (see
+/// docs/feature_list_model_import.json, decisions.serving_loads_in_process).
+/// Hangs off the draft and creates no Model: Save Model remains the only
+/// operation that does (CLAUDE.md §8).
+model ModelImport {
+  id           String     @id @default(uuid())
+  modelDraftId String
+  modelDraft   ModelDraft @relation(fields: [modelDraftId], references: [id], onDelete: Cascade)
+
+  /// The user's own file name, for display. Never part of an object key.
+  fileName  String
+  /// `drafts/{modelDraftId}/imports/{id}/model.joblib` — always that name,
+  /// whatever extension the user's file had.
+  objectKey String
+  sizeBytes BigInt
+  /// sha256 (hex) of the stored bytes, computed by the connector as it wrote.
+  checksum  String
+
+  status     ModelImportStatus @default(UPLOADED)
+  /// Written by the sandbox validation: the model's feature names, framework
+  /// versions, or the reason it was refused. Null until it has run.
+  validation Json?
+
+  createdBy   User     @relation("ModelImportCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  /// Who allowed this file to RUN, and when. Null until a platform admin
+  /// approves it: a deployed model is loaded by the serving plane (or a live
+  /// inference container) with the platform's access, so an uploaded pickle
+  /// may not be served or scheduled until someone accountable has approved
+  /// it. Revoking clears both, and the audit trail keeps the history
+  /// (WorkspaceAction.MODEL_IMPORT_APPROVED / _REVOKED).
+  approvedAt   DateTime?
+  approvedBy   User?     @relation("ModelImportApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedById String?
+
+  /// MODEL-IMPORT-005. The file read once in the sandbox container right after
+  /// upload, to learn which inputs the model expects, so Step 1 can pick the
+  /// tags for the user. A HINT only: it never moves `status` or `validation`,
+  /// which the Step 3 check owns, and approval never reads it.
+  inspectStatus         ModelImportInspectStatus?
+  /// Column names the model was fitted on, in its order (string[]); null when it
+  /// was fitted on a plain array and recorded none.
+  inspectInputNames     Json?
+  inspectInputCount     Int?
+  /// Why the file could not be read, written for the user (FAILED only).
+  inspectError          String?
+  /// sha256 of the inspect container's token; it authenticates only its own
+  /// claim/log/complete calls for THIS row.
+  inspectTokenHash      String?
+  inspectTokenExpiresAt DateTime?
+  inspectContainerId    String?
+  inspectStartedAt      DateTime?
+  inspectedAt           DateTime?
+
+  @@index([modelDraftId])
+  @@index([createdById])
+  @@index([approvedById])
+  @@index([inspectStatus])
 }
 
 enum ModelRunStatus {
@@ -921,6 +1180,12 @@ model ModelTrainingRun {
   /// neither `predictionsKey` (null/set = not-scored/scored) nor `status`
   /// (already terminal by the time scoring starts) can represent.
   scoringContainerId String?
+
+  /// CONTAINER-QUEUE-001. Set while a scoring request waits for compute
+  /// capacity, cleared when its container starts. Score has no QUEUED status
+  /// of its own (`status` is already terminal), and the queue's repair sweep
+  /// needs a row to rebuild a lost job from.
+  scoringQueuedAt DateTime?
 
   /// sha256 of the run token, never the token. A leaked table dump must not
   /// yield working credentials.
@@ -1563,6 +1828,11 @@ model ModelCandidateJob {
   /// MODEL-FLOW-005-T01's own note on why.
   bestRunId     String?
   bestRmse      Float?
+  /// MODEL-FLOW-035. The metric bestRunId is chosen by: 'rmse' or 'mae'
+  /// (the wizard's Loss function). Existing rows and retrain jobs are 'rmse'.
+  /// For a cross-validated job it is the fold mean of this metric. bestRmse
+  /// still holds the winner's RMSE, whichever metric chose it.
+  rankingMetric String  @default("rmse")
   /// MODEL-FLOW-013-T08. A user's override of bestRunId, written only once
   /// the job is terminal and only to one of its own SUCCEEDED runs — never
   /// bestRunId itself, which stays the metric's own answer even when
@@ -1787,8 +2057,15 @@ model InferenceWindow {
   /// Same contract MODEL-SERVE-002's /predict and MODEL-SERVE-003's batch
   /// input already use, so the container applies the identical
   /// `to_model_ready` and the three paths cannot disagree.
-  inputKey      String?
-  inputChecksum String?
+  inputKey        String?
+  inputChecksum   String?
+  /// MODEL-SERVE-043. A sequence model's (lstm/gru) lead-in: the
+  /// `sequence_length - 1` Good rows BEFORE windowStart, in their own
+  /// context.parquet beside input.parquet. Null for every other algorithm,
+  /// and when no Good lead-in row existed. Kept out of input.parquet because
+  /// every reader of that file treats all its rows as this window's data.
+  contextKey      String?
+  contextChecksum String?
 
   /// Written server-side on /infer-complete from this row's own ids, never
   /// trusted from the container's request body — the discipline
@@ -1942,6 +2219,18 @@ model InferenceWindowTruth {
   sumActual   Float
   sumActualSq Float
 
+  /// MODEL-SERVE-046. The window's worst single |predicted - actual|. The
+  /// sums above only pool a spread; the per-point status needs the extreme.
+  /// 0 with `n = 0`.
+  maxAbsResidual Float @default(0)
+
+  /// Every pair's |predicted - actual|, one per pair, so the status counts
+  /// the SHARE of points beyond each band rather than judging by the worst.
+  /// `length == n` marks the window as fully recorded. Rows joined before
+  /// this existed hold [] and count as no evidence, never as a perfect score
+  /// (their `maxAbsResidual` defaulted to 0 the same way).
+  absResiduals Float[] @default([])
+
   /// The tolerance actually in force for THIS join, on the row — never
   /// re-derived from current config when read back later. Same rule and
   /// same reason as PredictionLog.samplingRate.
@@ -2078,6 +2367,15 @@ model InferenceSchedule {
 
   enabled Boolean @default(false)
 
+  /// MODEL-SERVE-042. When this schedule last went OFF -> ON. The scheduler
+  /// never inserts a window that starts before the clock hour containing it,
+  /// so a fresh Start scores from "now", not from the 48 h backfill horizon.
+  /// Written in the SAME upsert that flips `enabled`, only on that edge — a
+  /// settings tweak on a running schedule must not move it. Null on rows that
+  /// predate the column and had no `Model.data.deployedAt` to copy from; the
+  /// scheduler then falls back to the horizon alone.
+  enabledAt DateTime?
+
   /// Minutes. `lagMinutes` is MODEL-SERVE-006-T04's deliberate ingestion
   /// lag: windowEnd = now() - lag. It is never zero and never derived from
   /// the cadence — PI tags do not arrive together, so a window ending at
@@ -2140,7 +2438,7 @@ model InferenceSchedule {
   autoRetrain  Boolean @default(false)
   /// Invariant enforced client-side (use-model-pipeline-nav.ts's clamped
   /// setters) and re-checked server-side at write: warnSd < criticalSd.
-  warnSd       Float   @default(1.5)
+  warnSd       Float   @default(2.0)
   criticalSd   Float   @default(3.0)
   driftMonitor Boolean @default(false)
   /// MODEL-SERVE-001-T31 dropped `driftThresholdPct Float @default(10)` from
@@ -2236,6 +2534,13 @@ model InferenceSchedule {
   /// missed tick is a gap in a live chart rather than a backfill debt.
   /// Null until the first pass.
   livePredictLastRunAt DateTime?
+  /// MODEL-SERVE-045. Timestamp of the newest row the live driver last
+  /// SCORED (not when it ran). A tick whose newest row is still this one
+  /// scores nothing: an hourly-interval model refreshes once an hour, and
+  /// re-scoring the same row every 10 minutes only drew duplicate points and
+  /// re-fetched a sequence model's whole history window from PI. Run Predict
+  /// presses ignore it — a press always answers.
+  livePredictLastRowAt DateTime?
 
   createdBy   User   @relation(fields: [createdById], references: [id], onDelete: Cascade)
   createdById String
@@ -2475,6 +2780,41 @@ model NotificationDismissal {
   @@index([eventId])
 }
 
+/// An account-level notice for ONE user, not tied to a workspace or model —
+/// today only subscription expiry. Separate from `NotificationEvent`, which
+/// requires a workspace and a model and is filtered by model mutes.
+model UserNotification {
+  id String @id @default(uuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// 'SUBSCRIPTION_EXPIRING' | 'SUBSCRIPTION_EXPIRED'.
+  kind     String
+  severity NotificationSeverity
+
+  /// { subscriptionId, planName, endDate, daysLeft }.
+  payload Json
+
+  /// `sub:<subscriptionId>:T-<days>` or `sub:<subscriptionId>:EXPIRED`. The
+  /// unique key is what makes a sweep idempotent, including when several
+  /// backend instances run it at once.
+  dedupeKey String @unique
+
+  readAt DateTime?
+
+  /// Null = no email for this notice (the user opted out). PENDING → SENDING
+  /// is a compare-and-swap so only one instance sends a given row.
+  emailStatus    NotificationDeliveryStatus?
+  emailAttempts  Int                         @default(0)
+  emailLastError String?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([emailStatus])
+}
+
 /// MODEL-SERVE-022-T07. Per-user, per-model mute for the IN-APP feed only —
 /// a SEPARATE control from `NotificationChannel.mutedModelIds` (which mutes
 /// a WORKSPACE CHANNEL for everyone). Muting the bell for one model must
@@ -2489,4 +2829,287 @@ model NotificationUserMute {
   createdAt DateTime @default(now())
 
   @@id([userId, modelId])
+}
+
+/// MODEL-SERVE-032. Where a model's Evaluation page may write back to PI.
+/// One row per model. Both tags are OUTPUT tags: never the model's own
+/// target (`targetY`, which the truth join reads) and never an input tag —
+/// the service validates that on every PUT, not this schema.
+model ModelWriteBackConfig {
+  id String @id @default(uuid())
+
+  modelId String @unique
+  model   Model  @relation(fields: [modelId], references: [id], onDelete: Cascade)
+
+  /// Plain string, no FK: a write-back history must stay readable after the
+  /// data source row is edited or removed.
+  sourceId String
+
+  predictionTag String?
+  labTag        String?
+
+  updatedById String?
+  updatedBy   User?   @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+enum PiWriteKind {
+  PREDICTION
+  LAB
+  ROLLBACK
+}
+
+enum PiWriteStatus {
+  PENDING
+  WRITING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+  ROLLED_BACK
+}
+
+/// MODEL-SERVE-032. One write (or rollback) of a contiguous point set to one
+/// PI tag. The per-point before/after lives in PiWriteValue. Rows are never
+/// deleted by the app: this table IS the audit trail.
+model PiWriteBatch {
+  id String @id @default(uuid())
+
+  modelId String
+  model   Model  @relation(fields: [modelId], references: [id], onDelete: Cascade)
+
+  sourceId String
+  kind     PiWriteKind
+  tag      String
+
+  /// UTC instants of the first and last point in the batch.
+  rangeFrom DateTime
+  rangeTo   DateTime
+
+  pointCount Int
+  status     PiWriteStatus @default(PENDING)
+
+  modelVersionId String?
+
+  /// Set on a ROLLBACK batch: the batch it undoes.
+  rollbackOfId String?
+  rollbackOf   PiWriteBatch?  @relation("PiWriteRollback", fields: [rollbackOfId], references: [id], onDelete: SetNull)
+  rollbacks    PiWriteBatch[] @relation("PiWriteRollback")
+
+  createdById String?
+  createdBy   User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  /// The PI login the source stores. PI attributes the write to THIS account
+  /// regardless of which app user pressed the button.
+  piAccount String
+
+  error String?
+
+  createdAt  DateTime  @default(now())
+  finishedAt DateTime?
+
+  values PiWriteValue[]
+
+  @@index([modelId, createdAt])
+  @@index([sourceId, tag, status])
+}
+
+model PiWriteValue {
+  id String @id @default(uuid())
+
+  batchId String
+  batch   PiWriteBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  /// UTC instant of the point.
+  timestamp DateTime
+
+  /// Whether PI held a recorded value at this instant BEFORE the write. A
+  /// rollback Replaces when true and Removes when false.
+  beforeExisted Boolean
+  beforeValue   Float?
+
+  /// Null on a ROLLBACK row that REMOVED the point (nothing is sent).
+  sentValue  Float?
+  /// Read back after the write; can differ from sentValue (compression).
+  afterValue Float?
+
+  itemOk    Boolean @default(false)
+  itemError String?
+
+  @@unique([batchId, timestamp])
+}
+
+/// MODEL-HEALTH-V2. "Someone is on it" for one monitoring episode. Keyed by
+/// the NotificationEvent that opened the episode (the Health timeline's
+/// episode id). While `closedAt` is null the evaluator's rule B applies: a
+/// repeat at the same or a better level is not sent again; a worse level,
+/// a new reason and the recovery are. Closed when the model recovers.
+model ModelHealthAck {
+  id             String               @id @default(uuid())
+  modelId        String
+  model          Model                @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  episodeEventId String               @unique
+  userId         String
+  user           User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The level last told to channels — raised when a worse alert is sent,
+  /// so a repeat at that new level stays quiet too.
+  severity       NotificationSeverity
+  reason         String?
+  createdAt      DateTime             @default(now())
+  closedAt       DateTime?
+
+  @@index([modelId, closedAt])
+}
+
+/// MODEL-HEALTH-V2. "What we did" on an episode, visible to every reader of
+/// the model.
+model ModelHealthNote {
+  id             String   @id @default(uuid())
+  modelId        String
+  model          Model    @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  episodeEventId String
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  body           String
+  createdAt      DateTime @default(now())
+
+  @@index([modelId, createdAt])
+  @@index([episodeEventId])
+}
+
+/// MODEL-HEALTH-V2. A known issue silenced until `endsAt` (at most 7 days).
+/// `scope` CATEGORY silences only alerts of `category`; ALL silences every
+/// alert of the model. The timeline keeps recording either way. `endedAt`
+/// is set when it expires, is lifted early, or the model recovers.
+model ModelHealthShelve {
+  id        String    @id @default(uuid())
+  modelId   String
+  model     Model     @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason    String
+  scope     String
+  category  String?
+  createdAt DateTime  @default(now())
+  endsAt    DateTime
+  endedAt   DateTime?
+  endReason String?
+
+  @@index([modelId, endedAt])
+  @@index([endsAt])
+}
+
+/// MODEL-HEALTH-V2. A planned shutdown of one plant: no Teams, e-mail or
+/// bell alerts for any model deployed on it between `startsAt` and
+/// `endsAt`. Lifted early by setting `endedAt`.
+model PlantMaintenanceWindow {
+  id        String         @id @default(uuid())
+  plantId   String
+  plant     WorkspacePlant @relation(fields: [plantId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason    String
+  startsAt  DateTime
+  endsAt    DateTime
+  endedAt   DateTime?
+  createdAt DateTime       @default(now())
+
+  @@index([plantId, endsAt])
+  @@index([endsAt])
+}
+
+/// Who a platform-activity event is for. Decided at READ time against the
+/// reader (like NotificationEvent), so one row serves everyone it concerns.
+enum ActivityAudience {
+  /// One user: `userId` (their plan, their own membership changes).
+  ACCOUNT
+  /// The members of `workspaceId` — all of them, or only its managers
+  /// (owner and non-VIEWER members) when `managersOnly`.
+  WORKSPACE
+  /// Platform admins.
+  ADMIN
+}
+
+/// The navbar bell's platform activity: plans, workspaces, members, data
+/// sources, quotas — never model health, which lives on the Overview, the
+/// sidebar and the model's Monitoring tab. One row per event and audience;
+/// written best-effort AFTER the action it reports has committed, so a
+/// failed write can never undo or fail that action.
+model ActivityEvent {
+  id String @id @default(uuid())
+
+  /// Catalogue: apps/backend/src/lib/activity-events.ts.
+  kind     String
+  audience ActivityAudience
+
+  /// ACCOUNT: the one reader.
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// WORKSPACE: whose members read it. Also kept on ADMIN rows for the link.
+  /// SetNull: the payload already names the workspace, and an admin's record
+  /// of a deleted workspace should outlive it.
+  workspaceId  String?
+  workspace    Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  managersOnly Boolean    @default(false)
+
+  /// Who did it; never shown the event about their own action. Null for
+  /// system events (plan expiry, quota).
+  actorId String?
+
+  /// Users who must not see this row although its audience covers them: the
+  /// actor, and the person it is about when they get their own ACCOUNT copy
+  /// ("you were added" — not also "Ada joined"). A plain array (never NULL),
+  /// so "not mine" filters exactly.
+  hiddenFrom String[] @default([])
+
+  /// Names only (no e-mail): workspace, actor, target, plan, counts.
+  payload Json
+
+  /// Set for events that must not repeat (a plan threshold, a quota).
+  dedupeKey String? @unique
+
+  createdAt DateTime @default(now())
+
+  dismissals ActivityDismissal[]
+
+  @@index([audience, createdAt])
+  @@index([userId, createdAt])
+  @@index([workspaceId, createdAt])
+  @@index([createdAt])
+}
+
+/// Per-user removal of ONE activity event from the bell (the row's X).
+/// Read state and "Clear all" are shared with the model events through
+/// NotificationReadMarker, so the bell has one watermark.
+model ActivityDismissal {
+  userId  String
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eventId String
+  event   ActivityEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@id([userId, eventId])
+  @@index([eventId])
+}
+
+/// The in-app Daily Summary: what the 08:00 sweep found for one workspace on
+/// one plant-local day, frozen as `DailySummaryData` (lib/notification-
+/// daily-summary.ts). A snapshot on purpose — the "now" column is a point in
+/// time and must not drift when it is read days later. Written for every
+/// workspace with a running model, quiet days included; the bell row exists
+/// only when something alerted. Ages out with the other notification history.
+model DailySummarySnapshot {
+  id          String    @id @default(uuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  /// Plant-local date (YYYY-MM-DD), the same key the channel summary uses.
+  localDate   String
+  data        Json
+  createdAt   DateTime  @default(now())
+
+  @@unique([workspaceId, localDate])
+  @@index([createdAt])
 }

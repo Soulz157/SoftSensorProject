@@ -12,7 +12,6 @@ import {
   Palette,
   Save,
   Search,
-  Settings,
   Trash2,
   UserPlus,
   Users,
@@ -57,11 +56,22 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
+import { AdminPageHeader } from '@/components/admin/admin-page-header'
 import { workspaceService } from '@/services/workspace'
+import { WorkspaceActivityLog } from '@/components/workspace/workspace-activity-log'
 import { workspaceColors, workspaceIcons } from '@/store/workspace'
 import { useAdminWorkspaceSettings } from '@/hooks/admin/use-admin-workspace-settings'
 import type { AdminWorkspace, WorkspaceMember, WorkspaceRole } from '@/types'
 import { AdminPlanCard } from './components/admin-plan-card'
+import {
+  AdminLimitsCard,
+  type WorkspaceLimitValues,
+} from './components/admin-limits-card'
+import {
+  effectiveLimit,
+  formatLimit,
+  limitReachedNote,
+} from '@/lib/workspace-limits'
 
 function roleBadgeVariant(
   role: WorkspaceRole,
@@ -90,6 +100,29 @@ export default function WorkspaceSettingsPage() {
   } = useAdminWorkspaceSettings(workspaceId)
 
   const [isSaving, setIsSaving] = useState(false)
+  // MODEL-SERVE-035. Limits saved on this page win over the loaded ones.
+  const [savedLimits, setSavedLimits] = useState<WorkspaceLimitValues | null>(
+    null,
+  )
+  const limits: WorkspaceLimitValues = savedLimits ?? {
+    maxModels: workspace?.maxModels ?? null,
+    maxMembers: workspace?.maxMembers ?? null,
+  }
+  const modelCount = workspace?._count.models ?? 0
+  // MODEL-SERVE-040. An empty override hands the workspace to the owner's
+  // plan, so the figures and the invite block use the cap that applies.
+  const planQuota = workspace?.planQuota
+  const effectiveModels = effectiveLimit(limits.maxModels, planQuota?.maxModels)
+  const effectiveMembers = effectiveLimit(
+    limits.maxMembers,
+    planQuota?.maxMembers,
+  )
+  const inviteBlocked = limitReachedNote(
+    'members',
+    effectiveMembers.limit,
+    members.length,
+    effectiveMembers.source,
+  )
   const [searchQuery, setSearchQuery] = useState('')
   const [inviteOpen, setInviteOpen] = useState(false)
   const [inviteEmail, setInviteEmail] = useState('')
@@ -176,8 +209,11 @@ export default function WorkspaceSettingsPage() {
       setInviteEmail('')
       setInviteOpen(false)
       toast.success('Member invited')
-    } catch {
-      toast.error('Failed to invite member')
+    } catch (err: unknown) {
+      // MODEL-SERVE-035: a full workspace answers 409 with the reason.
+      toast.error(
+        err instanceof Error ? err.message : 'Failed to invite member',
+      )
     } finally {
       setIsInviting(false)
     }
@@ -196,9 +232,9 @@ export default function WorkspaceSettingsPage() {
       toast.success('Member moved')
       setMovingMember(null)
       setMoveTarget('')
-    } catch (error) {
-      console.error(error)
-      toast.error('Failed to move member')
+    } catch (err: unknown) {
+      // MODEL-SERVE-035: a full target workspace answers 409 with the reason.
+      toast.error(err instanceof Error ? err.message : 'Failed to move member')
     } finally {
       setIsMoving(false)
     }
@@ -218,61 +254,72 @@ export default function WorkspaceSettingsPage() {
   })
 
   return (
-    <div className="flex-1 overflow-auto bg-muted/20 p-6 md:p-8">
-      <div className="mx-auto max-w-6xl space-y-6">
-        {/* Header */}
-        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div>
-            <div className="mb-1 flex items-center gap-1.5 text-sm text-muted-foreground">
-              <Link
-                href="/admin/workspaces"
-                className="transition-colors hover:text-primary"
+    <div className="flex flex-1 overflow-auto bg-background p-6 md:p-8">
+      <div className="mx-auto w-full max-w-7xl space-y-6">
+        <AdminPageHeader
+          crumb="Settings"
+          trail={[
+            { label: 'Workspaces', href: '/admin/workspaces' },
+            ...(workspace ? [{ label: workspace.name }] : []),
+          ]}
+          title="Workspace settings"
+          description="Name, look, limits and members of this workspace."
+          segments={[
+            {
+              key: 'members',
+              value: workspace
+                ? formatLimit(members.length, effectiveMembers.limit)
+                : null,
+              label: members.length === 1 ? 'member' : 'members',
+            },
+            {
+              key: 'models',
+              value: workspace
+                ? formatLimit(modelCount, effectiveModels.limit)
+                : null,
+              label: modelCount === 1 ? 'model' : 'models',
+            },
+          ]}
+          summaryTestId="workspace-summary"
+          action={
+            <div className="flex items-center gap-2 self-start md:self-auto">
+              <Button variant="outline" asChild>
+                <Link href="/admin/workspaces">Back</Link>
+              </Button>
+              <Button
+                className="cursor-pointer gap-2"
+                onClick={handleSave}
+                disabled={isSaving || loading}
               >
-                Workspaces
-              </Link>
-              <span>/</span>
-              {loading ? (
-                <Skeleton className="h-4 w-28" />
-              ) : (
-                <span className="font-medium text-foreground">
-                  {workspace?.name}
-                </span>
-              )}
-              <span>/</span>
-              <span className="font-medium text-foreground">Settings</span>
+                {isSaving ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="h-4 w-4" />
+                )}
+                Save Changes
+              </Button>
             </div>
-            <h1 className="flex items-center gap-3 text-3xl font-bold tracking-tight text-foreground">
-              <Settings className="h-7 w-7 text-primary" />
-              Workspace Settings
-            </h1>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link href="/admin/workspaces">
-              <Button variant="outline">Back</Button>
-            </Link>
-            <Button
-              className="gap-2"
-              onClick={handleSave}
-              disabled={isSaving || loading}
-            >
-              {isSaving ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Save className="h-4 w-4" />
-              )}
-              Save Changes
-            </Button>
-          </div>
-        </div>
+          }
+        />
 
         {/* Main Grid */}
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
           {/* Left: General + Stats */}
           <div className="space-y-6 xl:col-span-1">
             <AdminPlanCard ownerUserId={owner?.userId} />
+            {workspace && (
+              <AdminLimitsCard
+                key={workspace.id}
+                workspaceId={workspaceId}
+                limits={limits}
+                planDefault={planQuota}
+                usage={{ models: modelCount, members: members.length }}
+                onSaved={setSavedLimits}
+              />
+            )}
             <Card>
               <CardHeader>
-                <CardTitle className="text-lg">General Settings</CardTitle>
+                <CardTitle className="text-base font-medium">General Settings</CardTitle>
                 <CardDescription>
                   Update workspace name, icon, and color.
                 </CardDescription>
@@ -322,8 +369,10 @@ export default function WorkspaceSettingsPage() {
                             key={item.id}
                             type="button"
                             title={item.label}
+                            aria-label={item.label}
+                            aria-pressed={selectedIcon === item.id}
                             onClick={() => setSelectedIcon(item.id)}
-                            className={`rounded-lg border p-2 transition-all ${
+                            className={`cursor-pointer rounded-lg border p-2 transition-all ${
                               selectedIcon === item.id
                                 ? 'border-primary bg-primary/10 text-primary'
                                 : 'border-border bg-background text-muted-foreground hover:bg-accent'
@@ -354,8 +403,11 @@ export default function WorkspaceSettingsPage() {
                         <button
                           key={c.id}
                           type="button"
+                          title={c.id}
+                          aria-label={c.id}
+                          aria-pressed={selectedColor === c.id}
                           onClick={() => setSelectedColor(c.id)}
-                          className={`h-7 w-7 rounded-full transition-all ring-offset-background ${c.bg} ${
+                          className={`h-7 w-7 cursor-pointer rounded-full transition-all ring-offset-background ${c.bg} ${
                             selectedColor === c.id
                               ? 'ring-2 ring-ring ring-offset-2'
                               : 'opacity-70 hover:scale-110 hover:opacity-100'
@@ -370,13 +422,13 @@ export default function WorkspaceSettingsPage() {
 
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle className="flex items-center gap-2 text-lg">
+                <CardTitle className="flex items-center gap-2 text-base font-medium">
                   <Activity className="h-5 w-5 text-muted-foreground" />
                   Overview
                 </CardTitle>
               </CardHeader>
               <CardContent className="grid grid-cols-2 gap-4">
-                <div className="rounded-lg border border-border/50 bg-muted/50 p-3">
+                <div className="rounded-lg bg-muted p-3">
                   <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                     <Users className="h-3.5 w-3.5" />
                     Members
@@ -384,12 +436,12 @@ export default function WorkspaceSettingsPage() {
                   {loading ? (
                     <Skeleton className="h-7 w-10" />
                   ) : (
-                    <span className="text-2xl font-bold text-foreground">
-                      {workspace?._count.members ?? 0}
+                    <span className="text-2xl font-semibold text-foreground">
+                      {formatLimit(members.length, effectiveMembers.limit)}
                     </span>
                   )}
                 </div>
-                <div className="rounded-lg border border-border/50 bg-muted/50 p-3">
+                <div className="rounded-lg bg-muted p-3">
                   <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                     <BrainCircuit className="h-3.5 w-3.5" />
                     Models
@@ -397,8 +449,8 @@ export default function WorkspaceSettingsPage() {
                   {loading ? (
                     <Skeleton className="h-7 w-10" />
                   ) : (
-                    <span className="text-2xl font-bold text-foreground">
-                      {workspace?._count.models ?? 0}
+                    <span className="text-2xl font-semibold text-foreground">
+                      {formatLimit(modelCount, effectiveModels.limit)}
                     </span>
                   )}
                 </div>
@@ -411,7 +463,7 @@ export default function WorkspaceSettingsPage() {
             <Card className="flex h-full flex-col">
               <CardHeader className="flex flex-row items-start justify-between pb-4">
                 <div>
-                  <CardTitle className="flex items-center gap-2 text-lg">
+                  <CardTitle className="flex items-center gap-2 text-base font-medium">
                     <Users className="h-5 w-5 text-muted-foreground" />
                     Members
                   </CardTitle>
@@ -419,14 +471,22 @@ export default function WorkspaceSettingsPage() {
                     Manage workspace access and roles.
                   </CardDescription>
                 </div>
-                <Button
-                  size="sm"
-                  className="gap-2"
-                  onClick={() => setInviteOpen(true)}
-                >
-                  <UserPlus className="h-4 w-4" />
-                  Invite
-                </Button>
+                <div className="flex flex-col items-end gap-1">
+                  <Button
+                    size="sm"
+                    className="gap-2"
+                    onClick={() => setInviteOpen(true)}
+                    disabled={inviteBlocked !== null}
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    Invite
+                  </Button>
+                  {inviteBlocked && (
+                    <p className="max-w-56 text-right text-xs text-muted-foreground">
+                      {inviteBlocked}
+                    </p>
+                  )}
+                </div>
               </CardHeader>
               <CardContent className="flex flex-1 flex-col">
                 <div className="relative mb-4">
@@ -483,7 +543,7 @@ export default function WorkspaceSettingsPage() {
                                   className={
                                     member.role === 'OWNER'
                                       ? 'bg-primary text-primary-foreground'
-                                      : 'bg-slate-500 text-white'
+                                      : 'bg-muted text-muted-foreground'
                                   }
                                 >
                                   {initials}
@@ -595,6 +655,9 @@ export default function WorkspaceSettingsPage() {
             </Card>
           </div>
         </div>
+
+        {/* Who did what here: an admin reads any workspace's trail. */}
+        <WorkspaceActivityLog workspaceId={workspaceId} />
       </div>
 
       {/* Invite Dialog */}

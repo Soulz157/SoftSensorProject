@@ -1,3 +1,10 @@
+import { randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import http from 'node:http';
+import https from 'node:https';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { Logger } from '@nestjs/common';
 import { AppException } from '@softsensor/common';
 import { env } from '@/config/env.config';
@@ -39,6 +46,17 @@ export const PYTHON_TIMEOUT = {
    * per pipeline precisely so no single call approaches this ceiling.
    */
   preprocess: 300_000,
+  /**
+   * CSV-B1b. One call carries a whole uploaded file (up to 10 GiB) and python
+   * parses it in chunks before storing it, so this is minutes, not seconds.
+   * An hour by default; override with CSV_UPLOAD_TIMEOUT_MS on a slow disk.
+   */
+  csvUpload: Number(process.env.CSV_UPLOAD_TIMEOUT_MS ?? 3_600_000),
+  /**
+   * CSV-B2. A slice scans the stored file from its start (no index), so a late
+   * time range in a multi-GB file is a full read. Half an hour by default.
+   */
+  csvRead: Number(process.env.CSV_READ_TIMEOUT_MS ?? 1_800_000),
   /**
    * MODEL-SERVE-002. The descriptor endpoint's own presign/manifest/spec
    * calls to python — bounded like `test`, named separately so a call site
@@ -119,6 +137,132 @@ export async function postMultipartToPython<TRes>(
   signal?: AbortSignal,
 ): Promise<TRes> {
   return send<TRes>(path, { method: 'POST', body: form }, timeoutMs, signal);
+}
+
+export interface MultipartFileParts {
+  /** Plain text fields, written BEFORE the file. */
+  fields: Record<string, string>;
+  file: { path: string; name: string; type: string };
+}
+
+/**
+ * CSV-B1b. A multipart request whose file part is read from disk and streamed
+ * with backpressure.
+ *
+ * NOT `postMultipartToPython`, and not `fetch` at all: Node's `fetch` buffers
+ * a streamed request body whole. Measured on a 2 GiB file, the process grew by
+ * 1.8 GB with `fetch` and by 0.1 GB with `http.request` piped from a read
+ * stream. That is harmless for a 33 KB workbook and fatal for a 10 GiB CSV, so
+ * a change that "simplifies" this back to `FormData` + `fetch` works in every
+ * test and runs a real upload out of memory.
+ */
+export async function postMultipartFileToPython<TRes>(
+  path: string,
+  parts: MultipartFileParts,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<TRes> {
+  const started = Date.now();
+  const target = new URL(`${baseUrl()}${path}`);
+  const size = (await stat(parts.file.path)).size;
+
+  const boundary = `----softsensor-${randomUUID()}`;
+  const quoted = (value: string) => value.replace(/["\r\n]/g, '_');
+  const head = Buffer.concat([
+    ...Object.entries(parts.fields).map(([key, value]) =>
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${quoted(key)}"\r\n\r\n${value}\r\n`,
+      ),
+    ),
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${quoted(parts.file.name)}"\r\nContent-Type: ${parts.file.type}\r\n\r\n`,
+    ),
+  ]);
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+  async function* body() {
+    yield head;
+    for await (const chunk of createReadStream(parts.file.path, {
+      highWaterMark: 1 << 20,
+    })) {
+      yield chunk as Buffer;
+    }
+    yield tail;
+  }
+
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const abort = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const transport = target.protocol === 'https:' ? https : http;
+
+  let response: { status: number; text: string };
+  try {
+    response = await new Promise((resolve, reject) => {
+      const request = transport.request(
+        target,
+        {
+          method: 'POST',
+          signal: abort,
+          headers: {
+            'content-type': `multipart/form-data; boundary=${boundary}`,
+            'content-length': String(head.length + size + tail.length),
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('error', reject);
+          res.on('end', () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              text: Buffer.concat(chunks).toString('utf8'),
+            }),
+          );
+        },
+      );
+      request.on('error', reject);
+      pipeline(Readable.from(body()), request).catch(reject);
+    });
+  } catch {
+    // Path only, never the error itself — same "no request detail in a log"
+    // rule as `fetchOk`.
+    logger.warn(
+      `python_request_failed path=${path} elapsed_ms=${Date.now() - started}`,
+    );
+    const timedOut = deadline.aborted;
+    if (!timedOut && signal?.aborted) {
+      throw new AppException({
+        statusCode: 499,
+        message: 'Data connector request was canceled by the caller.',
+        type: 'ERROR',
+      });
+    }
+    throw new AppException({
+      statusCode: timedOut ? 504 : 502,
+      message: timedOut
+        ? `Data connector request timed out after ${timeoutMs}ms.`
+        : 'Cannot reach the data connector service.',
+      type: 'ERROR',
+    });
+  }
+
+  logger.log(
+    `python_request path=${path} status=${response.status} elapsed_ms=${Date.now() - started} bytes=${size} rss_mb=${(process.memoryUsage().rss / 1024 / 1024).toFixed(1)}`,
+  );
+
+  if (response.status < 200 || response.status >= 300) {
+    let detail = `Data connector error (${response.status}).`;
+    try {
+      const parsed = JSON.parse(response.text) as FastApiError;
+      if (parsed?.detail) detail = parsed.detail;
+    } catch {
+      // non-JSON error body — keep the generic message
+    }
+    throw new AppException({
+      statusCode: response.status >= 400 && response.status < 500 ? 400 : 502,
+      message: detail,
+      type: 'ERROR',
+    });
+  }
+  return JSON.parse(response.text) as TRes;
 }
 
 /**

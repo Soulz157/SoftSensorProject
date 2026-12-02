@@ -59,6 +59,22 @@ function eventForEnteredStatus(
   }
 }
 
+/**
+ * MODEL-HEALTH-TIMELINE. The first evaluation is a baseline and notifies
+ * nobody (`evaluateMonitoringTransition` returns `notify: null`), but when
+ * that baseline is already a problem the model's feed still needs the event
+ * that opens its episode — otherwise the Monitoring tab shows a live alert
+ * with no row behind it. Returns the event to RECORD (never deliver), or
+ * null when there is nothing to record.
+ */
+export function baselineEvent(
+  prev: MonitoringSnapshot | null,
+  next: MonitoringSnapshot,
+): { event: MonitoringEventKind; severity: NotifySeverity } | null {
+  if (prev !== null) return null;
+  return eventForEnteredStatus(next.status);
+}
+
 const ALARMED: ReadonlySet<HealthStatus> = new Set([
   'WARN',
   'ALERT',

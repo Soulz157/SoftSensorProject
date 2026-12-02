@@ -1,204 +1,203 @@
 import {
-  classifyResidualSd,
-  MIN_RESIDUAL_SD_PAIRS,
+  ALERT_SHARE,
+  classifyResidualPoints,
+  RESIDUAL_POINT_HOURS,
+  RESIDUAL_POINT_STALE_HOURS,
+  WARN_SHARE,
+  type ResidualPointWindow,
   type ResidualSdThresholds,
 } from '@/lib/residual-sd-health';
-import type { TruthStats } from '@/lib/live-error';
 
-/** Same helper shape as live-error.spec.ts: a fixture reads as the pairs it
- *  means rather than as six opaque sums. */
-function statsFor(
-  pairs: Array<[predicted: number, actual: number]>,
-): TruthStats {
-  return pairs.reduce<TruthStats>(
-    (acc, [predicted, actual]) => {
-      const residual = predicted - actual;
-      return {
-        n: acc.n + 1,
-        sumSe: acc.sumSe + residual * residual,
-        sumAe: acc.sumAe + Math.abs(residual),
-        sumSigned: acc.sumSigned + residual,
-        sumActual: acc.sumActual + actual,
-        sumActualSq: acc.sumActualSq + actual * actual,
+const HOUR = 60 * 60 * 1000;
+const NOW = new Date('2026-11-03T12:00:00.000Z');
+const THRESHOLDS: ResidualSdThresholds = { warnSd: 2, criticalSd: 3 };
+const SD = 10;
+
+/** A joined window `hoursAgo` before NOW holding these |residuals|. */
+function window(hoursAgo: number, ...abs: number[]): ResidualPointWindow {
+  return {
+    windowStart: new Date(NOW.getTime() - hoursAgo * HOUR),
+    n: abs.length,
+    absResiduals: abs,
+  };
+}
+
+/** One window of one pair per value, hourly, the newest 30 h ago. */
+function hourly(values: number[]): ResidualPointWindow[] {
+  return values.map((v, i) => window(30 + i, v));
+}
+
+/** 24 hourly points: `over3` beyond 3 SD, `over2` more between 2 and 3 SD. */
+function day(over2: number, over3: number): ResidualPointWindow[] {
+  const vals = [
+    ...Array<number>(over3).fill(35),
+    ...Array<number>(over2).fill(25),
+  ];
+  while (vals.length < 24) vals.push(5);
+  return hourly(vals);
+}
+
+const classify = (
+  windows: ResidualPointWindow[],
+  baselineSd: number | null = SD,
+  thresholds = THRESHOLDS,
+) => classifyResidualPoints({ windows, baselineSd, thresholds, now: NOW });
+
+describe('classifyResidualPoints: share of points beyond each band', () => {
+  it('uses 15% beyond the warn band and 5% beyond the critical band', () => {
+    expect(WARN_SHARE).toBe(0.15);
+    expect(ALERT_SHARE).toBe(0.05);
+  });
+
+  it('is OK when only a few points of a day stray past 2 SD', () => {
+    // 3 of 24 = 12.5%: what a healthy model does on about 1 day in 10.
+    const v = classify(day(3, 0));
+    expect(v).toMatchObject({
+      status: 'OK',
+      n: 24,
+      overWarn: 3,
+      overCritical: 0,
+    });
+  });
+
+  it('warns once more than 15% of the points are beyond 2 SD', () => {
+    const v = classify(day(4, 0)); // 4 of 24 = 16.7%
+    expect(v.status).toBe('WARN');
+    expect(v.shareOverWarn).toBeCloseTo(4 / 24);
+  });
+
+  it('one point beyond 3 SD in a busy day is not an alert on its own', () => {
+    // The old rule alerted on this; a healthy model does it ~6% of days.
+    const v = classify(day(0, 1)); // 1 of 24 = 4.2%
+    expect(v.status).toBe('OK');
+    expect(v.overCritical).toBe(1);
+    expect(v.ratio).toBe(3.5); // the worst point is still reported
+  });
+
+  it('alerts once more than 5% of the points are beyond 3 SD', () => {
+    const v = classify(day(0, 2)); // 2 of 24 = 8.3%
+    expect(v.status).toBe('ALERT');
+    expect(v.shareOverCritical).toBeCloseTo(2 / 24);
+  });
+
+  it('counts a point beyond 3 SD as beyond 2 SD too', () => {
+    const v = classify(day(2, 2));
+    expect(v.overWarn).toBe(4);
+    expect(v.overCritical).toBe(2);
+  });
+
+  it('with a sparse lab, the one point it has still decides', () => {
+    expect(classify([window(30, 35)]).status).toBe('ALERT'); // 1 of 1
+    expect(classify([window(30, 25)]).status).toBe('WARN');
+    expect(classify([window(30, 15)]).status).toBe('OK');
+  });
+
+  it('treats a point exactly ON a guard line as inside it', () => {
+    expect(classify([window(30, 20)]).status).toBe('OK');
+    expect(classify([window(30, 30)]).status).toBe('WARN');
+  });
+
+  it('pools every pair of a multi-pair window', () => {
+    const v = classify([window(30, 35, 5, 5, 5, 5, 5, 5, 5, 5, 5)]);
+    expect(v).toMatchObject({ n: 10, overCritical: 1, status: 'ALERT' }); // 10%
+  });
+
+  it('judges the latest 24 h counted back from the newest JOINED window', () => {
+    const v = classify([
+      window(30, 5),
+      window(30 + RESIDUAL_POINT_HOURS - 1, 5),
+      window(30 + RESIDUAL_POINT_HOURS + 1, 99),
+    ]);
+    expect(v).toMatchObject({ status: 'OK', n: 2, worstAbsResidual: 5 });
+  });
+
+  describe('windows whose residuals were never recorded', () => {
+    it('are no evidence, never a perfect score', () => {
+      // Joined before every residual was kept: n says 1, the list is empty.
+      const unrecorded: ResidualPointWindow = {
+        windowStart: new Date(NOW.getTime() - 30 * HOUR),
+        n: 1,
+        absResiduals: [],
       };
-    },
-    { n: 0, sumSe: 0, sumAe: 0, sumSigned: 0, sumActual: 0, sumActualSq: 0 },
-  );
-}
-
-const THRESHOLDS: ResidualSdThresholds = { warnSd: 1.5, criticalSd: 3.0 };
-
-/**
- * `count` pairs whose residuals alternate ±`spread` around a moving actual.
- * The residual SD is then exactly `spread`, so a test can state the ratio it
- * expects instead of deriving it.
- */
-function pairsWithSpread(spread: number, count = MIN_RESIDUAL_SD_PAIRS) {
-  return statsFor(
-    Array.from({ length: count }, (_, i): [number, number] => {
-      const actual = 100 + i;
-      return [actual + (i % 2 === 0 ? spread : -spread), actual];
-    }),
-  );
-}
-
-describe('classifyResidualSd', () => {
-  it('is OK while the live spread matches the reference', () => {
-    const verdict = classifyResidualSd({
-      windows: [pairsWithSpread(2)],
-      baselineSd: 2,
-      thresholds: THRESHOLDS,
+      expect(classify([unrecorded]).status).toBe('UNKNOWN');
     });
 
-    expect(verdict.status).toBe('OK');
-    expect(verdict.ratio).toBeCloseTo(1);
-    expect(verdict.liveSd).toBeCloseTo(2);
-    expect(verdict.n).toBe(MIN_RESIDUAL_SD_PAIRS);
+    it('are left out while recorded ones are graded', () => {
+      const partial: ResidualPointWindow = {
+        windowStart: new Date(NOW.getTime() - 31 * HOUR),
+        n: 3,
+        absResiduals: [1],
+      };
+      const v = classify([window(30, 35), partial]);
+      expect(v).toMatchObject({ status: 'ALERT', n: 1 });
+    });
   });
 
-  /**
-   * THE TEST THE REJECTED DESIGNS FAIL. A rule that measures residuals
-   * against an SD recomputed from those same residuals — or that counts the
-   * share of points outside their own ±k·SD bands — returns an identical
-   * verdict for both halves of this test, because both quantities are
-   * scale-invariant. The reference SD is what makes error growth visible.
-   */
-  it('DETECTS a tenfold error growth against a frozen reference', () => {
-    const baselineSd = 2;
-    const healthy = classifyResidualSd({
-      windows: [pairsWithSpread(2)],
-      baselineSd,
-      thresholds: THRESHOLDS,
-    });
-    const degraded = classifyResidualSd({
-      windows: [pairsWithSpread(20)],
-      baselineSd,
-      thresholds: THRESHOLDS,
-    });
-
-    expect(healthy.status).toBe('OK');
-    expect(degraded.status).toBe('ALERT');
-    expect(degraded.ratio).toBeCloseTo(10);
-  });
-
-  it('warns between warnSd and criticalSd', () => {
-    const verdict = classifyResidualSd({
-      windows: [pairsWithSpread(4)],
-      baselineSd: 2,
-      thresholds: THRESHOLDS,
-    });
-
-    expect(verdict.status).toBe('WARN');
-    expect(verdict.ratio).toBeCloseTo(2);
-  });
-
-  it('treats each threshold as inclusive at its exact boundary', () => {
-    const atWarn = classifyResidualSd({
-      windows: [pairsWithSpread(3)],
-      baselineSd: 2,
-      thresholds: THRESHOLDS,
-    });
-    const atCritical = classifyResidualSd({
-      windows: [pairsWithSpread(6)],
-      baselineSd: 2,
-      thresholds: THRESHOLDS,
-    });
-
-    expect(atWarn.status).toBe('WARN');
-    expect(atCritical.status).toBe('ALERT');
-  });
-
-  it('stays OK when the model is BETTER than its reference — the test is one-sided', () => {
-    const verdict = classifyResidualSd({
-      windows: [pairsWithSpread(0.5)],
-      baselineSd: 2,
-      thresholds: THRESHOLDS,
-    });
-
-    expect(verdict.status).toBe('OK');
-    expect(verdict.ratio).toBeCloseTo(0.25);
-  });
-
-  it('is UNKNOWN, never OK, with no reference SD', () => {
-    const verdict = classifyResidualSd({
-      windows: [pairsWithSpread(20)],
-      baselineSd: null,
-      thresholds: THRESHOLDS,
-    });
-
-    expect(verdict.status).toBe('UNKNOWN');
-    expect(verdict.ratio).toBeNull();
-  });
-
-  it('is UNKNOWN on a zero reference SD rather than dividing by it', () => {
-    const verdict = classifyResidualSd({
-      windows: [pairsWithSpread(20)],
-      baselineSd: 0,
-      thresholds: THRESHOLDS,
-    });
-
-    expect(verdict.status).toBe('UNKNOWN');
-    expect(verdict.ratio).toBeNull();
+  it('is UNKNOWN, never OK, with no reference SD or a zero one', () => {
+    expect(classify([window(30, 5)], null).status).toBe('UNKNOWN');
+    expect(classify([window(30, 5)], 0).status).toBe('UNKNOWN');
   });
 
   it('is UNKNOWN when no ground truth has joined', () => {
-    const verdict = classifyResidualSd({
-      windows: [],
-      baselineSd: 2,
-      thresholds: THRESHOLDS,
-    });
-
-    expect(verdict.status).toBe('UNKNOWN');
-    expect(verdict.liveSd).toBeNull();
-    expect(verdict.n).toBe(0);
+    expect(classify([]).status).toBe('UNKNOWN');
+    expect(classify([window(30)]).status).toBe('UNKNOWN');
   });
 
-  it('REFUSES to raise on a sample below the minimum, however bad it looks', () => {
-    const verdict = classifyResidualSd({
-      windows: [pairsWithSpread(50, MIN_RESIDUAL_SD_PAIRS - 1)],
-      baselineSd: 2,
-      thresholds: THRESHOLDS,
-    });
-
-    expect(verdict.status).toBe('UNKNOWN');
-    // The spread is still reported — the refusal is about the VERDICT, not
-    // about hiding the figure from a reader. Loose precision because an ODD
-    // pair count leaves the alternating residuals with a small non-zero mean,
-    // so the SD lands a hair under the nominal spread.
-    expect(verdict.liveSd).toBeCloseTo(50, 0);
-    expect(verdict.n).toBe(MIN_RESIDUAL_SD_PAIRS - 1);
-  });
-
-  it('pools windows rather than judging them one at a time', () => {
-    const half = Math.ceil(MIN_RESIDUAL_SD_PAIRS / 2);
-    const verdict = classifyResidualSd({
-      windows: [pairsWithSpread(8, half), pairsWithSpread(8, half)],
-      baselineSd: 2,
-      thresholds: THRESHOLDS,
-    });
-
-    expect(verdict.n).toBe(half * 2);
-    expect(verdict.status).toBe('ALERT');
-  });
-
-  it('measures SPREAD, not offset — a biased but consistent model is not an SD fault', () => {
-    // Every residual is exactly +20: a large, systematic over-prediction
-    // with ZERO spread. This axis reports OK, correctly; a constant offset
-    // is a different fault with a different fix, and naming it here would
-    // put two faults under one reason code.
-    const windows = statsFor(
-      Array.from(
-        { length: MIN_RESIDUAL_SD_PAIRS },
-        (_, i): [number, number] => [100 + i + 20, 100 + i],
-      ),
+  it('is UNKNOWN once the newest evidence is stale', () => {
+    expect(classify([window(RESIDUAL_POINT_STALE_HOURS + 1, 99)]).status).toBe(
+      'UNKNOWN',
     );
-    const verdict = classifyResidualSd({
-      windows: [windows],
-      baselineSd: 2,
-      thresholds: THRESHOLDS,
+  });
+
+  it('follows the schedule thresholds, not a hard-coded 2 and 3', () => {
+    const tight = { warnSd: 1, criticalSd: 1.5 };
+    expect(classify([window(30, 12)], SD, tight).status).toBe('WARN');
+    expect(classify([window(30, 16)], SD, tight).status).toBe('ALERT');
+  });
+
+  describe('held-deviation fallback (one value, so it decides alone)', () => {
+    const held = { worstAbsResidual: 35 };
+
+    it('grades the held deviation while no pair has joined', () => {
+      const v = classifyResidualPoints({
+        windows: [],
+        baselineSd: SD,
+        thresholds: THRESHOLDS,
+        heldFallback: held,
+        now: NOW,
+      });
+      expect(v).toMatchObject({
+        status: 'ALERT',
+        ratio: 3.5,
+        basis: 'held',
+        n: 0,
+      });
     });
 
-    expect(verdict.liveSd).toBeCloseTo(0);
-    expect(verdict.status).toBe('OK');
+    it('is ignored the moment a joined pair exists', () => {
+      const v = classifyResidualPoints({
+        windows: [window(30, 5)],
+        baselineSd: SD,
+        thresholds: THRESHOLDS,
+        heldFallback: held,
+        now: NOW,
+      });
+      expect(v).toMatchObject({ status: 'OK', basis: 'pairs' });
+    });
+
+    it('stays UNKNOWN without a reference SD, and OK inside the band', () => {
+      const base = {
+        windows: [],
+        thresholds: THRESHOLDS,
+        heldFallback: held,
+        now: NOW,
+      };
+      expect(classifyResidualPoints({ ...base, baselineSd: null }).status).toBe(
+        'UNKNOWN',
+      );
+      expect(classifyResidualPoints({ ...base, baselineSd: 100 }).status).toBe(
+        'OK',
+      );
+    });
   });
 });

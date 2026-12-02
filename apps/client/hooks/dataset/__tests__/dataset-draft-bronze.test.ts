@@ -216,3 +216,145 @@ describe('dataset-draft-bronze holdout wiring (DS-LAKE-018-T03)', () => {
     expect(call[1]).not.toHaveProperty('holdout')
   })
 })
+
+describe('dataset-draft-bronze PI summary settings (2026-10-19)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('sends the bucket AND the Historical Fetch Settings - the BRONZE is what trains', async () => {
+    vi.mocked(datasetDraftService.materialize).mockResolvedValue({
+      data: { id: 'artifact-3' },
+    } as never)
+
+    await ensureBronzeArtifactId(
+      {
+        workspaceId: 'ws-1',
+        selectedSources: [SOURCE],
+        customDateRange: { from: '2026-01-01T00:00', to: '2026-01-02T00:00' },
+        customInterval: null,
+        fetchConfig: {
+          summaryDuration: '',
+          calBasis: 'EventWeighted',
+          summaryType: ['Maximum'],
+          batchSize: 50,
+        },
+        period: '1h',
+        holdoutRange: null,
+      },
+      'draft-2',
+      null,
+      ['TI-103'],
+    )
+
+    const body = vi.mocked(datasetDraftService.materialize).mock.calls[0]![1]
+    expect(body).toMatchObject({
+      summaryDuration: '1h',
+      calBasis: 'EventWeighted',
+      summaryType: ['Maximum'],
+      batchSize: 50,
+    })
+  })
+})
+
+describe('dataset-draft-bronze CSV source (CSV-B3)', () => {
+  const CSV: SavedDataSource = {
+    id: 'csv-1',
+    name: 'Plant export',
+    type: 'csv',
+    host: '',
+    username: '',
+    dbName: '',
+    status: 'connected',
+    config: {
+      fileName: 'plant.csv',
+      columns: ['TI-101', 'FI-102'],
+      timestampColumn: 'timestamp',
+      rowCount: 721,
+      from: '2026-01-01T00:00:00',
+      to: '2026-01-31T00:00:00',
+    },
+  } as SavedDataSource
+
+  const NO_FILE: SavedDataSource = {
+    ...CSV,
+    id: 'csv-2',
+    config: {},
+  } as SavedDataSource
+
+  // The wizard's PI controls (date range, Historical Fetch Settings) do not
+  // apply to a file: the span and the bucket come from the file itself.
+  const ctx = (sources: SavedDataSource[]) => ({
+    workspaceId: 'ws-1',
+    selectedSources: sources,
+    customDateRange: null,
+    holdoutRange: null,
+    customInterval: null,
+    fetchConfig: {
+      summaryDuration: '',
+      calBasis: 'TimeWeighted',
+      summaryType: ['Average'],
+      batchSize: 300,
+    } as never,
+    period: '1min' as never,
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('ensureDraftId creates a draft for a CSV source that has a file', async () => {
+    vi.mocked(datasetDraftService.create).mockResolvedValue({
+      data: { id: 'draft-1' },
+    } as never)
+    const id = await ensureDraftId(
+      { workspaceId: 'ws-1', selectedSources: [CSV] },
+      null,
+    )
+    expect(id).toBe('draft-1')
+    expect(datasetDraftService.create).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      sourceIds: ['csv-1'],
+    })
+  })
+
+  it('ensureDraftId still refuses a CSV connection with no file', async () => {
+    await expect(
+      ensureDraftId({ workspaceId: 'ws-9', selectedSources: [NO_FILE] }, null),
+    ).rejects.toThrow(/PI \/ AVEVA|file/)
+    expect(datasetDraftService.create).not.toHaveBeenCalled()
+  })
+
+  it("materializes the file's whole span, averaged into the interval the browser also uses", async () => {
+    vi.mocked(datasetDraftService.materialize).mockResolvedValue({
+      data: { id: 'art-1' },
+    } as never)
+    await ensureBronzeArtifactId(ctx([CSV]), 'draft-1', null, [
+      'TI-101',
+      'FI-102',
+    ])
+    expect(datasetDraftService.materialize).toHaveBeenCalledWith('draft-1', {
+      sourceId: 'csv-1',
+      tags: ['TI-101', 'FI-102'],
+      startTime: '2026-01-01 00:00:00',
+      endTime: '2026-01-31 00:00:00',
+      summaryDuration: '1h',
+    })
+  })
+
+  it('does not need a date range from the wizard', async () => {
+    vi.mocked(datasetDraftService.materialize).mockResolvedValue({
+      data: { id: 'art-2' },
+    } as never)
+    await expect(
+      ensureBronzeArtifactId(ctx([CSV]), 'draft-2', null, ['TI-101']),
+    ).resolves.toBe('art-2')
+  })
+
+  it('refuses a CSV source with no file, by name', async () => {
+    await expect(
+      ensureBronzeArtifactId(ctx([NO_FILE]), 'draft-3', null, ['TI-101']),
+    ).rejects.toThrow(/file/i)
+    expect(datasetDraftService.materialize).not.toHaveBeenCalled()
+  })
+})

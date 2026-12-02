@@ -1,6 +1,6 @@
 'use client'
 import { useMemo, useState } from 'react'
-import { isAbnormal } from '@/lib/overview-status'
+import { BINARY_STATUS_META, isAbnormal } from '@/lib/overview-status'
 import { useAtomValue } from 'jotai'
 import {
   Building2,
@@ -9,6 +9,8 @@ import {
   ChevronsUpDown,
   Factory,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings2,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -79,17 +81,31 @@ function CountBadge({ n }: { n: number }) {
   return (
     <Badge
       variant="outline"
-      className="h-4 px-1.5 text-[9px] font-medium text-muted-foreground"
+      className="h-5 shrink-0 px-2 text-xs font-medium text-muted-foreground"
     >
       {n}
     </Badge>
   )
 }
 
-function EmptyHint({ label }: { label: string }) {
+/** Equipment status as a dot AND its word — never colour alone (DESIGN.md
+ *  "Status badge"). The same binary words the Overview's Asset Hierarchy
+ *  uses (`BINARY_STATUS_META`). */
+function NodeStatusTag({ status }: { status: string }) {
+  const meta = BINARY_STATUS_META[isAbnormal(status) ? 'abnormal' : 'normal']
   return (
-    <p className="px-2 py-1 text-[11px] text-muted-foreground/50">{label}</p>
+    <span className="flex shrink-0 items-center gap-1">
+      <span
+        aria-hidden="true"
+        className={cn('size-1.5 shrink-0 rounded-full', meta.dot)}
+      />
+      <span className={cn('text-xs font-medium', meta.text)}>{meta.label}</span>
+    </span>
   )
+}
+
+function EmptyHint({ label }: { label: string }) {
+  return <p className="px-2 py-1 text-xs text-muted-foreground">{label}</p>
 }
 
 const childIndent = 'ml-4 border-l border-border/40 pl-2'
@@ -101,7 +117,7 @@ function TreeLabel({ name, className }: { name: string; className?: string }) {
   return (
     <Tooltip delayDuration={400}>
       <TooltipTrigger asChild>
-        <span className={cn('flex-1 truncate text-[11px]', className)}>
+        <span className={cn('min-w-0 flex-1 truncate text-xs', className)}>
           {name}
         </span>
       </TooltipTrigger>
@@ -136,7 +152,7 @@ function ScopeRow({
   return (
     <div
       className={cn(
-        'flex w-full items-center gap-1.5 rounded px-2 py-1.5',
+        'flex w-full items-center gap-1.5 rounded-md px-2 py-1',
         selected
           ? 'bg-primary/10 text-primary ring-1 ring-primary/30'
           : 'hover:bg-accent',
@@ -148,7 +164,7 @@ function ScopeRow({
           aria-label={isOpen(id) ? 'Collapse' : 'Expand'}
           aria-expanded={isOpen(id)}
           onClick={() => toggle(id)}
-          className="shrink-0"
+          className="-ml-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <ChevronRight
             className={cn(
@@ -158,13 +174,13 @@ function ScopeRow({
           />
         </button>
       ) : (
-        <span className="h-3 w-3 shrink-0" />
+        <span className="-ml-1 size-6 shrink-0" />
       )}
       <button
         type="button"
         onClick={() => onSelect({ level, id })}
         aria-current={selected ? 'true' : undefined}
-        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         {children}
       </button>
@@ -177,10 +193,13 @@ export function WorkTreePanel({
   onSelectScope,
 }: WorkTreePanelProps) {
   const workspaces = useAtomValue(workspacesAtom)
-  const { plantsByWorkspaceId, nodesByWorkspaceId, loading, error } =
+  const { plantsByWorkspaceId, equipmentListByWorkspaceId, loading, error } =
     useModelHierarchy()
 
   const [openItems, setOpenItems] = useState<string[]>([])
+  // Folded to a rail so the model table gets the width; the selected scope
+  // keeps filtering while it is folded.
+  const [collapsed, setCollapsed] = useState(false)
 
   const tree = useMemo<TreeWorkspace[]>(
     () =>
@@ -192,7 +211,7 @@ export function WorkTreePanel({
         plants: (plantsByWorkspaceId[ws.id] ?? []).map(plant => ({
           id: plant.id,
           name: plant.name,
-          nodes: (nodesByWorkspaceId[ws.id] ?? [])
+          nodes: (equipmentListByWorkspaceId[ws.id] ?? [])
             .filter(n => n.planId === plant.id)
             .map(n => ({
               id: n.id,
@@ -202,7 +221,7 @@ export function WorkTreePanel({
             })),
         })),
       })),
-    [workspaces, plantsByWorkspaceId, nodesByWorkspaceId],
+    [workspaces, plantsByWorkspaceId, equipmentListByWorkspaceId],
   )
 
   const pathToOpen = findPathToOpen(selectedScope, tree)
@@ -233,28 +252,69 @@ export function WorkTreePanel({
   const isSel = (level: TreeScope['level'], id: string) =>
     selectedScope?.level === level && selectedScope.id === id
 
-  return (
-    <nav
-      aria-label="Asset hierarchy"
-      className="flex h-full w-60 shrink-0 min-h-0 flex-col border-r border-border bg-card"
-    >
-      <div className="flex shrink-0 items-center justify-between border-b border-border/50 px-3 py-2.5">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-          Asset Overview
-        </p>
+  if (collapsed) {
+    return (
+      <nav
+        aria-label="Asset Overview"
+        className="flex h-full w-10 shrink-0 flex-col items-center border-r border-border bg-card py-2"
+      >
         <Button
           variant="ghost"
           size="icon"
-          className="h-5 w-5 text-muted-foreground hover:text-foreground"
-          onClick={handleToggleAll}
-          title={allExpanded ? 'Collapse all' : 'Expand all'}
+          className="size-7 cursor-pointer text-muted-foreground hover:text-foreground"
+          onClick={() => setCollapsed(false)}
+          aria-label="Show Asset Overview"
+          title="Show Asset Overview"
         >
-          {allExpanded ? (
-            <ChevronsDownUp className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronsUpDown className="h-3.5 w-3.5" />
-          )}
+          <PanelLeftOpen className="h-4 w-4" />
         </Button>
+        {selectedScope && (
+          <span
+            className="mt-2 size-1.5 rounded-full bg-primary"
+            title="A scope is filtering the list"
+          >
+            <span className="sr-only">A scope is filtering the list</span>
+          </span>
+        )}
+      </nav>
+    )
+  }
+
+  return (
+    <nav
+      aria-label="Asset Overview"
+      className="flex h-full w-72 shrink-0 min-h-0 flex-col border-r border-border bg-card"
+    >
+      <div className="flex shrink-0 items-center justify-between border-b border-border/50 px-3 py-2.5">
+        <p className="text-xs font-medium text-muted-foreground">
+          Asset Overview
+        </p>
+        <div className="flex items-center gap-0.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-6 cursor-pointer text-muted-foreground hover:text-foreground"
+            onClick={handleToggleAll}
+            aria-label={allExpanded ? 'Collapse all' : 'Expand all'}
+            title={allExpanded ? 'Collapse all' : 'Expand all'}
+          >
+            {allExpanded ? (
+              <ChevronsDownUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronsUpDown className="h-3.5 w-3.5" />
+            )}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-6 cursor-pointer text-muted-foreground hover:text-foreground"
+            onClick={() => setCollapsed(true)}
+            aria-label="Hide Asset Overview"
+            title="Hide Asset Overview"
+          >
+            <PanelLeftClose className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       </div>
 
       {/* Radix wraps the viewport content in a `display: table` div that
@@ -265,15 +325,17 @@ export function WorkTreePanel({
         {loading ? (
           <div className="space-y-2 px-3 py-4">
             {Array.from({ length: 3 }).map((_, i) => (
-              <Skeleton key={i} className="h-7 w-full rounded" />
+              <Skeleton key={i} className="h-7 w-full rounded-md" />
             ))}
           </div>
         ) : error ? (
-          <div className="px-3 py-4 text-xs text-destructive">{error}</div>
+          <div className="px-3 py-4 text-xs text-red-700 dark:text-red-400">
+            {error}
+          </div>
         ) : tree.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-10 text-center">
             <Building2 className="h-7 w-7 text-muted-foreground/40" />
-            <p className="text-[11px] text-muted-foreground">No workspaces</p>
+            <p className="text-xs text-muted-foreground">No workspaces</p>
           </div>
         ) : (
           <div className="px-1 py-1">
@@ -343,18 +405,11 @@ export function WorkTreePanel({
                                         onSelect={onSelectScope}
                                       >
                                         <Settings2 className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                        <span
-                                          className={cn(
-                                            'h-1.5 w-1.5 shrink-0 rounded-full',
-                                            isAbnormal(node.status)
-                                              ? 'bg-red-500'
-                                              : 'bg-green-500',
-                                          )}
-                                        />
                                         <TreeLabel
                                           name={node.name}
                                           className="font-medium"
                                         />
+                                        <NodeStatusTag status={node.status} />
                                         <CountBadge n={node.models.length} />
                                       </ScopeRow>
 

@@ -3,11 +3,30 @@ import { cn } from '@/lib/utils'
 export type HelpSection =
   | 'quick-start'
   | 'workspace-setup'
-  | 'canvas-nodes'
+  | 'canvas-equipment'
   | 'faq'
   | 'troubleshooting'
   | 'contact'
   | 'status'
+
+const HELP_SECTIONS: readonly HelpSection[] = [
+  'quick-start',
+  'workspace-setup',
+  'canvas-equipment',
+  'faq',
+  'troubleshooting',
+  'contact',
+  'status',
+]
+
+/** The section a link asks for (`/help?section=faq`); anything unknown, or
+ *  absent, opens Quick Start as before. */
+export function parseHelpSection(
+  raw: string | string[] | undefined,
+): HelpSection {
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return HELP_SECTIONS.find(s => s === value) ?? 'quick-start'
+}
 
 interface NavGroup {
   label: string
@@ -20,7 +39,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'quick-start', label: 'Quick Start' },
       { id: 'workspace-setup', label: 'Workspace Setup' },
-      { id: 'canvas-nodes', label: 'Canvas & Nodes' },
+      { id: 'canvas-equipment', label: 'Canvas & Equipment' },
     ],
   },
   {

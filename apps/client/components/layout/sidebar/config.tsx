@@ -9,6 +9,7 @@ import {
   Database,
   Eye,
   Factory,
+  FileCheck2,
   Gauge,
   LayoutDashboard,
   Settings,
@@ -69,7 +70,7 @@ export const getUserNavItems = (alertCount: number): NavItem[] => [
       // },
       {
         id: 'models-evaluation',
-        name: 'Model Evaluation',
+        name: 'BackFill',
         icon: <Gauge className="h-4 w-4" />,
         href: '/models/evaluation',
       },
@@ -88,7 +89,7 @@ export const getUserNavItems = (alertCount: number): NavItem[] => [
       },
       {
         id: 'datasets',
-        name: 'Datasets',
+        name: 'Local Datasets',
         icon: <Table className="h-4 w-4" />,
         href: '/datasets',
       },
@@ -126,6 +127,14 @@ export const adminNavItems: NavItem[] = [
     name: 'Workspace Management',
     icon: <Building2 className="h-4 w-4" />,
     href: '/admin/workspaces',
+  },
+  {
+    // MODEL-IMPORT-005. Uploaded model files wait here for an administrator's
+    // decision before they may run.
+    id: 'admin-model-imports',
+    name: 'Uploaded Models',
+    icon: <FileCheck2 className="h-4 w-4" />,
+    href: '/admin/model-imports',
   },
   {
     // All-workspaces analytics is admin-only; each workspace keeps its own

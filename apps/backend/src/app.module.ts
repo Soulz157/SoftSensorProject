@@ -20,6 +20,7 @@ import { DatasetModule } from './api/v1/dataset/dataset.module';
 import { DatasetVersionModule } from './api/v1/dataset-version/dataset-version.module';
 import { DatasetDraftModule } from './api/v1/dataset-draft/dataset-draft.module';
 import { ModelDraftModule } from './api/v1/model-draft/model-draft.module';
+import { ModelImportModule } from './api/v1/model-import/model-import.module';
 import { FeaturePresetModule } from './api/v1/feature-preset/feature.preset.module';
 import { ArtifactCleanupModule } from './api/v1/artifact-cleanup/artifact-cleanup.module';
 import { ModelDraftCleanupModule } from './api/v1/model-draft-cleanup/model-draft-cleanup.module';
@@ -30,8 +31,11 @@ import { ModelServingModule } from './api/v1/model-serving/model-serving.module'
 import { PredictionJobModule } from './api/v1/prediction-job/prediction-job.module';
 import { PredictionLogModule } from './api/v1/prediction-log/prediction-log.module';
 import { InferenceWindowModule } from './api/v1/inference-window/inference-window.module';
+import { ModelEvaluationModule } from './api/v1/model-evaluation/model-evaluation.module';
 import { MetricRegistryModule } from './api/v1/metric-registry/metric-registry.module';
 import { NotificationModule } from './api/v1/notification/notification.module';
+import { ActivityModule } from './api/v1/activity/activity.module';
+import { UserNotificationModule } from './api/v1/user-notification/user-notification.module';
 
 @Module({
   imports: [
@@ -70,6 +74,7 @@ import { NotificationModule } from './api/v1/notification/notification.module';
     DatasetVersionModule,
     DatasetDraftModule,
     ModelDraftModule,
+    ModelImportModule,
     FeaturePresetModule,
     ArtifactCleanupModule,
     ModelDraftCleanupModule,
@@ -79,8 +84,11 @@ import { NotificationModule } from './api/v1/notification/notification.module';
     ModelServingModule,
     PredictionJobModule,
     InferenceWindowModule,
+    ModelEvaluationModule,
     MetricRegistryModule,
     NotificationModule,
+    ActivityModule,
+    UserNotificationModule,
     PredictionLogModule,
   ],
   providers: [

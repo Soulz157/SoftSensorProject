@@ -1,4 +1,5 @@
 import { atom } from 'jotai'
+import { assignTagColors } from '@/lib/tag-colors'
 import type { SavedDataSource } from '@/lib/mock-data-sources'
 import {
   brandBoundedSample,
@@ -38,7 +39,6 @@ import type {
   ParsedRange,
   PresetDocument,
   PresetSummary,
-  SdtaConfig,
 } from '@/lib/feature-preset'
 import {
   SdtaPreset,
@@ -96,6 +96,16 @@ export const dwTagUnitsAtom = atom<Record<string, string | null>>({})
 export const dwTagUnitOverridesAtom = atom<Record<string, string>>({})
 
 /**
+ * PI-reported unit of each tag a feature preset's Apply Mapping selected,
+ * captured from its by-name PI resolution (`presetTagUnits`). A preset's tags
+ * are spread across catalogue pages the tag table never loads, so its own
+ * `metaByTag` cannot supply their unit; without this the range-cutoff unit
+ * gate refuses every such tag as `tag-unit-unknown`. Ranks below a loaded
+ * row's PI metadata and above a user-entered override.
+ */
+export const dwPresetTagUnitsAtom = atom<Record<string, string>>({})
+
+/**
  * One proposed range cutoff per `raw_tag` preset feature with a parseable,
  * non-`'none'` range, snapshotted at Apply Preset time (DS-LAKE-020-T05) —
  * `dwFeaturePresetAtom` only keeps the metadata `PresetSummary`, and the full
@@ -131,6 +141,10 @@ export interface PresetRangeCandidate {
  */
 export function presetRangeCandidatesFromDocument(
   document: PresetDocument,
+  /** Workbook tag -> the tag the engineer mapped it to in the apply modal.
+   * Without it a remapped tag's range names a column the dataset never has,
+   * and Step 3.2 drops it silently. */
+  overrides: Readonly<Record<string, string>> = {},
 ): PresetRangeCandidate[] {
   return document.features
     .filter(
@@ -139,8 +153,12 @@ export function presetRangeCandidatesFromDocument(
         f.range_parsed !== null &&
         f.range_parsed.kind !== 'none',
     )
-    .map(f => ({
-      tag: f.required_base_tags[0] ?? f.name,
+    .map(f => {
+      const sourceTag = f.required_base_tags[0] ?? f.name
+      return { f, tag: overrides[sourceTag] ?? sourceTag }
+    })
+    .map(({ f, tag }) => ({
+      tag,
       rowLabel: f.name,
       quotedRange: f.range,
       parsed: f.range_parsed!,
@@ -185,7 +203,14 @@ export const dwPresetRangeAtom = atom<PresetRangeCandidate[]>([])
 export const dwPresetRangeStaleAtom = atom<boolean>(false)
 
 export const dwFetchTagsAtom = atom<string[] | null>(null)
-export const dwTimeRangeAtom = atom<FetchPeriod>('1min')
+/**
+ * The PI bucket a new dataset fetches at (2026-10-19 user request: 1 hour).
+ * Soft-sensor features are built on an hourly grid (lags/rolling in hours,
+ * lib/auto-features.ts) and lab targets are hours apart, so 1-minute rows were
+ * 60x the data for no gain. Saved recipes keep their own `timeRange`.
+ */
+export const DEFAULT_FETCH_PERIOD: FetchPeriod = '1h'
+export const dwTimeRangeAtom = atom<FetchPeriod>(DEFAULT_FETCH_PERIOD)
 export const dwCustomDateRangeAtom = atom<CustomDateRange | null>(null)
 export const dwCustomIntervalAtom = atom<CustomInterval | null>(null)
 /**
@@ -262,6 +287,21 @@ export const dwFetchRequiredAtom = atom<boolean>(get =>
 export const dwRawDatasetAtom = atom<Dataset>(EMPTY_DATASET)
 
 /**
+ * One colour per tag of the dataset being built, none repeated while there are
+ * ten tags or fewer (`lib/tag-colors.ts`). Every wizard chart reads this, so a
+ * tag keeps ONE colour across Step 2, EDA, cleaning and features.
+ *
+ * Arranged over the fetched dataset's tags (what the charts draw); before
+ * anything is fetched, over the Step 1 selection minus the removed tags.
+ */
+export const dwTagColorsAtom = atom(get => {
+  const fetched = get(dwRawDatasetAtom).tags
+  if (fetched.length > 0) return assignTagColors(fetched)
+  const removed = new Set(get(dwRemovedTagsAtom))
+  return assignTagColors(get(dwSelectedTagsAtom).filter(t => !removed.has(t)))
+})
+
+/**
  * Rich per-batch progress for the client-orchestrated historical fetch (P6).
  * Kept SEPARATE from `dwFetchStateAtom` (which stays the {status,progress,error}
  * source driving the step chain + auto-advance) so the extra detail never
@@ -315,6 +355,12 @@ export const dwFeaturePresetAtom = atom<PresetSummary | null>(null)
 // it would block every preset — see canApply() in lib/feature-preset.ts. Its
 // absence is instead surfaced as a loud, non-blocking warning at Step 5.
 export const dwTargetTagAtom = atom<string | null>(null)
+
+// Critical tags, marked with the star in Step 1's tag table. Names, like the
+// target, so lib/critical-tags.ts can follow a rename or drop a deleted row.
+// Persisted in pipelineConfig.criticalTags and the wizard snapshot; drives the
+// Preset range cutoff's Clip/Exclude suggestion.
+export const dwCriticalTagsAtom = atom<string[]>([])
 
 // SD&TA (shutdown/turnaround) cut configs from imported workbooks. Staged
 // here by the preset manager; nothing is cut until the user selects presets
@@ -606,6 +652,13 @@ export interface InitDatasetWizardSeed {
   description: string
   workspaceId: string
   sources: SavedDataSource[]
+  /**
+   * A CSV file chosen in the Create Dataset dialog. It seeds the same three
+   * atoms the Step-1 "Upload CSV" button does, so a dataset started from a
+   * file needs no data source and Step 2 needs no fetch. Absent for every
+   * other entry.
+   */
+  csv?: { dataset: Dataset; fileName: string }
 }
 
 /**
@@ -625,16 +678,17 @@ export const initDatasetWizardAtom = atom(
     set(dwEditedTagsAtom, {})
     set(dwHasInvalidTagsAtom, false)
     set(dwInsertedTagsAtom, [])
-    set(dwCsvUploadTagsAtom, [])
-    set(dwCsvDatasetAtom, EMPTY_DATASET)
-    set(dwCsvFileNameAtom, '')
+    set(dwCsvUploadTagsAtom, seed.csv?.dataset.tags ?? [])
+    set(dwCsvDatasetAtom, seed.csv?.dataset ?? EMPTY_DATASET)
+    set(dwCsvFileNameAtom, seed.csv?.fileName ?? '')
     set(dwTagConstantsAtom, {})
     set(dwTagUnitsAtom, {})
     set(dwTagUnitOverridesAtom, {})
+    set(dwPresetTagUnitsAtom, {})
     set(dwPresetRangeAtom, [])
     set(dwPresetRangeStaleAtom, false)
     set(dwFetchTagsAtom, null)
-    set(dwTimeRangeAtom, '1min')
+    set(dwTimeRangeAtom, DEFAULT_FETCH_PERIOD)
     set(dwCustomDateRangeAtom, null)
     set(dwHoldoutRangeAtom, null)
     set(dwFromRetrainAtom, false)
@@ -648,6 +702,7 @@ export const initDatasetWizardAtom = atom(
     set(dwFeatureConfigsAtom, [])
     set(dwFeaturePresetAtom, null)
     set(dwTargetTagAtom, null)
+    set(dwCriticalTagsAtom, [])
     set(dwSdtaPresetsAtom, [])
     set(dwCropRangeAtom, null)
     set(dwExclusionsAtom, [])
@@ -717,12 +772,13 @@ export const resetDatasetWizardAtom = atom(null, (_get, set) => {
   set(dwTagConstantsAtom, {})
   set(dwTagUnitsAtom, {})
   set(dwTagUnitOverridesAtom, {})
+  set(dwPresetTagUnitsAtom, {})
   set(dwPresetRangeAtom, [])
   set(dwPresetRangeStaleAtom, false)
 
   // Step 2
   set(dwFetchTagsAtom, null)
-  set(dwTimeRangeAtom, '1min')
+  set(dwTimeRangeAtom, DEFAULT_FETCH_PERIOD)
   set(dwCustomDateRangeAtom, null)
   set(dwHoldoutRangeAtom, null)
   set(dwFromRetrainAtom, false)
@@ -750,6 +806,7 @@ export const resetDatasetWizardAtom = atom(null, (_get, set) => {
   set(dwFeatureConfigsAtom, [])
   set(dwFeaturePresetAtom, null)
   set(dwTargetTagAtom, null)
+  set(dwCriticalTagsAtom, [])
   set(dwSdtaPresetsAtom, [])
   set(dwSelectedColumnsAtom, null)
   set(dwScalerConfigsAtom, {})
@@ -883,10 +940,9 @@ export const initDatasetWizardForEditAtom = atom(
     set(dwRetrainCutTimestampAtom, null)
     set(dwCustomIntervalAtom, config.customInterval)
     set(dwSourceFetchConfigsAtom, config.sourceFetchConfigs)
-    // Fetch is locked in edit mode (raw query is rebuilt deterministically, not
-    // re-fetched), so summary params are not persisted in the recipe — reset to
-    // defaults rather than reading a field that older recipes never stored.
-    set(dwFetchConfigAtom, { ...DEFAULT_FETCH_CONFIG })
+    // The recipe's own summary settings (2026-10-19); a recipe saved before
+    // they were stored was fetched with the defaults, so it gets those.
+    set(dwFetchConfigAtom, { ...DEFAULT_FETCH_CONFIG, ...config.fetchConfig })
     // Rows are NOT seeded here any more. This used to call `buildRawDataset`,
     // which regenerates synthetic readings from a seed — so editing a dataset
     // showed invented numbers that merely resembled the saved one.
@@ -925,6 +981,7 @@ export const initDatasetWizardForEditAtom = atom(
     // recipes predate both fields and hydrate to null, same as baseTags above.
     set(dwFeaturePresetAtom, config.featurePreset ?? null)
     set(dwTargetTagAtom, config.targetTag ?? null)
+    set(dwCriticalTagsAtom, config.criticalTags ?? [])
     // Not persisted (see the atom's own comment) — nothing to hydrate.
     set(dwSdtaPresetsAtom, [])
 

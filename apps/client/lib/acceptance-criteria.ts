@@ -11,45 +11,35 @@
  * Pure module — no React, no IO, same as `lib/metric-ranking.ts`/
  * `lib/metric-source.ts`.
  *
- * OFFERABLE PAIRS ARE DERIVED, NEVER HAND-LISTED (AC24/AC25/AC29). A
- * hand-written allow-list of "which pairs make sense" becomes a second
- * source of truth about which metric is which — the drift MODEL-FLOW-020
- * finding 5 names. `offerablePairs()` builds every operand this system can
- * name, forms every ordered pair, and keeps the ones that survive four
- * rules — the only place that knowledge lives.
+ * OFFERABLE PAIRS ARE DERIVED, NEVER HAND-LISTED (AC24/AC25/AC29).
+ * `offerablePairs()` builds every operand this system can name, forms every
+ * ordered pair, and keeps the ones that survive three rules — the only place
+ * that knowledge lives. The operator and the operands are otherwise free: a
+ * user may judge any figure against any other, e.g. `Test RMSE < Test SD of
+ * lab values`.
  *
- * THE FOUR RULES, each tied to a stated fact rather than a preference:
+ * EVERY OPERAND NAMES ITS SPLIT. Test and Validate are never merged or left
+ * implicit, so a row always says which rows of data it speaks about.
  *
- * 1. Exactly one of {metric, source} may differ between the two operands.
- *    Neither differing compares an operand to itself; both differing
- *    compares two changes at once and the result answers no single
- *    question.
- * 2. Both operands pin a source, or neither does (AC29). `sd` has no
- *    source of its own to pin (openDecision 6: `lib/residual-sd.ts`
- *    establishes a scored CV run's SD is its holdout figure while a
- *    non-CV run's is its test split), so a pair including `sd` is
- *    reachable only in the run-resolved form — a pinned figure is never
- *    compared against one whose population depends on the run's own
- *    shape, which is exactly the conflation this feature exists to
- *    prevent, reachable through the operand pair instead of a column
- *    header.
- * 3. Both operands share a unit class (AC25). RMSE/MAE/SD are all in the
- *    target's own units; R² is dimensionless. Non-negativity no longer
- *    gates offerability — that gate existed for division, withdrawn with
- *    it (AC25/AC30) — which is what lets R² back in as a comparison
- *    operand even though it is inadmissible as a ratio.
- * 4. The metric pair is not one whose order is fixed by algebra, in
- *    EITHER direction (AC24). For any residual vector, MAE <= RMSE
- *    (power-mean inequality) and residual_SD <= RMSE (RMSE² = SD² +
- *    mean(residual)²). A bare comparison on either pair fires on every
- *    run that will ever exist in one direction and on none in the other
- *    — a warning with no information, AC15's own failure arriving through
- *    the operand pair instead of the comparator.
+ * THE THREE RULES, each tied to a stated fact rather than a preference:
  *
- * These four rules yield exactly four pairs today: holdout RMSE vs test
- * RMSE, holdout MAE vs test MAE, holdout R² vs test R², and MAE vs SD
- * (run-resolved on both sides) — proven as a SET in the colocated test,
- * not sampled one pair at a time.
+ * 1. Not the same figure twice (a figure compared to itself decides nothing).
+ * 2. Both operands share a unit class (AC25). RMSE/MAE/SD are all in the
+ *    target's own units; R² is dimensionless.
+ * 3. No algebraic certainty WITHIN ONE SPLIT (AC24). For any residual vector,
+ *    MAE <= RMSE (power-mean inequality) and error SD <= RMSE (RMSE² =
+ *    SD² + bias²). On the same split a bare comparison
+ *    on that pair fires on every run that will ever exist in one direction —
+ *    a warning with no information. ACROSS splits (Test MAE vs Validate RMSE)
+ *    they are different rows, the order is not fixed, and the pair is allowed.
+ *
+ * TWO SDs, BOTH TEST-SPLIT ONLY. `sd` ("error SD") reads the spread of the
+ * model's ERRORS (y_pred - y_true);
+ * `target-sd` is the spread of the LAB VALUES. `Test RMSE < Test SD of lab
+ * values` is "beats always guessing the mean" — the same statement as Test
+ * R² > 0.
+ * Neither has a Validate figure: the compare page no longer computes one, and
+ * a CV run, which has no test split, therefore has no SD.
  *
  * CANONICAL FORM ON COMMIT (AC31/AC38). With the operator free, `A < B`
  * and `B > A` are the same criterion written two ways, and nothing stops a
@@ -80,16 +70,20 @@ import type { ResidualSdAbsence, ResidualSdCell } from './residual-sd'
 
 export type ThresholdSource = 'test-split' | 'holdout'
 
+/** What a criterion can read: a model metric, or the SD of the lab values
+ *  (`target-sd`, test split only). */
+export type CriterionMetric = MetricKey | 'target-sd'
+
 export type ComparisonOperator = 'lt' | 'gt'
 
 /**
- * One side of a comparison. `source` names which figure this operand
- * reads — OMITTED only for a metric with no independent per-source figure
- * of its own (`sd` today, see module doc): that operand resolves from
- * whichever population the run's own residual SD occupies.
+ * One side of a comparison. `source` names which split this operand reads.
+ * Every operand the builder offers carries one; an operand WITHOUT one (a
+ * criterion made before sources were mandatory, kept in the session) reads
+ * as `test-split`.
  */
 export interface ComparisonOperand {
-  metric: MetricKey
+  metric: CriterionMetric
   source?: ThresholdSource
 }
 
@@ -110,7 +104,26 @@ export interface R2FloorCriterion {
   kind: 'r2-floor'
 }
 
-export type AcceptanceCriterion = ComparisonCriterion | R2FloorCriterion
+/**
+ * A metric against a number the user types, e.g. "Error SD > 2" or
+ * "Test R² > 0.8". Added 2026-11-10 at the user's explicit request, which
+ * REVERSES T12's "no number should be typed at all" for this one shape. The
+ * refusals T12 rested on still apply, moved onto the number: no unit is
+ * attached (the number is in whatever the metric reads), and a number that
+ * makes the comparison come out one way for every run is refused
+ * (`runThresholdRefusal`).
+ */
+export interface ThresholdCriterion {
+  kind: 'threshold'
+  left: ComparisonOperand
+  operator: ComparisonOperator
+  value: number
+}
+
+export type AcceptanceCriterion =
+  | ComparisonCriterion
+  | R2FloorCriterion
+  | ThresholdCriterion
 
 /**
  * Two prior shapes, both retained ONLY so a leftover value can be DETECTED
@@ -146,10 +159,11 @@ export type ThresholdVerdict = 'pass' | 'fail' | 'not-evaluated'
 
 type UnitClass = 'target-units' | 'dimensionless'
 
-const METRIC_UNIT_CLASS: Record<MetricKey, UnitClass> = {
+const METRIC_UNIT_CLASS: Record<CriterionMetric, UnitClass> = {
   rmse: 'target-units',
   mae: 'target-units',
   sd: 'target-units',
+  'target-sd': 'target-units',
   r2: 'dimensionless',
 }
 
@@ -157,23 +171,25 @@ const METRIC_UNIT_CLASS: Record<MetricKey, UnitClass> = {
  *  (AC24). T11 used this same table to ORIENT a ratio; T12 uses it to
  *  refuse the pair outright, since a bare comparison on an
  *  algebraically-ordered pair has no discriminating direction at all. */
-const KNOWN_INEQUALITIES: readonly (readonly [MetricKey, MetricKey])[] = [
+const KNOWN_INEQUALITIES: readonly (readonly [
+  CriterionMetric,
+  CriterionMetric,
+])[] = [
   ['rmse', 'mae'],
   ['rmse', 'sd'],
 ]
 
-function isKnownInequality(a: MetricKey, b: MetricKey): boolean {
+function isKnownInequality(a: CriterionMetric, b: CriterionMetric): boolean {
   return KNOWN_INEQUALITIES.some(
     ([larger, smaller]) =>
       (a === larger && b === smaller) || (a === smaller && b === larger),
   )
 }
 
-/** Every metric/source combination this system can name — 3 rankable
- *  metrics x 2 pinned sources, 3 rankable metrics run-resolved, plus `sd`
- *  (always run-resolved, never pins — rule 2's whole reason). The universe
- *  `offerablePairs()` draws every candidate pair from, so the offered set
- *  is a DERIVATION over this list rather than a list of pairs itself. */
+/** Every figure this system can name: R²/RMSE/MAE on each split, plus the
+ *  test split's error SD and SD of lab values. The universe
+ *  `offerablePairs()` draws every candidate pair from, so the offered set is a
+ *  DERIVATION over this list rather than a list of pairs itself. */
 function allOperands(): ComparisonOperand[] {
   const rankable: MetricKey[] = ['r2', 'rmse', 'mae']
   const sources: ThresholdSource[] = ['test-split', 'holdout']
@@ -181,36 +197,34 @@ function allOperands(): ComparisonOperand[] {
   for (const source of sources) {
     for (const metric of rankable) operands.push({ metric, source })
   }
-  for (const metric of rankable) operands.push({ metric })
-  operands.push({ metric: 'sd' })
+  operands.push({ metric: 'sd', source: 'test-split' })
+  operands.push({ metric: 'target-sd', source: 'test-split' })
   return operands
 }
 
+function sourceOf(op: ComparisonOperand): ThresholdSource {
+  return op.source ?? 'test-split'
+}
+
 function operandKey(op: ComparisonOperand): string {
-  return `${op.metric}:${op.source ?? '*'}`
+  return `${op.metric}:${sourceOf(op)}`
 }
 
 function operandEqual(a: ComparisonOperand, b: ComparisonOperand): boolean {
   return operandKey(a) === operandKey(b)
 }
 
-/** The four rules from the module doc, applied to one ordered candidate
+/** The three rules from the module doc, applied to one ordered candidate
  *  pair. Symmetric in the pair's two sides by construction, so calling it
  *  on `(a, b)` and `(b, a)` agrees — `offerablePairs()` relies on this to
  *  dedupe without biasing which side becomes canonical `left`. */
 function isOfferablePair(a: ComparisonOperand, b: ComparisonOperand): boolean {
-  const metricDiffers = a.metric !== b.metric
-  const sourceDiffers = a.source !== b.source
-  if (metricDiffers === sourceDiffers) return false // identical, or both changed at once
-
-  const aPins = a.source !== undefined
-  const bPins = b.source !== undefined
-  if (aPins !== bPins) return false // AC29 — pinned never meets run-resolved
-
-  if (METRIC_UNIT_CLASS[a.metric] !== METRIC_UNIT_CLASS[b.metric]) return false // AC25
-
-  if (isKnownInequality(a.metric, b.metric)) return false // AC24
-
+  if (operandEqual(a, b)) return false // rule 1
+  if (METRIC_UNIT_CLASS[a.metric] !== METRIC_UNIT_CLASS[b.metric]) return false // rule 2 (AC25)
+  // Rule 3 (AC24): only the SAME split is algebraically ordered.
+  if (sourceOf(a) === sourceOf(b) && isKnownInequality(a.metric, b.metric)) {
+    return false
+  }
   return true
 }
 
@@ -249,6 +263,59 @@ function offerableRunPairs(): ComparisonPair[] {
   return pairs
 }
 
+/** Every operand a free-form builder's left side may take. */
+export function runBuilderOperands(): ComparisonOperand[] {
+  return allOperands()
+}
+
+/** Every metric a builder's right side may take once `left` is picked — the
+ *  same four rules as `offerablePairs()`, so the builder can never form a
+ *  pair the picker would refuse (an always-one-way pair such as MAE vs RMSE
+ *  stays refused). */
+export function runPartnersOf(left: ComparisonOperand): ComparisonOperand[] {
+  return allOperands().filter(op => isOfferablePair(left, op))
+}
+
+/** A typed number as it is shown: as entered, no unit. */
+export function formatThreshold(value: number): string {
+  return String(value)
+}
+
+/**
+ * Why a typed number cannot be used against a metric of this unit class, or
+ * null when it can. Refuses only what would make the comparison come out the
+ * same way for every run that will ever exist — the same reason T12 refuses
+ * MAE vs RMSE:
+ * - an error in target units (RMSE, MAE, error SD, SD of lab values) is
+ *   never below 0, so a number at or below 0 decides nothing;
+ * - R² is never above 1, so a number at or above 1 decides nothing.
+ */
+function thresholdRefusalFor(
+  unit: UnitClass,
+  label: string,
+  value: number,
+): string | null {
+  if (!Number.isFinite(value)) return 'Enter a number.'
+  if (unit === 'target-units' && value <= 0) {
+    return `${label} is never below 0, so this would always come out one way. Use a number above 0.`
+  }
+  if (unit === 'dimensionless' && value >= 1) {
+    return `${label} is never above 1, so this would always come out one way. Use a number below 1.`
+  }
+  return null
+}
+
+export function runThresholdRefusal(
+  left: ComparisonOperand,
+  value: number,
+): string | null {
+  return thresholdRefusalFor(
+    METRIC_UNIT_CLASS[left.metric],
+    operandLabel(left),
+    value,
+  )
+}
+
 export function pairsEqual(a: ComparisonPair, b: ComparisonPair): boolean {
   const ca = canonicalPair(a)
   const cb = canonicalPair(b)
@@ -280,10 +347,18 @@ export function criterionEqual(
   a: AcceptanceCriterion,
   b: AcceptanceCriterion,
 ): boolean {
-  if (a.kind !== b.kind) return false
-  if (a.kind === 'r2-floor') return true
+  if (a.kind === 'r2-floor' || b.kind === 'r2-floor') return a.kind === b.kind
+  if (a.kind === 'threshold' || b.kind === 'threshold') {
+    return (
+      a.kind === 'threshold' &&
+      b.kind === 'threshold' &&
+      operandEqual(a.left, b.left) &&
+      a.operator === b.operator &&
+      a.value === b.value
+    )
+  }
   const ca = canonicalise(a)
-  const cb = canonicalise(b as ComparisonCriterion)
+  const cb = canonicalise(b)
   return (
     operandEqual(ca.left, cb.left) &&
     ca.operator === cb.operator &&
@@ -311,29 +386,25 @@ export interface CriterionEvaluation {
 }
 
 /**
- * MODEL-FLOW-019-T33. A run now has an SD figure PER POPULATION, not one
- * figure whose population it happens to occupy — so this is a pair, and the
- * pair is what stops the criteria engine reading a Test SD while the table
- * beside it shows a Validate one. `null` for a population this surface has
- * not fetched (Step 3's preview fetches neither).
+ * The two SD figures a criterion may read, both over the TEST split: the
+ * spread of the model's errors (`error`) and the spread of the lab values
+ * (`lab`). `null` for a figure this surface has not fetched (Step 3's preview
+ * fetches neither). No Validate SD exists on the compare page.
  */
-export interface ResidualSdFigures {
-  'test-split': ResidualSdCell | null
-  holdout: ResidualSdCell | null
+export interface SdFigures {
+  error: ResidualSdCell | null
+  lab: ResidualSdCell | null
 }
 
 /** Every surface that has no SD at all — Step 3's own criteria preview. */
-export const NO_RESIDUAL_SD: ResidualSdFigures = {
-  'test-split': null,
-  holdout: null,
-}
+export const NO_SD_FIGURES: SdFigures = { error: null, lab: null }
 
 export interface ComparisonFigures {
   sourcedMetrics: SourcedMetrics[]
-  /** Both populations' SD cells. An SD-bearing pair on a surface that has
+  /** The test split's two SDs. An SD-bearing pair on a surface that has
    *  neither reads `not-evaluated` here, honestly, rather than a fabricated
    *  number. */
-  residualSd: ResidualSdFigures
+  sd: SdFigures
   /** T02's own reason a HOLDOUT figure is absent for this run
    *  (`CandidateResult.holdoutAbsence`) — carried here so an absent
    *  holdout operand names WHY rather than degrading to a bare "not
@@ -342,45 +413,8 @@ export interface ComparisonFigures {
   holdoutAbsence: HoldoutAbsence | null
 }
 
-function isRankable(metric: MetricKey): metric is RankMetricKey {
+function isRankable(metric: CriterionMetric): metric is RankMetricKey {
   return metric in RANK_DIRECTION
-}
-
-/**
- * MODEL-FLOW-019-T33. WHICH population's SD this operand reads.
- *
- * An `sd` operand carries no `source` of its own by design (see
- * `ComparisonOperand`'s doc: it was "OMITTED only for a metric with no
- * independent per-source figure of its own"). T33 makes that premise false —
- * SD now has a figure per population — so the resolution order is: the
- * operand's own pinned source where one exists, then the first population
- * that actually produced a number.
- *
- * The fallback REPRODUCES the single-cell behaviour it replaces rather than
- * changing any verdict: before T33 a run had exactly one SD cell, test-split
- * for a non-CV run and holdout for a scored CV run, and "first with a value"
- * picks that same one in both cases. Widening `allOperands()` so an `sd`
- * operand can pin a source — now that pinning one would MEAN something — is
- * deliberately NOT done here: it changes the offerable pair set and the shape
- * of criteria already persisted on drafts, which is its own task.
- */
-function residualSdCellFor(
-  operand: ComparisonOperand,
-  figures: ComparisonFigures,
-): ResidualSdCell | null {
-  const { residualSd } = figures
-  if (operand.source === 'holdout') return residualSd.holdout
-  if (operand.source === 'test-split') return residualSd['test-split']
-  // Test-split FIRST, deliberately: on a non-CV run that is the population
-  // the single cell used to resolve to, so an unsourced operand keeps reading
-  // exactly what it read before. On a scored CV run the test-split cell
-  // exists but carries `no-test-split` with a null value, so it is skipped
-  // here and the holdout cell answers — again the population the single cell
-  // used to resolve to. The fallback's job is to change no verdict.
-  const withValue = [residualSd['test-split'], residualSd.holdout].find(
-    cell => cell !== null && cell.value !== null,
-  )
-  return withValue ?? residualSd['test-split'] ?? residualSd.holdout
 }
 
 /** THE single derivation of an operand's value — every surface that shows
@@ -391,8 +425,12 @@ function readOperand(
   operand: ComparisonOperand,
   figures: ComparisonFigures,
 ): OperandReading {
-  if (operand.metric === 'sd') {
-    const cell = residualSdCellFor(operand, figures)
+  const source = sourceOf(operand)
+
+  if (operand.metric === 'sd' || operand.metric === 'target-sd') {
+    // Test split only: there is no Validate SD to read.
+    if (source !== 'test-split') return { value: null, absence: 'not-recorded' }
+    const cell = operand.metric === 'sd' ? figures.sd.error : figures.sd.lab
     if (!cell || cell.value === null) {
       return { value: null, absence: cell?.absence ?? 'not-recorded' }
     }
@@ -401,26 +439,6 @@ function readOperand(
 
   if (!isRankable(operand.metric)) {
     return { value: null, absence: 'not-recorded' }
-  }
-
-  const source =
-    operand.source ?? residualSdCellFor(operand, figures)?.source ?? null
-  if (!source) {
-    return { value: null, absence: figures.holdoutAbsence ?? 'not-recorded' }
-  }
-
-  // AC28/V18 — refuse the fold mean AT THE OPERAND, before it is ever
-  // looked up, because the value is PRESENT rather than missing: a
-  // cv-fold-estimate here would be a fold MEAN standing in for a
-  // measurement of the shipped refit (MODEL-FLOW-016 finding 3). This is a
-  // TYPE-LEVEL guard, latent rather than live today — `residualSdOf` never
-  // emits `'cv-fold-estimate'` and no offerable operand pins a source that
-  // could resolve to it — but `figures.residualSd?.source` is the
-  // three-valued `MetricSource`, so the type permits it and this refuses
-  // it explicitly rather than leaving it to fall through as an ordinary
-  // absence.
-  if ((source as string) === 'cv-fold-estimate') {
-    return { value: null, absence: 'cross-validation' }
   }
 
   const sourced = figures.sourcedMetrics.find(m => m.source === source)
@@ -465,24 +483,38 @@ function evaluateR2Floor(figures: ComparisonFigures): CriterionEvaluation {
   return { verdict: holds ? 'pass' : 'fail', left, right }
 }
 
+function evaluateThreshold(
+  criterion: ThresholdCriterion,
+  figures: ComparisonFigures,
+): CriterionEvaluation {
+  const left = readOperand(criterion.left, figures)
+  const right: OperandReading = { value: criterion.value, absence: null }
+  if (left.value === null) return { verdict: 'not-evaluated', left, right }
+  const holds =
+    criterion.operator === 'lt'
+      ? left.value < criterion.value
+      : left.value > criterion.value
+  return { verdict: holds ? 'pass' : 'fail', left, right }
+}
+
 export function evaluateCriterion(
   criterion: AcceptanceCriterion,
   figures: ComparisonFigures,
 ): CriterionEvaluation {
-  return criterion.kind === 'r2-floor'
-    ? evaluateR2Floor(figures)
-    : evaluateComparison(criterion, figures)
+  if (criterion.kind === 'r2-floor') return evaluateR2Floor(figures)
+  if (criterion.kind === 'threshold')
+    return evaluateThreshold(criterion, figures)
+  return evaluateComparison(criterion, figures)
 }
 
 /** One side of a pair/criterion, labelled on its own — the picker's grid
  *  renders each operand separately with an operator toggle between them,
  *  rather than a single combined string. */
 export function operandLabel(op: ComparisonOperand): string {
-  const label = METRIC_META[op.metric].label
-  if (op.source === 'test-split')
-    return `${METRIC_SOURCE_LABELS['test-split']} ${label}`
-  if (op.source === 'holdout') return `${METRIC_SOURCE_LABELS.holdout} ${label}`
-  return label
+  const split = METRIC_SOURCE_LABELS[sourceOf(op)]
+  if (op.metric === 'target-sd') return `${split} SD of lab values`
+  if (op.metric === 'sd') return `${split} error SD`
+  return `${split} ${METRIC_META[op.metric].label}`
 }
 
 export function operatorSymbol(op: ComparisonOperator): string {
@@ -499,6 +531,8 @@ export function pairLabel(pair: ComparisonPair): string {
  *  Step 4 both render. */
 export function criterionLabel(c: AcceptanceCriterion): string {
   if (c.kind === 'r2-floor') return `${METRIC_SOURCE_LABELS.holdout} R² ≥ 0`
+  if (c.kind === 'threshold')
+    return `${operandLabel(c.left)} ${operatorSymbol(c.operator)} ${formatThreshold(c.value)}`
   return `${operandLabel(c.left)} ${operatorSymbol(c.operator)} ${operandLabel(c.right)}`
 }
 
@@ -564,9 +598,20 @@ export interface RetrainR2FloorCriterion {
   kind: 'retrain-r2-floor'
 }
 
+/** A shared-window figure against a typed number, e.g. "New version error
+ *  SD < 2" or "SD of lab values > 1". Same refusals as `ThresholdCriterion`
+ *  (`retrainThresholdRefusal`). */
+export interface RetrainThresholdCriterion {
+  kind: 'retrain-threshold'
+  left: RetrainOperand
+  operator: ComparisonOperator
+  value: number
+}
+
 export type RetrainCriterion =
   | RetrainComparisonCriterion
   | RetrainR2FloorCriterion
+  | RetrainThresholdCriterion
 
 const RETRAIN_UNIT: Record<RetrainMetric, 'target-units' | 'dimensionless'> = {
   rmse: 'target-units',
@@ -581,7 +626,10 @@ const RETRAIN_UNIT: Record<RetrainMetric, 'target-units' | 'dimensionless'> = {
  *  comparison between them can only ever come out one way, so it is
  *  refused — within one version. Across two versions it can go either way
  *  and is allowed. */
-const RETRAIN_INEQUALITIES: readonly (readonly [RetrainMetric, RetrainMetric])[] = [
+const RETRAIN_INEQUALITIES: readonly (readonly [
+  RetrainMetric,
+  RetrainMetric,
+])[] = [
   ['rmse', 'mae'],
   ['rmse', 'residual-sd'],
 ]
@@ -596,7 +644,8 @@ function allRetrainOperands(): RetrainOperand[] {
   const ops: RetrainOperand[] = []
   for (const population of populations) {
     for (const subject of ['candidate', 'current'] as const) {
-      for (const metric of versionMetrics) ops.push({ metric, subject, population })
+      for (const metric of versionMetrics)
+        ops.push({ metric, subject, population })
     }
     ops.push({ metric: 'target-sd', subject: 'window', population })
   }
@@ -619,7 +668,8 @@ function isOfferableRetrainPair(a: RetrainOperand, b: RetrainOperand): boolean {
     a.subject === b.subject &&
     RETRAIN_INEQUALITIES.some(
       ([x, y]) =>
-        (a.metric === x && b.metric === y) || (a.metric === y && b.metric === x),
+        (a.metric === x && b.metric === y) ||
+        (a.metric === y && b.metric === x),
     )
   )
     return false
@@ -637,7 +687,8 @@ function canonicalRetrainPair(pair: RetrainPair): RetrainPair {
   const l = SUBJECT_ORDER[pair.left.subject]
   const r = SUBJECT_ORDER[pair.right.subject]
   const leftFirst =
-    l < r || (l === r && retrainOperandKey(pair.left) <= retrainOperandKey(pair.right))
+    l < r ||
+    (l === r && retrainOperandKey(pair.left) <= retrainOperandKey(pair.right))
   return leftFirst ? pair : { left: pair.right, right: pair.left }
 }
 
@@ -666,6 +717,26 @@ export function retrainPartnersOf(left: RetrainOperand): RetrainOperand[] {
 /** Every operand that has at least one partner — the builder's left list. */
 export function retrainBuilderOperands(): RetrainOperand[] {
   return allRetrainOperands().filter(op => retrainPartnersOf(op).length > 0)
+}
+
+/** Every operand a typed number may be compared against: the shared-window
+ *  figures only, the one population both versions are scored on. */
+export function retrainThresholdOperands(): RetrainOperand[] {
+  return allRetrainOperands().filter(op => op.population === 'shared-window')
+}
+
+export function retrainThresholdRefusal(
+  left: RetrainOperand,
+  value: number,
+): string | null {
+  if (left.population !== 'shared-window') {
+    return 'Only figures on the shared validation window can be judged.'
+  }
+  return thresholdRefusalFor(
+    RETRAIN_UNIT[left.metric],
+    retrainOperandLabel(left),
+    value,
+  )
 }
 
 /** Both versions' figures and the window's own spread — read by ONE rule
@@ -712,6 +783,16 @@ export function evaluateRetrainCriterion(
       RANK_DIRECTION.r2 === 'max' ? left.value >= 0 : left.value <= 0
     return { verdict: holds ? 'pass' : 'fail', left, right }
   }
+  if (criterion.kind === 'retrain-threshold') {
+    const left = readRetrainOperand(criterion.left, figures)
+    const right: OperandReading = { value: criterion.value, absence: null }
+    if (left.value === null) return { verdict: 'not-evaluated', left, right }
+    const holds =
+      criterion.operator === 'lt'
+        ? left.value < criterion.value
+        : left.value > criterion.value
+    return { verdict: holds ? 'pass' : 'fail', left, right }
+  }
   const left = readRetrainOperand(criterion.left, figures)
   const right = readRetrainOperand(criterion.right, figures)
   if (left.value === null || right.value === null) {
@@ -741,14 +822,19 @@ export function retrainCriterionFor(
 
 /** True when the comparison is one the rules offer (in either side order) —
  *  the check a builder and a stored criterion must both pass. */
-export function isOfferableRetrainCriterion(c: RetrainComparisonCriterion): boolean {
+export function isOfferableRetrainCriterion(
+  c: RetrainComparisonCriterion,
+): boolean {
   return isOfferableRetrainPair(c.left, c.right)
 }
 
 /** Same criterion regardless of side order: `A < B` equals `B > A`. */
 export function retrainCriterionKey(c: RetrainCriterion): string {
   if (c.kind === 'retrain-r2-floor') return 'r2-floor'
-  const flip = canonicalRetrainPair({ left: c.left, right: c.right }).left !== c.left
+  if (c.kind === 'retrain-threshold')
+    return `${retrainOperandKey(c.left)}|${c.operator}|=${c.value}`
+  const flip =
+    canonicalRetrainPair({ left: c.left, right: c.right }).left !== c.left
   const op = flip ? (c.operator === 'lt' ? 'gt' : 'lt') : c.operator
   const pair = canonicalRetrainPair({ left: c.left, right: c.right })
   return `${retrainOperandKey(pair.left)}|${op}|${retrainOperandKey(pair.right)}`
@@ -769,6 +855,9 @@ export function retrainOperandLabel(op: RetrainOperand): string {
 }
 
 export function retrainCriterionLabel(c: RetrainCriterion): string {
-  if (c.kind === 'retrain-r2-floor') return 'New version R² ≥ 0 on the shared window'
+  if (c.kind === 'retrain-r2-floor')
+    return 'New version R² ≥ 0 on the shared window'
+  if (c.kind === 'retrain-threshold')
+    return `${retrainOperandLabel(c.left)} ${operatorSymbol(c.operator)} ${formatThreshold(c.value)} on the shared window`
   return `${retrainOperandLabel(c.left)} ${operatorSymbol(c.operator)} ${retrainOperandLabel(c.right)} on the shared window`
 }

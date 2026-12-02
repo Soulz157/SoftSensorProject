@@ -12,11 +12,14 @@ import {
   type AcceptanceCriterion,
   type ComparisonCriterion,
   type ComparisonFigures,
-  NO_RESIDUAL_SD,
+  NO_SD_FIGURES,
   type ComparisonPair,
 } from './acceptance-criteria'
 import type { SourcedMetrics } from './metric-source'
 import type { ResidualSdCell } from './residual-sd'
+
+const T = 'test-split' as const
+const V = 'holdout' as const
 
 function testSplit(over: Partial<Omit<SourcedMetrics, 'source'>> = {}) {
   return {
@@ -54,21 +57,11 @@ function cvEstimate(over: Partial<Omit<SourcedMetrics, 'source'>> = {}) {
 function figures(over: Partial<ComparisonFigures> = {}): ComparisonFigures {
   return {
     sourcedMetrics: [],
-    // MODEL-FLOW-019-T33. A pair now, not one cell — `NO_RESIDUAL_SD` is the
-    // "this surface fetched neither population" default every case here
-    // started from when there was a single nullable cell.
-    residualSd: NO_RESIDUAL_SD,
+    // "This surface fetched no SD" — the default every case starts from.
+    sd: NO_SD_FIGURES,
     holdoutAbsence: null,
     ...over,
   }
-}
-
-/** T33. The common single-population shape these cases used before the pair:
- *  one cell in its own population's slot, the other genuinely absent. */
-function sdFigures(cell: ResidualSdCell): ComparisonFigures['residualSd'] {
-  return cell.source === 'holdout'
-    ? { 'test-split': null, holdout: cell }
-    : { 'test-split': cell, holdout: null }
 }
 
 function sd(over: Partial<ResidualSdCell> = {}): ResidualSdCell {
@@ -83,73 +76,81 @@ function comparison(
   return { kind: 'comparison', left, operator, right }
 }
 
-describe('offerablePairs — derived, not hand-listed (AC24/AC25/AC29/V10)', () => {
+describe('offerablePairs — derived, free operands, three rules', () => {
   const pairs = offerablePairs()
-
-  it('offers exactly the four pairs this system can support today', () => {
-    const shapes = new Set(
-      pairs.map(
-        p =>
-          `${p.left.metric}:${p.left.source ?? '*'}/${p.right.metric}:${p.right.source ?? '*'}`,
-      ),
+  const key = (o: { metric: string; source?: string }) =>
+    `${o.metric}:${o.source}`
+  /** Every figure the given operand may be compared with, either side. */
+  const partnersOf = (metric: string, source: string) =>
+    new Set(
+      pairs
+        .filter(
+          p =>
+            key(p.left) === `${metric}:${source}` ||
+            key(p.right) === `${metric}:${source}`,
+        )
+        .map(p =>
+          key(p.left) === `${metric}:${source}` ? key(p.right) : key(p.left),
+        ),
     )
-    expect(shapes).toEqual(
+
+  it('Test RMSE meets Validate RMSE and MAE and the lab values’ SD — not its own MAE or error SD', () => {
+    expect(partnersOf('rmse', T)).toEqual(
+      new Set(['rmse:holdout', 'mae:holdout', 'target-sd:test-split']),
+    )
+  })
+
+  it('across splits the order is not fixed, so MAE and error SD meet the OTHER split’s RMSE', () => {
+    expect(partnersOf('mae', T).has('rmse:holdout')).toBe(true)
+    expect(partnersOf('sd', T).has('rmse:holdout')).toBe(true)
+  })
+
+  it('within ONE split MAE vs RMSE and error SD vs RMSE are refused, in either direction (AC24)', () => {
+    for (const source of [T, V]) {
+      expect(partnersOf('rmse', source).has(`mae:${source}`)).toBe(false)
+      expect(partnersOf('mae', source).has(`rmse:${source}`)).toBe(false)
+    }
+    // RMSE² = SD² + bias²: error SD never exceeds RMSE on its own split.
+    expect(partnersOf('rmse', T).has('sd:test-split')).toBe(false)
+    expect(partnersOf('sd', T).has('rmse:test-split')).toBe(false)
+  })
+
+  it('the SD of the lab values is offered against errors in the same units', () => {
+    expect(partnersOf('target-sd', T)).toEqual(
       new Set([
-        'mae:*/sd:*',
-        'r2:holdout/r2:test-split',
-        'mae:holdout/mae:test-split',
-        'rmse:holdout/rmse:test-split',
+        'rmse:test-split',
+        'mae:test-split',
+        'sd:test-split',
+        'rmse:holdout',
+        'mae:holdout',
       ]),
     )
   })
 
-  it('never offers RMSE against MAE in EITHER direction — the pair is refused outright, not just one orientation', () => {
+  it('no operand is unlabelled and none is a Validate SD of either kind', () => {
+    const all = pairs.flatMap(p => [p.left, p.right])
+    expect(all.every(o => o.source !== undefined)).toBe(true)
     expect(
-      pairs.some(p => p.left.metric === 'rmse' && p.right.metric === 'mae'),
-    ).toBe(false)
-    expect(
-      pairs.some(p => p.left.metric === 'mae' && p.right.metric === 'rmse'),
-    ).toBe(false)
-  })
-
-  it('never offers RMSE against SD in EITHER direction', () => {
-    expect(
-      pairs.some(p => p.left.metric === 'rmse' && p.right.metric === 'sd'),
-    ).toBe(false)
-    expect(
-      pairs.some(p => p.left.metric === 'sd' && p.right.metric === 'rmse'),
-    ).toBe(false)
-  })
-
-  it('offers R² as a cross-source comparison — inadmissible as a ratio, admissible here (AC27)', () => {
-    expect(
-      pairs.some(p => p.left.metric === 'r2' || p.right.metric === 'r2'),
-    ).toBe(true)
-  })
-
-  it('never offers a pair spanning unit classes — RMSE against R², SD against R² (AC25)', () => {
-    expect(
-      pairs.some(
-        p =>
-          (p.left.metric === 'r2' && p.right.metric !== 'r2') ||
-          (p.right.metric === 'r2' && p.left.metric !== 'r2'),
+      all.some(
+        o => (o.metric === 'sd' || o.metric === 'target-sd') && o.source === V,
       ),
     ).toBe(false)
   })
 
-  it('an SD-bearing pair is run-resolved on both sides — neither operand names a source (AC29)', () => {
-    const pair = pairs.find(
-      p => p.left.metric === 'sd' || p.right.metric === 'sd',
+  it('R² meets only R² (never an error in target units) (AC25)', () => {
+    const r2 = pairs.filter(
+      p => p.left.metric === 'r2' || p.right.metric === 'r2',
     )
-    expect(pair?.left.source).toBeUndefined()
-    expect(pair?.right.source).toBeUndefined()
+    expect(r2.length).toBeGreaterThan(0)
+    expect(
+      r2.every(p => p.left.metric === 'r2' && p.right.metric === 'r2'),
+    ).toBe(true)
   })
 
-  it('never pairs a pinned operand with a run-resolved one (AC29/V16)', () => {
-    const mixed = pairs.some(
-      p => (p.left.source !== undefined) !== (p.right.source !== undefined),
-    )
-    expect(mixed).toBe(false)
+  it('never offers a figure against itself, and lists each pair once', () => {
+    expect(pairs.some(p => key(p.left) === key(p.right))).toBe(false)
+    const seen = pairs.map(p => [key(p.left), key(p.right)].sort().join('|'))
+    expect(new Set(seen).size).toBe(seen.length)
   })
 })
 
@@ -168,8 +169,14 @@ describe('canonicalise / criterionEqual — the mirror is refused, not just the 
   })
 
   it('two criteria over the same pair but genuinely different operators are NOT equal', () => {
-    const a = comparison({ metric: 'mae' }, 'lt', { metric: 'sd' })
-    const b = comparison({ metric: 'mae' }, 'gt', { metric: 'sd' })
+    const a = comparison({ metric: 'mae', source: T }, 'lt', {
+      metric: 'sd',
+      source: T,
+    })
+    const b = comparison({ metric: 'mae', source: T }, 'gt', {
+      metric: 'sd',
+      source: T,
+    })
     expect(criterionEqual(a, b)).toBe(false)
   })
 
@@ -237,72 +244,106 @@ describe('evaluateCriterion — comparisons, both operands negative included (AC
     expect(result.right.value).toBeCloseTo(-1_110_858)
   })
 
-  it("resolves an SD-bearing pair from the SAME population the run's own residual SD occupies", () => {
-    const criterion = comparison({ metric: 'mae' }, 'lt', { metric: 'sd' })
+  it('judges a Test metric against the Test error SD', () => {
     const result = evaluateCriterion(
-      criterion,
+      comparison({ metric: 'mae', source: T }, 'lt', {
+        metric: 'sd',
+        source: T,
+      }),
       figures({
         sourcedMetrics: [testSplit({ mae: 0.3 }), holdout({ mae: 0.5 })],
-        residualSd: sdFigures(sd({ value: 0.4, source: 'test-split' })),
+        sd: { error: sd({ value: 0.4 }), lab: null },
       }),
     )
-    // 0.3 (test mae) < 0.4 (sd), never 0.5 (holdout mae).
+    // 0.3 (test mae) < 0.4 (error sd), never 0.5 (holdout mae).
     expect(result.left.value).toBeCloseTo(0.3)
     expect(result.verdict).toBe('pass')
   })
 })
 
-/**
- * MODEL-FLOW-019-T33. The pair replaced a single nullable cell, and the claim
- * made for it is that NO verdict changes: an `sd` operand carries no source of
- * its own, so it resolves to the population the single cell used to occupy.
- * These two cases are that claim, not an inspection of it.
- */
-describe('evaluateCriterion — an unsourced sd operand resolves as the single cell did (T33)', () => {
-  const criterion = comparison({ metric: 'mae' }, 'lt', { metric: 'sd' })
-
-  it('reads the TEST cell on a non-CV run that now has both populations', () => {
-    const result = evaluateCriterion(
-      criterion,
-      figures({
-        sourcedMetrics: [testSplit({ mae: 0.3 })],
-        residualSd: {
-          'test-split': sd({ value: 0.4, source: 'test-split' }),
-          // Present and different — if the fallback picked this, the
-          // comparison below would read 0.9 and the verdict would flip.
-          holdout: sd({ value: 0.9, source: 'holdout' }),
-        },
-      }),
-    )
-    expect(result.right.value).toBeCloseTo(0.4)
-    expect(result.verdict).toBe('pass')
+describe('evaluateCriterion — Test RMSE against the SD of the lab values', () => {
+  const criterion = comparison({ metric: 'rmse', source: T }, 'lt', {
+    metric: 'target-sd',
+    source: T,
   })
 
-  it('skips a CV run’s absence-bearing TEST cell and reads the holdout one', () => {
+  it('passes when the model beats guessing the mean, fails when it does not', () => {
+    const lab = sd({ value: 1.2 })
+    expect(
+      evaluateCriterion(
+        criterion,
+        figures({
+          sourcedMetrics: [testSplit({ rmse: 0.5 })],
+          sd: { error: null, lab },
+        }),
+      ).verdict,
+    ).toBe('pass')
+    expect(
+      evaluateCriterion(
+        criterion,
+        figures({
+          sourcedMetrics: [testSplit({ rmse: 1.5 })],
+          sd: { error: null, lab },
+        }),
+      ).verdict,
+    ).toBe('fail')
+  })
+
+  it('reads the SAME verdict as R² > 0 when SD(y) is the population SD', () => {
+    // R² = 1 - RMSE²/SD(y)² for an unbiased fit: RMSE < SD(y) <=> R² > 0.
+    const sdY = 2
+    const rmse = 1.4
+    const r2 = 1 - (rmse * rmse) / (sdY * sdY)
+    expect(r2).toBeGreaterThan(0)
+    expect(
+      evaluateCriterion(
+        criterion,
+        figures({
+          sourcedMetrics: [testSplit({ rmse, r2 })],
+          sd: { error: null, lab: sd({ value: sdY }) },
+        }),
+      ).verdict,
+    ).toBe('pass')
+  })
+
+  it('a CV run has no test split, so it reads not-evaluated with that reason', () => {
     const result = evaluateCriterion(
       criterion,
       figures({
-        // A holdout `mae` is REQUIRED here, and the requirement is itself the
-        // pre-existing coupling this task had to preserve: an unsourced
-        // RANKABLE operand takes its population from the SD cell's source
-        // too, so once SD resolves to holdout, `mae` does as well. A fixture
-        // with only test-split metrics reads not-evaluated — correctly, and
-        // for a reason that has nothing to do with the pair.
-        sourcedMetrics: [testSplit({ mae: 0.8 }), holdout({ mae: 0.3 })],
-        residualSd: {
-          // Exists, but carries a reason rather than a number — the shape a
-          // scored CV run's Test column now has. It must not win the
-          // fallback just by being non-null.
-          'test-split': sd({
-            value: null,
-            source: 'test-split',
-            absence: 'no-test-split',
-          }),
-          holdout: sd({ value: 0.45, source: 'holdout' }),
+        sourcedMetrics: [cvEstimate()],
+        sd: {
+          error: null,
+          lab: sd({ value: null, absence: 'no-test-split' }),
         },
       }),
     )
-    expect(result.right.value).toBeCloseTo(0.45)
+    expect(result.verdict).toBe('not-evaluated')
+    expect(result.right.absence).toBe('no-test-split')
+  })
+
+  it('never reads a Validate SD — there is none', () => {
+    const result = evaluateCriterion(
+      comparison({ metric: 'rmse', source: V }, 'lt', {
+        metric: 'target-sd',
+        source: V,
+      }),
+      figures({
+        sourcedMetrics: [holdout({ rmse: 0.2 })],
+        sd: { error: sd(), lab: sd({ value: 3 }) },
+      }),
+    )
+    expect(result.verdict).toBe('not-evaluated')
+  })
+
+  it('an operand with no source (made before sources were mandatory) reads as Test', () => {
+    const result = evaluateCriterion(
+      comparison({ metric: 'mae' }, 'lt', { metric: 'sd' }),
+      figures({
+        sourcedMetrics: [testSplit({ mae: 0.3 }), holdout({ mae: 0.9 })],
+        sd: { error: sd({ value: 0.4 }), lab: null },
+      }),
+    )
+    expect(result.left.value).toBeCloseTo(0.3)
     expect(result.verdict).toBe('pass')
   })
 })
@@ -334,11 +375,14 @@ describe('evaluateCriterion — not-evaluated is never fail, both absence direct
     ).toBe('not-evaluated')
   })
 
-  it("reads not-evaluated for an SD-bearing pair when residualSd is entirely absent (Step 3's own preview)", () => {
+  it("reads not-evaluated for an SD-bearing pair when no SD was fetched (Step 3's own preview)", () => {
     expect(
       evaluateCriterion(
-        comparison({ metric: 'mae' }, 'lt', { metric: 'sd' }),
-        figures({ sourcedMetrics: [testSplit()], residualSd: NO_RESIDUAL_SD }),
+        comparison({ metric: 'mae', source: T }, 'lt', {
+          metric: 'sd',
+          source: T,
+        }),
+        figures({ sourcedMetrics: [testSplit()], sd: NO_SD_FIGURES }),
       ).verdict,
     ).toBe('not-evaluated')
   })
@@ -353,32 +397,6 @@ describe('evaluateCriterion — not-evaluated is never fail, both absence direct
         }),
       ).verdict,
     ).toBe('not-evaluated')
-  })
-})
-
-describe('evaluateCriterion — the CV fold mean is refused AT THE OPERAND, not reached through absence (AC28/V18)', () => {
-  it('a CV run whose fold mean is PRESENT still reads not-evaluated, naming cross-validation, never comparing against the mean', () => {
-    const criterion = comparison({ metric: 'mae' }, 'lt', { metric: 'sd' })
-    // Deliberately constructed, type-level-only state: `residualSdOf` never
-    // emits `'cv-fold-estimate'` today, but the type permits it, and this
-    // proves the guard fires if it ever did rather than silently reading
-    // the fold mean as though it were a measurement.
-    const result = evaluateCriterion(
-      criterion,
-      figures({
-        sourcedMetrics: [
-          cvEstimate({ mean: { r2: 0.6, rmse: 0.4, mae: 0.31 } }),
-        ],
-        residualSd: sdFigures({
-          value: 0.31,
-          source: 'cv-fold-estimate' as ResidualSdCell['source'],
-          absence: null,
-        }),
-      }),
-    )
-    expect(result.verdict).toBe('not-evaluated')
-    expect(result.left.absence).toBe('cross-validation')
-    expect(result.left.value).toBeNull()
   })
 })
 
@@ -423,7 +441,7 @@ describe('labels', () => {
     expect(operatorSymbol('gt')).toBe('>')
   })
 
-  it('pairLabel names the source for a pinned operand and omits it for a run-resolved one', () => {
+  it('pairLabel names the split for every operand, and the two SDs by what they measure', () => {
     expect(
       pairLabel({
         left: { metric: 'rmse', source: 'holdout' },
@@ -431,8 +449,17 @@ describe('labels', () => {
       }),
     ).toBe('Validate RMSE vs Test RMSE')
     expect(
-      pairLabel({ left: { metric: 'mae' }, right: { metric: 'sd' } }),
-    ).toBe('MAE vs SD')
+      pairLabel({
+        left: { metric: 'rmse', source: T },
+        right: { metric: 'target-sd', source: T },
+      }),
+    ).toBe('Test RMSE vs Test SD of lab values')
+    expect(
+      pairLabel({
+        left: { metric: 'mae', source: T },
+        right: { metric: 'sd', source: T },
+      }),
+    ).toBe('Test MAE vs Test error SD')
   })
 
   it('criterionLabel renders the operator between the two operand labels', () => {

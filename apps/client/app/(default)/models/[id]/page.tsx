@@ -68,14 +68,19 @@ import { HEALTH_REASON_LABEL } from '@/lib/health-status-style'
 import { ALGORITHM_LABELS } from '@/store/model-pipeline'
 import { formatMetricValue } from '@/lib/model-evaluation'
 import type { AIModel } from '@/types'
-import { ModelEvaluation } from '../evaluation/components/model-evaluation'
+import { ModelEvaluation } from '../evaluation/components/model-backfill'
 import { ModelUpsertDialog } from '../views/components/model-upsert-dialog'
 import { ModelRetrainDialog } from './components/model-retrain-dialog'
 import { RetrainTab } from './components/retrain-tab'
+import { isImportedAlgorithm } from '@/lib/model-import-setup'
 import { InputDataTab } from './components/input-data-tab'
 import { ModelMonitoringTab } from './components/monitoring/model-monitoring-tab'
 import { WindowLogsTab } from './components/window-logs-tab'
 import { VersionsTab } from './components/versions-tab'
+import {
+  UploadNewVersionOffer,
+  UploadedModelRetrainNotice,
+} from './components/upload-new-version'
 import { useModelRetrain } from '@/hooks/model/use-model-retrain'
 import { useModelPromote } from '@/hooks/model/use-model-promote'
 import { useModelInputSchema } from '@/hooks/model/use-model-input-schema'
@@ -464,6 +469,14 @@ export default function ModelDetailPage({
    * retrain lands a different algorithm than the one configured. Rendered as
    * "configured" rather than "running" for that reason.
    */
+  // MODEL-IMPORT-006-T02 / 008. The version that is LIVE decides: an uploaded
+  // one has no training basis here to refit, so Retrain is replaced by a notice
+  // (the server refuses a retrain of it too). A model trained here can take an
+  // uploaded file as its next version, so its live version may be either.
+  const isUploaded = isImportedAlgorithm(
+    retrain.incumbent?.algorithm ?? model.data?.config?.algorithm,
+  )
+
   const algorithmLabel = model.data?.config?.algorithm
     ? (ALGORITHM_LABELS[model.data.config.algorithm] ??
       model.data.config.algorithm)
@@ -474,7 +487,7 @@ export default function ModelDetailPage({
     a => a !== model.data?.config?.algorithm,
   ).length
 
-  const nodeName = model.nodes
+  const equipmentName = model.nodes
     ? ((model.nodes.data as { name?: string }).name ?? '—')
     : '—'
   const plantName = model.nodes?.plan?.name ?? '—'
@@ -548,7 +561,7 @@ export default function ModelDetailPage({
                 </span>
               </div>
               <p className="mt-0.5 text-sm text-muted-foreground">
-                {plantName} · {nodeName}
+                {plantName} · {equipmentName}
               </p>
               {algorithmLabel && (
                 <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -832,7 +845,7 @@ export default function ModelDetailPage({
               <div className="mt-2 flex items-center gap-1.5">
                 <Cpu className="h-4 w-4 shrink-0 text-muted-foreground" />
                 <span className="truncate text-sm font-semibold text-foreground">
-                  {nodeName}
+                  {equipmentName}
                 </span>
               </div>
               {plantName !== '—' && (
@@ -877,7 +890,7 @@ export default function ModelDetailPage({
             <TabsList className="inline-flex h-10 w-max items-center justify-start p-1">
               <TabsTrigger
                 value="input"
-                className="flex items-center gap-2 px-4"
+                className="cursor-pointer flex items-center gap-2 px-4"
               >
                 <Database className="h-4 w-4 shrink-0" />
                 <span>Input Data</span>
@@ -885,7 +898,7 @@ export default function ModelDetailPage({
 
               <TabsTrigger
                 value="monitoring"
-                className="flex items-center gap-2 px-4"
+                className="cursor-pointer flex items-center gap-2 px-4"
               >
                 <BarChart3 className="h-4 w-4 shrink-0" />
                 <span>Monitoring</span>
@@ -893,10 +906,10 @@ export default function ModelDetailPage({
 
               <TabsTrigger
                 value="evaluation"
-                className="flex items-center gap-2 px-4"
+                className="cursor-pointer flex items-center gap-2 px-4"
               >
                 <Gauge className="h-4 w-4 shrink-0" />
-                <span>Evaluation</span>
+                <span>BackFill</span>
               </TabsTrigger>
 
               {/* MODEL-SERVE-016-T02. Between Evaluation and Logs on
@@ -906,7 +919,7 @@ export default function ModelDetailPage({
                   the operational tabs. */}
               <TabsTrigger
                 value="versions"
-                className="flex items-center gap-2 px-4"
+                className="cursor-pointer flex items-center gap-2 px-4"
               >
                 <GitBranch className="h-4 w-4 shrink-0" />
                 <span>Versions</span>
@@ -916,7 +929,7 @@ export default function ModelDetailPage({
                   retrain's result IS a new version to compare and promote. */}
               <TabsTrigger
                 value="retrain"
-                className="flex items-center gap-2 px-4"
+                className="cursor-pointer flex items-center gap-2 px-4"
               >
                 <RefreshCw className="h-4 w-4 shrink-0" />
                 <span>Retrain</span>
@@ -924,7 +937,7 @@ export default function ModelDetailPage({
 
               <TabsTrigger
                 value="logs"
-                className="flex items-center gap-2 px-4"
+                className="cursor-pointer flex items-center gap-2 px-4"
               >
                 <Terminal className="h-4 w-4 shrink-0" />
                 <span>Logs</span>
@@ -936,7 +949,7 @@ export default function ModelDetailPage({
               </TabsTrigger>
               <TabsTrigger
                 value="history"
-                className="flex items-center gap-2 px-4"
+                className="cursor-pointer flex items-center gap-2 px-4"
               >
                 <History className="h-4 w-4 shrink-0" />
                 <span>Edit History</span>
@@ -958,6 +971,7 @@ export default function ModelDetailPage({
             ) : (
               <InputDataTab
                 model={model}
+                uploaded={isUploaded}
                 frozenColumns={inferenceStatus?.health.frozenColumns ?? []}
                 frozenSince={inferenceStatus?.health.frozenSince ?? []}
               />
@@ -1015,7 +1029,18 @@ export default function ModelDetailPage({
             {monitoringDenied ? (
               <MonitoringAccessNotice />
             ) : (
-              <ModelMonitoringTab model={model} refreshKey={monitoringKey} />
+              <ModelMonitoringTab
+                model={model}
+                refreshKey={monitoringKey}
+                referenceSd={versionSchema?.metrics.sd ?? null}
+                equations={Object.fromEntries(
+                  (versionSchema?.derivedFeatures ?? []).map(f => [
+                    f.name,
+                    f.display,
+                  ]),
+                )}
+                uploaded={isUploaded}
+              />
             )}
           </TabsContent>
 
@@ -1037,33 +1062,47 @@ export default function ModelDetailPage({
           <TabsContent value="retrain" className="mt-4">
             {monitoringDenied ? (
               <MonitoringAccessNotice />
-            ) : (
-              <RetrainTab
+            ) : isUploaded ? (
+              <UploadedModelRetrainNotice
                 modelId={model.id}
-                currentSettings={
-                  retrain.incumbent
-                    ? {
-                        algorithm: retrain.incumbent.algorithm,
-                        hyperparameters: retrain.incumbent.hyperparameters,
-                      }
-                    : null
-                }
-                // Not the per-viewer `dismissed` pair the old panel used: that was
-                // a way to close a panel sitting above the whole page. Here the
-                // finished result IS the tab's content — hiding it would leave an
-                // empty tab with no way to bring it back.
-                job={retrain.job}
-                phase={retrain.phase}
-                logs={retrain.logs}
-                isRetraining={retrain.isRetraining}
-                onStartRetrain={() => setRetrainOpen(true)}
-                applying={promote.busy}
-                onApplyToProduction={version => {
-                  // The SAME promote flow the header's own Promote button uses
-                  // — including its 422 override dialog, already mounted below.
-                  void promote.promote(model.id, version)
-                }}
+                workspaceId={model.workspaceId}
               />
+            ) : (
+              <div className="space-y-4">
+                <UploadNewVersionOffer
+                  modelId={model.id}
+                  workspaceId={model.workspaceId}
+                />
+                <RetrainTab
+                  modelId={model.id}
+                  currentSettings={
+                    retrain.incumbent
+                      ? {
+                          algorithm: retrain.incumbent.algorithm,
+                          hyperparameters: retrain.incumbent.hyperparameters,
+                        }
+                      : null
+                  }
+                  // Not the per-viewer `dismissed` pair the old panel used: that was
+                  // a way to close a panel sitting above the whole page. Here the
+                  // finished result IS the tab's content — hiding it would leave an
+                  // empty tab with no way to bring it back.
+                  job={retrain.job}
+                  phase={retrain.phase}
+                  logs={retrain.logs}
+                  isRetraining={retrain.isRetraining}
+                  onStartRetrain={() => setRetrainOpen(true)}
+                  onCancelRetrain={() => void retrain.cancel()}
+                  canceling={retrain.canceling}
+                  cancelError={retrain.cancelError}
+                  applying={promote.busy}
+                  onApplyToProduction={version => {
+                    // The SAME promote flow the header's own Promote button uses
+                    // — including its 422 override dialog, already mounted below.
+                    void promote.promote(model.id, version)
+                  }}
+                />
+              </div>
             )}
           </TabsContent>
 
@@ -1090,7 +1129,7 @@ export default function ModelDetailPage({
         model={model}
       />
       <ModelRetrainDialog
-        open={retrainOpen}
+        open={retrainOpen && !isUploaded}
         onClose={() => setRetrainOpen(false)}
         model={model}
         incumbent={retrain.incumbent}
